@@ -501,7 +501,11 @@ Ninja on `PATH`:
   and nothing of the bridge is in a web page to hold it: the receiving
   context takes the tab off, and holds a message whose sender's tab id
   it does not know until the engine has answered `stripOf` for it
-  (`wrap` and `held` in `js/runtime.js`). An extension reads "no
+  (`wrap` and `held` in `js/runtime.js`). `runtime.onMessageExternal` is
+  wrapped in every bridged extension, not only in one with a side panel: its
+  own event object, the strip's fields laid over the sender's tab, and a
+  `stripOf` call per message from a tab; only an extension that can have a
+  side panel holds a message. An extension reads "no
   `sender.tab`" as "my own panel", so a new way for a panel's browser
   to reach an extension's listeners needs the same care. Which panel
   is open where is
