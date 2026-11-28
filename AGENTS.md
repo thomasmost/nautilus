@@ -489,7 +489,9 @@ Ninja on `PATH`:
   since its last sessions hello is kept by that hello (`debugger::Debuggers::attached_since_hello`,
   ended by a sessions hello, a new instance, a detach or a close), and a worker's debugger
   report waits for that hello (`sessionsPosted` in `js/bridge.js`): the probes can predate
-  the attach. Never key this on CEF's
+  the attach. A sessions hello applies only when its `seq` (`sessionsSent` in `js/bridge.js`)
+  is newer than the last one applied from its instance (`policy::judge_hello`): a cached copy
+  that `identify` answers with is a replay, and it forgets nothing and ends no window. Never key this on CEF's
   DevTools-agent callbacks: they fire for the engine's own
   `Target.getTargetInfo` probe and for every tab at creation, so they say
   nothing about an extension's debugger.

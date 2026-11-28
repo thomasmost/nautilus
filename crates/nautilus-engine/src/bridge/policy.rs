@@ -182,6 +182,54 @@ pub(crate) fn tabs_to_forget(
         .collect()
 }
 
+/// What a worker's hello means for its extension's debuggers (`judge_hello`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HelloVerdict {
+    /// The tabs the hello forgets: only a fresh sessions hello forgets.
+    pub(crate) forget: Vec<TabId>,
+    /// Whether the hello is a fresh sessions hello, which the engine records
+    /// as the last one applied for its instance.
+    pub(crate) fresh: bool,
+    /// Whether a fresh sessions hello ends the window of attaches it judged.
+    pub(crate) ends_window: bool,
+}
+
+/// What a hello decides for the debuggers of an extension. Only a sessions
+/// hello with a `seq` newer than the last one applied from the same instance
+/// is fresh evidence. A replay (identify answers with a cached sessions
+/// hello, js/relay.js `known`), a hello with no `seq`, and an identity-only
+/// hello forget nothing and end no window: uncertainty never forgets. `last`
+/// is the instance and seq of the last fresh hello applied for the extension.
+pub(crate) fn judge_hello(
+    last: Option<(&str, u64)>,
+    instance: &str,
+    seq: Option<u64>,
+    sessions_given: bool,
+    sessions: &[(TabId, Session)],
+    tracked: &[TabId],
+    attached_since: &[TabId],
+) -> HelloVerdict {
+    let fresh = sessions_given
+        && match seq {
+            None => false,
+            Some(seq) => {
+                !matches!(last, Some((seen, last_seq)) if seen == instance && seq <= last_seq)
+            }
+        };
+    if !fresh {
+        return HelloVerdict {
+            forget: Vec::new(),
+            fresh: false,
+            ends_window: false,
+        };
+    }
+    HelloVerdict {
+        forget: tabs_to_forget(sessions, tracked, attached_since),
+        fresh: true,
+        ends_window: true,
+    }
+}
+
 /// Whether a worker is the instance the engine last saw for its extension,
 /// by the instance id in its hello. A first hello is the same as nothing
 /// seen before; a different id is a restarted worker.
@@ -583,6 +631,90 @@ mod tests {
             "no answer about tab 1, so no evidence"
         );
         assert_eq!(tabs_to_forget(&[], &[TabId(1)], &[]), Vec::<TabId>::new());
+    }
+
+    #[test]
+    fn a_replayed_sessions_hello_forgets_nothing_and_ends_no_window() {
+        // identify answers with the worker's cached hello (js/relay.js `known`),
+        // which is a sessions hello that was already applied: it carries the
+        // seq it had then, so it is not fresh evidence. Tab 1 was attached
+        // after that hello, and stays debugged through any replay.
+        let replay = judge_hello(
+            Some(("i", 1)),
+            "i",
+            Some(1),
+            true,
+            &[(TabId(1), Session::NotAttached)],
+            &[TabId(1)],
+            &[TabId(1)],
+        );
+        assert_eq!(replay.forget, Vec::<TabId>::new());
+        assert!(!replay.fresh && !replay.ends_window);
+        // And the window it would have ended is still there for the next hello.
+        let again = judge_hello(
+            Some(("i", 1)),
+            "i",
+            Some(1),
+            true,
+            &[(TabId(1), Session::NotAttached)],
+            &[TabId(1)],
+            &[TabId(1)],
+        );
+        assert_eq!(again, replay);
+    }
+
+    #[test]
+    fn a_new_sessions_hello_forgets_a_tab_not_attached_since_and_ends_the_window() {
+        // A sessions hello newer than the last one applied is fresh: its
+        // not-attached answer forgets a tab the extension did not attach since.
+        let genuine = judge_hello(
+            Some(("i", 1)),
+            "i",
+            Some(2),
+            true,
+            &[(TabId(2), Session::NotAttached)],
+            &[TabId(2)],
+            &[],
+        );
+        assert_eq!(genuine.forget, vec![TabId(2)]);
+        assert!(genuine.fresh && genuine.ends_window);
+    }
+
+    #[test]
+    fn a_hello_without_a_fresh_sequence_is_no_evidence() {
+        // Uncertainty never forgets: a sessions hello with no seq, or an
+        // identity-only hello, applies nothing.
+        let unnumbered = judge_hello(
+            None,
+            "i",
+            None,
+            true,
+            &[(TabId(2), Session::NotAttached)],
+            &[TabId(2)],
+            &[],
+        );
+        assert_eq!(unnumbered.forget, Vec::<TabId>::new());
+        assert!(!unnumbered.fresh && !unnumbered.ends_window);
+        let identity = judge_hello(None, "i", None, false, &[], &[TabId(2)], &[]);
+        assert_eq!(identity.forget, Vec::<TabId>::new());
+        assert!(!identity.ends_window);
+    }
+
+    #[test]
+    fn a_new_instance_starts_its_own_sequence() {
+        // The sequence is per worker instance: a restarted worker's first
+        // sessions hello is fresh whatever seq the old instance reached.
+        let restarted = judge_hello(
+            Some(("old", 9)),
+            "new",
+            Some(1),
+            true,
+            &[(TabId(2), Session::NotAttached)],
+            &[TabId(2)],
+            &[],
+        );
+        assert!(restarted.fresh);
+        assert_eq!(restarted.forget, vec![TabId(2)]);
     }
 
     #[test]

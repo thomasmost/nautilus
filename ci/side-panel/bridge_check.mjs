@@ -1706,6 +1706,53 @@ function loadWorker(runtime) {
   assert.deepEqual(sessionsSent, [[{ tab: 9, state: 'not-attached' }, { tab: 10, state: 'attached' }]]);
 }
 {
+  // Each sessions hello carries a sequence number that rises within one worker
+  // instance (bridge.js), so the engine can tell a fresh sessions hello from a
+  // replay of a cached one (js/relay.js `identify`). After the port is replaced
+  // the instance is the same, and its next sessions hello is numbered after the
+  // first. Nothing here waits on a real timer: the probes answer at once.
+  const w = workerWorld();
+  const clock = fakeClock();
+  const sessionsHellos = [];
+  const ports = [];
+  const connect = w.runtime.connect;
+  w.runtime.connect = (info) => { const port = connect(info); ports.push(port); return port; };
+  w.pages.push((port) => {
+    port.onMessage.addListener((message) => {
+      if (message.hello) { if (message.hello.sessions) { sessionsHellos.push(message.hello); } return; }
+      if (!message.call) { return; }
+      port.postMessage({ reply: { id: message.call.id, instance: message.call.instance, result: 'answer to ' + message.call.method } });
+    });
+  });
+  const sandbox = {
+    chrome: {
+      runtime: w.runtime,
+      debugger: {
+        getTargets: () => Promise.resolve([]),
+        sendCommand: () => Promise.resolve({}),
+        attach: () => Promise.resolve(),
+        detach: () => Promise.resolve(),
+        onDetach: nativeEvent(),
+      },
+    },
+    console: { error() {}, log() {} }, Promise, Map, Set, JSON, Object, Array, Error, String, Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+  };
+  sandbox.self = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('bridge.js'), sandbox);
+  assert.equal(await sandbox.__bridgeCall('tabs', 'query', [{}]), 'answer to tabs.query');
+  for (let i = 0; i < 200 && sessionsHellos.length < 1; i++) { await tick(); }
+  assert.equal(sessionsHellos.length, 1, 'the first sessions hello was not sent');
+  assert.ok(Number.isInteger(sessionsHellos[0].seq) && sessionsHellos[0].seq >= 1, 'a sessions hello carries no sequence number');
+  // The port goes; the next call opens a new one, whose sessions hello follows.
+  ports[0].disconnect();
+  assert.equal(await sandbox.__bridgeCall('tabs', 'query', [{}]), 'answer to tabs.query');
+  for (let i = 0; i < 200 && sessionsHellos.length < 2; i++) { await tick(); }
+  assert.equal(sessionsHellos.length, 2, 'the sessions hello of the new port was not sent');
+  assert.equal(sessionsHellos[1].instance, sessionsHellos[0].instance, 'the port change changed the worker instance');
+  assert.ok(sessionsHellos[1].seq > sessionsHellos[0].seq, 'a later sessions hello of the instance is not numbered after an earlier one');
+}
+{
   // A call made before any relay listens waits for one, and each call is
   // answered once by the relay that listens.
   const w = workerWorld();

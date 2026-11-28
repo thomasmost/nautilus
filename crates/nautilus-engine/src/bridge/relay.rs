@@ -31,8 +31,8 @@ use super::install::HELPER_ID;
 use super::policy::{
     AfterAsk, Answered, Evidence, Identity, JobKind, JobTurn, MAX_OPENINGS, Next, Opening,
     Overflow, REFRESH_INTERVAL, Session, WorkerTarget, WorkerWatch, after_ask, after_delivery,
-    asks_on, fails_on_loss, forgets, identity, job_kept, job_turn, next_opening, overflow,
-    relay_changes, reply_due, session_evidence, tabs_to_forget,
+    asks_on, fails_on_loss, forgets, identity, job_kept, job_turn, judge_hello, next_opening,
+    overflow, relay_changes, reply_due, session_evidence,
 };
 use super::table::{
     Debuggee, Hello, Report, TabTable, Target, debuggee_of, hello_of, parse_targets, target_id_of,
@@ -322,6 +322,9 @@ struct Inner {
     /// The sessions a hello reported for tabs the table could not yet name, by
     /// extension; applied by the next join that names them (`apply_pending`).
     pending_sessions: HashMap<String, Vec<(i64, Session)>>,
+    /// The instance and sequence number of the last fresh sessions hello
+    /// applied for each extension (`policy::judge_hello`).
+    sessions_seen: HashMap<String, (String, u64)>,
     /// When the table was last refreshed for the relays' sake (`refresh_due`).
     last_refresh: Option<std::time::Instant>,
     /// Evaluations sent and not yet answered, by page key and the
@@ -534,6 +537,7 @@ impl Bridge {
             for id in &to_close {
                 inner.watches.remove(id);
                 inner.pending_sessions.remove(id);
+                inner.sessions_seen.remove(id);
             }
             let close_helper = bridged.is_empty() && inner.pages.contains_key(HELPER_KEY);
             (close_helper, to_close)
@@ -1344,7 +1348,7 @@ impl Bridge {
     /// the hello's probe can predate the attach. A new instance starts a new
     /// window of attaches, and a sessions hello ends the window it judged.
     fn worker_hello(&self, extension: &str, hello: &Hello) {
-        let (identity, stale, forget, pending, retired) = {
+        let (identity, stale, forget, pending, retired, replayed, seq, last) = {
             let mut inner = self.inner.borrow_mut();
             let seen = inner.identities.get(extension).cloned();
             let identity = identity(seen.as_deref(), &hello.instance);
@@ -1368,13 +1372,6 @@ impl Bridge {
                     None => pending.push((*chromium, *state)),
                 }
             }
-            if pending.is_empty() {
-                inner.pending_sessions.remove(extension);
-            } else {
-                inner
-                    .pending_sessions
-                    .insert(extension.to_string(), pending);
-            }
             // A new worker instance starts a new window of attaches: those of
             // the old one protect nothing of its sessions.
             if identity == Identity::Restarted {
@@ -1382,14 +1379,51 @@ impl Bridge {
             }
             let tracked = inner.debuggers.tabs_of(extension);
             let attached_since = inner.debuggers.attached_since_hello(extension);
-            let forget = tabs_to_forget(&resolved, &tracked, &attached_since);
-            // Only a sessions hello ends the window: an identity-only hello
-            // (or an answer to `identify` that repeats one) probes nothing.
-            if hello.sessions_given {
+            let last = inner.sessions_seen.get(extension).cloned();
+            // Only a fresh sessions hello decides anything (`judge_hello`): a
+            // replay of a cached one, or a hello without a sequence, does not.
+            let verdict = judge_hello(
+                last.as_ref()
+                    .map(|(instance, seq)| (instance.as_str(), *seq)),
+                &hello.instance,
+                hello.seq,
+                hello.sessions_given,
+                &resolved,
+                &tracked,
+                &attached_since,
+            );
+            let replayed = hello.sessions_given && !verdict.fresh;
+            if verdict.fresh {
+                if let Some(seq) = hello.seq {
+                    inner
+                        .sessions_seen
+                        .insert(extension.to_string(), (hello.instance.clone(), seq));
+                }
+                if pending.is_empty() {
+                    inner.pending_sessions.remove(extension);
+                } else {
+                    inner
+                        .pending_sessions
+                        .insert(extension.to_string(), pending);
+                }
+            } else if !hello.sessions_given {
+                // An identity-only hello keeps no pending sessions, as before.
+                inner.pending_sessions.remove(extension);
+            }
+            if verdict.ends_window {
                 inner.debuggers.end_hello_window(extension);
             }
             let pending_count = inner.pending_sessions.get(extension).map_or(0, Vec::len);
-            (identity, stale, forget, pending_count, retired)
+            (
+                identity,
+                stale,
+                verdict.forget,
+                pending_count,
+                retired,
+                replayed,
+                hello.seq,
+                last,
+            )
         };
         let count = |state: Session| hello.sessions.iter().filter(|(_, s)| *s == state).count();
         if identity == Identity::Restarted {
@@ -1406,6 +1440,11 @@ impl Bridge {
                 count(Session::NotAttached),
                 count(Session::Unknown),
                 pending = pending
+            );
+        }
+        if replayed {
+            log::info!(
+                "bridge: {extension}'s worker repeats a sessions hello (seq {seq:?}, the last applied {last:?}); it is no fresh evidence and forgets nothing"
             );
         }
         if retired > 0 {

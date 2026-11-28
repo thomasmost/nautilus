@@ -26,6 +26,9 @@ pub(crate) struct Hello {
     /// does not, the sessions hello does (bridge.js). Only the latter ends the
     /// window of attaches a sessions hello may not forget (`debugger.rs`).
     pub sessions_given: bool,
+    /// The sessions hello's sequence number within its worker instance
+    /// (bridge.js `sessionsSent`); `None` when the hello names none.
+    pub seq: Option<u64>,
 }
 
 /// Read a worker's hello. `None` when it names no instance (a malformed hello
@@ -34,6 +37,7 @@ pub(crate) struct Hello {
 pub(crate) fn hello_of(hello: &Value) -> Option<Hello> {
     let instance = hello.get("instance")?.as_str()?.to_string();
     let sessions_given = hello.get("sessions").is_some();
+    let seq = hello.get("seq").and_then(Value::as_u64);
     let sessions = hello
         .get("sessions")
         .and_then(Value::as_array)
@@ -54,6 +58,7 @@ pub(crate) fn hello_of(hello: &Value) -> Option<Hello> {
         instance,
         sessions,
         sessions_given,
+        seq,
     })
 }
 
@@ -442,6 +447,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_sessions_hello_says_its_sequence_number() {
+        // The number orders one instance's sessions hellos (`judge_hello`).
+        assert_eq!(
+            hello_of(&json!({"instance": "abc", "sessions": [], "seq": 3}))
+                .unwrap()
+                .seq,
+            Some(3)
+        );
+        assert_eq!(
+            hello_of(&json!({"instance": "abc", "sessions": []}))
+                .unwrap()
+                .seq,
+            None
+        );
+    }
+
+    #[test]
     fn a_hello_says_whether_it_carries_the_sessions() {
         // The identity hello names no sessions; the sessions hello names them,
         // none or some. Only the sessions hello ends a debugger window.
@@ -469,6 +491,7 @@ mod tests {
             Some(Hello {
                 instance: "abc".to_string(),
                 sessions_given: true,
+                seq: None,
                 sessions: vec![
                     (5, Session::Attached),
                     (9, Session::NotAttached),
@@ -488,6 +511,7 @@ mod tests {
             Some(Hello {
                 instance: "abc".to_string(),
                 sessions_given: true,
+                seq: None,
                 sessions: Vec::new(),
             }),
             "an entry missing its tab or its state, or with an unknown state, is left out"
@@ -497,6 +521,7 @@ mod tests {
             Some(Hello {
                 instance: "abc".to_string(),
                 sessions_given: false,
+                seq: None,
                 sessions: Vec::new(),
             }),
             "no sessions at all names no tab"
@@ -508,6 +533,7 @@ mod tests {
             Some(Hello {
                 instance: "old".to_string(),
                 sessions_given: false,
+                seq: None,
                 sessions: Vec::new(),
             }),
             "the old shape is read as its instance and no sessions (M21)"

@@ -79,6 +79,8 @@
   // always settles). A debugger report waits for it, so the engine reads the
   // sessions before any report that follows them (`report`).
   var sessionsPosted = Promise.resolve();
+  // The number of the last sessions hello this instance sent (`seq`).
+  var sessionsSent = 0;
 
   // ---- the worker's debugger sessions, asked by `sendCommand`.
   // `getTargets` lists the tabs; each is probed with `Runtime.evaluate` of `1`,
@@ -170,7 +172,11 @@
     catch (ignored) { /* the port went before the hello */ }
     sessionsPosted = sessionStates().then(function (sessions) {
       if (port !== newPort) { return; }
-      try { newPort.postMessage({ hello: { instance: INSTANCE, sessions: sessions } }); }
+      // Numbered per worker instance, in the order the sessions were sent. A
+      // cached copy of a sessions hello (identify answers with the last one)
+      // carries its old number, so the engine never takes it for a new probe.
+      sessionsSent += 1;
+      try { newPort.postMessage({ hello: { instance: INSTANCE, sessions: sessions, seq: sessionsSent } }); }
       catch (ignored) { /* the port went before the hello */ }
     }, function () {}).catch(function () {});
   }
