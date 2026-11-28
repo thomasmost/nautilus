@@ -926,6 +926,23 @@ for (const viaPage of [false, true]) {
       await tick(); await tick(); await tick();
       assert.deepEqual(told, [['ask', true]], 'the held message was not delivered once the page was told its panels');
     }
+    // removeListener lets go of Chromium's event.
+    external.removeListener(listener);
+    assert.equal(s.externals.count(), 0, 'removeListener left a listener with Chromium');
+    assert.equal(external.hasListeners(), false);
+    // An extension that cannot have a side panel holds nothing: its senders
+    // are tabs, delivered at once as onMessage delivers them, for a worker and
+    // for a page alike.
+    const bare = world({ viaPage, sidePanel: false });
+    bare.answers.set('tabs.stripOf', ([id]) => (id === 7 ? { index: 3, windowId: 1 } : null));
+    const plain = [];
+    bare.chrome.runtime.onMessageExternal.addListener((message, sender, respond) => { plain.push(sender.tab && sender.tab.windowId); respond('answer'); });
+    await tick(); await tick();
+    assert.deepEqual(bare.externals.fire('ask', { tab: { id: 7, windowId: -1 } }, () => {}), [false], 'an extension without a side panel held an external message');
+    assert.deepEqual(plain, [-1]);
+    await tick(); await tick();
+    bare.externals.fire('ask', { tab: { id: 7, windowId: -1 } }, () => {});
+    assert.deepEqual(plain, [-1, 1], 'the next external message from the tab lacks its strip');
   }
   // An asynchronous listener keeps the channel.
   chrome.runtime.onMessage.addListener((message) => (message === 'later' ? Promise.resolve('promised') : undefined));
