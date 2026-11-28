@@ -1296,6 +1296,11 @@ def main():
         if h.control is not None:
             shutil.rmtree(h.control, ignore_errors=True)
         server.shutdown()
+    if h.failed and h.log_path is not None and h.log_path.exists():
+        # A failed run keeps the launch's log under out/, which the next run overwrites.
+        kept = h.out / ("failed-" + h.log_path.stem + "-" + time.strftime("%Y%m%d-%H%M%S") + ".log")
+        shutil.copyfile(h.log_path, kept)
+        print("NOTE  the failed run's log is kept at " + str(kept), flush=True)
     print("FAILED: %d check(s)" % h.failed if h.failed else "ALL PASSED", flush=True)
     sys.exit(1 if h.failed else 0)
 
