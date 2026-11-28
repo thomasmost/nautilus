@@ -400,6 +400,10 @@ impl BridgeState {
         if !waits {
             effects.push(to_page(TOLD_EVENT, Vec::new()));
         }
+        // The id is a panel's now: a worker's question about it that a strip
+        // was holding is answered with the mark, here and not at the next
+        // publish (`Hold::Strip`).
+        effects.extend(self.settle(now));
         effects
     }
 
@@ -867,10 +871,14 @@ impl BridgeState {
                 Hold::Served => self.serves(&held.call.extension),
                 Hold::Tab(tab) => self.published.locate(tab).is_some() || self.held.is_none(),
                 Hold::Ids => !self.ids_pending(),
+                // A panel's id is answered with its mark, whatever the strip
+                // does: a panel's report releases the question (`panel_reported`).
                 Hold::Strip(id) => {
-                    self.ids
-                        .tab(id)
-                        .is_some_and(|tab| self.published.locate(tab).is_some())
+                    self.panel_ids.holds(&held.call.extension, id)
+                        || self
+                            .ids
+                            .tab(id)
+                            .is_some_and(|tab| self.published.locate(tab).is_some())
                         || !self.strip_awaited(now)
                 }
             };
@@ -1781,6 +1789,29 @@ mod tests {
         assert_eq!(
             state.worker_call(call(9, EXT, "tabs", "stripOf", json!([102])), later),
             vec![Effect::Reply(9, Ok(Value::Null))]
+        );
+    }
+
+    #[test]
+    fn a_strip_answer_held_for_an_id_that_turns_out_to_be_a_panels_is_given_at_the_report() {
+        // A worker asks about an id no published strip holds while a strip is
+        // awaited: the question is held. The panel's page then reports the id,
+        // and the held answer is the mark at the report itself, not at the
+        // next publish or at the bound, so the panel's handshake is not
+        // delayed by the hold.
+        let (mut state, t0) = started(vec![tab(1, "a*")]);
+        state.tab_made(TabId(2), t0);
+        state.set_panel_windows(HashMap::from([(TabId(20), WindowId(1))]));
+        assert!(
+            state
+                .worker_call(call(8, EXT, "tabs", "stripOf", json!([433])), t0)
+                .is_empty(),
+            "the question was answered before the panel reported its id"
+        );
+        let effects = state.panel_reported(TabId(20), EXT, 433, 9, t0);
+        assert!(
+            effects.contains(&Effect::Reply(8, Ok(json!({ "panel": true })))),
+            "the held answer was not given at the report: {effects:?}"
         );
     }
 
