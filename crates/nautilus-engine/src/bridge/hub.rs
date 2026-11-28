@@ -217,10 +217,21 @@ impl Hub {
 
     /// The strip's fields of `tab` for `extension` (`BridgeState::strip_of`),
     /// for the relay's click. `None` for a tab the published strip does not
-    /// hold, and when the state is in use (the relay sends a click on its
-    /// own turn, never from inside a call the hub is routing).
+    /// hold; and, logged as such, when the state is in use (the relay sends a
+    /// click on its own turn, never from inside a call the hub is routing).
     pub(crate) fn strip_of(&self, extension: &str, tab: TabId) -> Option<Value> {
-        self.state.try_borrow().ok()?.strip_of(extension, tab)
+        match self.state.try_borrow() {
+            Ok(state) => state.strip_of(extension, tab),
+            Err(_) => {
+                // A failed borrow is not "no such tab": the click then carries
+                // no strip, and the worker asks `stripOf` for it itself
+                // (bridge.js `run`), so the worker is not told a wrong place.
+                log::warn!(
+                    "bridge: the strip of {tab:?} for {extension} was asked while the bridge state is borrowed; the click carries none, and the worker asks for it"
+                );
+                None
+            }
+        }
     }
 
     /// Give the state the open side panels' windows, from the registry:
