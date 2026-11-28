@@ -311,7 +311,7 @@ under `<dir>` instead, for a second Nautilus beside the first.
   each valid shape, refuses each refused one, and the hold does the same.
   And a web page reaches the extension by external message
   (`externally_connectable`): `ci/side-panel/external.html`, which the
-  harness serves at `http://localhost:47616`, runs in a frame of the
+  harness serves at `http://127.0.0.1:47616`, runs in a frame of the
   panel's page with the sandbox attribute a real extension gives such a
   frame, at every load of that page, and once as a tab. Both must have
   `chrome.runtime.sendMessage` and `connect`, be answered as they load
@@ -799,9 +799,9 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   `js/page_report.js`). Any other argument error comes after the hold: a
   promise rejects with it, and a callback form logs it to the console, not
   as a throw. A message flushed when the page goes away (`pagehide`, or the
-  page's own `window.close()`) may arrive without `sender.tab`, because the
-  worker may not yet have been told the panel's id; that is accepted so the
-  message is not lost.
+  page's own `window.close()`) before the worker has been told the panel's
+  id arrives WITH `sender.tab` naming the panel, not without it; that is
+  accepted so the message is not lost.
 
 - A page may use the microphone and the camera after you allow it, for
   that run only: there is no list of allowed sites and nothing is
@@ -970,8 +970,10 @@ Upstream causes and the features they block are tracked in
     by that message perhaps), the message waits for the browser's
     answer, for 5 seconds at the very most (then it is delivered with its
     tab and a console error says so); if no listener then answers it
-    or keeps it open, the sender gets an empty answer without the
-    `runtime.lastError` Chrome sets. An external port
+    or keeps it open, a worker answers with nothing (no `runtime.lastError`,
+    which Chrome sets for a message nobody answers), and an extension page
+    keeps its channel open, so another context's answer still reaches the
+    sender. Messages from one tab are held in order. An external port
     (`runtime.onConnectExternal`) keeps the `sender.tab` Chromium
     gives it, and so does a message from a page framed in another
     extension's panel.

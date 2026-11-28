@@ -123,7 +123,7 @@ in the worker only; an extension page has its own transport and namespaces
 
 | Direction | Message | Meaning |
 |-----------|---------|---------|
-| bridge → relay | `{hello: {instance, sessions}}` | Sent first on every port, once the worker's debugger sessions are known. `instance` is this worker start's id. `sessions` lists, for each Chromium tab the target list names (`chrome.debugger.getTargets`), the state of this extension's own debugger session there: `{tab, state}` with `state` `attached` (the session answers), `not-attached` (Chromium said so: "Debugger is not attached", or "No tab with id"), or `unknown` (a timeout or any other error). A tab the hello does not name has no evidence. A call waits for the hello, for at most about 2 s (`HELLO_TIMEOUT_MS`), so the engine knows the instance before any call. |
+| bridge → relay | `{hello: {instance, sessions}}` | Sent first on every port, at once, with `instance` alone; then again with `sessions` once the worker's debugger sessions are probed (2026-11-28: the probes do not hold the identity). `instance` is this worker start's id. `sessions` lists, for each Chromium tab the target list names (`chrome.debugger.getTargets`), the state of this extension's own debugger session there: `{tab, state}` with `state` `attached` (the session answers), `not-attached` (Chromium said so: "Debugger is not attached", or "No tab with id"), or `unknown` (a timeout or any other error). A tab the hello does not name has no evidence. A call waits for the hello, for at most about 2 s (`HELLO_TIMEOUT_MS`), so the engine knows the instance before any call. |
 | bridge → relay | `{call: {id, method, args, instance}}` | A bridged API call; `id` counts up per worker start. |
 | relay → bridge | `{reply: {id, instance, result?, error?}}` | Its answer. An instance other than the bridge's is ignored. Unanswered after 10 s, the bridge rejects. |
 | relay → bridge | `{deliver: {id, event, tabId}}` | An event to dispatch. `id` is the engine's, unique per launch. |
@@ -167,8 +167,8 @@ own DevTools probe included. So each tab the list names is asked with
 `sendCommand` (`Runtime.evaluate` of `1`), and only a session this extension
 opened answers. Each probe is raced against 1 s (`PROBE_TIMEOUT_MS`), and the
 whole chain, `getTargets` included, against 2 s (`HELLO_TIMEOUT_MS`): when the
-chain has not settled by then the hello names no session, which forgets
-nothing. A probe that has not answered is `unknown`, which keeps the debugger. The probe's `Runtime.evaluate` is a trivial expression
+chain has not settled by then the second hello names no session, which forgets
+nothing. Calls and held external messages go after the identity hello, which no probe holds (2026-11-28). A probe that has not answered is `unknown`, which keeps the debugger. The probe's `Runtime.evaluate` is a trivial expression
 with no side effect; whether it answers on a page paused by `Debugger.pause`
 or on a hidden tab was not verified in this cycle (no run paused a page),
 and the timeout makes that harmless (the state is `unknown`, the debugger is
@@ -580,9 +580,12 @@ debuggers are kept", and the tab is not hidden (`review4-broken-run1.out`).
   is never called; its `sidePanel` too, and all of them on `browser` as on
   `chrome`. The same holds for one namespace whose install fails, in a
   page and in a worker ("Fail closed", below).
-- An external message (`runtime.onMessageExternal`) follows the same rules,
-  and waits for the engine's word when its sender's tab id is unknown to the
-  context ("A web page framed in a panel is no `sender.tab` either", below).
+- An external message (`runtime.onMessageExternal`) is wrapped in every bridged
+  extension, not only in one with a side panel: the wrapper has its own event
+  object, lays the strip's fields over a sender's tab, and asks `stripOf` for
+  each message from a tab. Only an extension that can have a side panel holds
+  such a message for the engine's word when its sender's tab id is unknown to
+  the context ("A web page framed in a panel is no `sender.tab` either", below).
 - A message from a tab (`sender.tab`) is delivered synchronously, so Chromium gets
   the answer to its keep-open question at once: the wrapper returns true only when a
   listener of this context kept the channel open (returned true or a promise). A
@@ -847,7 +850,7 @@ browser to ask).
 | `query(info)` | S | every key of the reference; an unknown key rejects `Unexpected property: 'k'.`. `title` and `url` filters match only tabs the extension may see. `windowType` matches `"normal"` only. |
 | `get(id)` | F / S | live: forward `get(id)`; synthetic: the snapshot's object |
 | `getCurrent()` | F / S | `View(tab)` in a strip: as `get`; otherwise `undefined` |
-| `create(props)` | R | `OpenTab { window, url, active }`: `windowId` (or none: the model's focused window), `url` resolved against the extension's origin and checked as Chromium checks it (default `about:blank`), `active` (default true; `selected` is its old name). `index`, `pinned`, `openerTabId` are ignored: a new tab goes where osmena puts new tabs. Reply `Tab(id)`; resolves with the tab object once the snapshot holding it is published. |
+| `create(props)` | R | `OpenTab { window, url, active }`: `windowId` (or none: the model's focused window), `url` resolved against the extension's origin and checked as Chromium checks it (default `about:blank`), `active` (default true; `selected` is its old name). `index`, `pinned`, `openerTabId` are ignored: a new tab goes where osmena puts new tabs. Reply `Tab(id)`; resolves with the tab object once the tab has its Chromium id, or after `SETTLE_LIMIT` with the synthetic id it has (2026-11-28). |
 | `duplicate(id)` | R | `OpenTab` in the tab's window at the tab's URL, active; history is not copied |
 | `remove(id \| ids)` | R | `CloseTabs(ids)`; resolves `undefined` once the published strip no longer shows them, so a query straight after does not list them |
 | `update(id?, props)` | R / F / S | `active`, `highlighted` or `selected` true on a tab that is not active: `ActivateTab`, then (once the tab is active and live) forward `update` with the remaining keys, or `get` when none remain. Otherwise forward `update` with the remaining keys. `pinned`, and those three keys, are never forwarded. A `url` on a synthetic id without activation rejects as not loaded. No id: the current window's active tab. |
@@ -965,7 +968,7 @@ row is skipped, and new reports for it are refused).
 
 - **Tab ids.** An extension sees **Chromium's tab id** for a tab that has a browser and is not deferred, so every id-addressed Chromium API accepts it unchanged. A tab with no Chromium id (a deferred tab; a live tab whose id the table could not learn within two seconds) has a **synthetic id**: the first free integer at or above `2_000_000_000` (`ids::SYNTHETIC_BASE`), never one the table holds, stable for that tab until it closes. A deferred tab that is being warmed has a browser, but stays on its synthetic id: the warm's browser is temporary.
 - **When a tab's id changes** (a deferred tab is shown; a late table entry arrives) the bridge fires `chrome.tabs.onReplaced(addedTabId, removedTabId)`. The old id **keeps resolving** in every bridged and forwarded `chrome.tabs` call for as long as the tab lives (the router translates it), so an extension that ignores `onReplaced` still works through `chrome.tabs`; only APIs the bridge does not see (`scripting`, `debugger`) need the new id, which `tabs.get(oldId)` returns.
-- **A new live tab is held back until its id is known.** The engine keeps the snapshot it was given and publishes it (answers queries from it, diffs it for events) only once the table has an id for every tab that is not deferred, or two seconds have passed (`state::PUBLISH_WAIT`). So `onCreated` carries the real id in the ordinary case, and `tabs.create` resolves after that publish with the tab object extensions will go on seeing.
+- **A new live tab is held back until its id is known.** The engine keeps the snapshot it was given and publishes it (answers queries from it, diffs it for events) only once the table has an id for every tab that is not deferred, or two seconds have passed (`state::PUBLISH_WAIT`). So `onCreated` carries the real id in the ordinary case, and `tabs.create` resolves once its tab has that id (or after `SETTLE_LIMIT`, with the synthetic id), with the tab object extensions will go on seeing; `windows.create` waits for its window's tabs the same way (2026-11-28).
 - **A worker's tab calls wait for the real ids too (2026-11-27).** A worker's call was never held, so a worker that started early was answered from whatever was published: no tabs before the first strip, and synthetic ids for live tabs when the strip had been published before the helper's first listing (a browser that starts and then has an extension installed: the strip goes out after two seconds, the helper lists a moment later). An extension that kept such an id and handed it to Chromium's own `debugger.attach`, `scripting.executeScript` or `tabs.sendMessage` got "No tab with id" (the cause of `run.sh pump`'s occasional "no page target for the background tab"). `BridgeState::worker_call` now holds a worker's call that reads or names tabs (`hands_out_tab_ids`: every `chrome.tabs` function but the bridge's own `stripOf`, and `windows.get`, `getAll`, `getCurrent` and `getLastFocused` asked for with `populate: true`) while the ids are pending (`ids_pending`): nothing is published yet, or a live tab of the published strip still has a synthetic id and either the helper's first listing has not been joined (`table_joined`, called by the relay for a listing that parsed) or a strip is waiting for its ids. The held calls are answered in arrival order (`Hold::Ids`, in `settle`), each after `PUBLISH_WAIT` at most with what there is; a call that waited the bound out for a listing that never came ends the waiting for the calls after it. Every other worker call is answered at once, and a page's calls are not queued behind a worker's held one.
 - **Window ids** are osmena's: `windowId = WindowId.0`. The model counts from 1, so an id is never 0, `WINDOW_ID_NONE` (-1) or `WINDOW_ID_CURRENT` (-2). Chromium's own window ids never reach an extension (the whole `windows` namespace is replaced, and forwarded tab objects have `windowId` overwritten) and no window id is ever forwarded to Chromium, so the two spaces cannot meet.
 - **Group ids** are osmena's: `groupId = FolderId.0` (from 1), `-1` (`TAB_GROUP_ID_NONE`) for a tab in no folder. `ids::group_id` maps a folder to its id and `groups::folder_of` an id back to its folder ("Messages Phase 7 adds").
@@ -1189,10 +1192,7 @@ an error is Chromium's own and comes after the hold, not at once: a
 promise rejects with it, and a callback form logs it to the console
 (`js/page_report.js`, `heldSend`). The held messages
 also go at the page's `pagehide`, and before its own `window.close()`
-asks the engine to close it (2026-11-27). The flush trade-off: a message
-flushed at `pagehide` or by `window.close()` may arrive before the
-worker has been told the panel's id, so it can lack `sender.tab`. That
-is accepted so that the message is not lost. The state forgets a wait nobody
+asks the engine to close it (2026-11-27). The flush trade-off: a message flushed at `pagehide` or by `window.close()` before the worker has been told the panel's id arrives WITH `sender.tab` naming the panel, not without it. That is accepted so that the message is not lost. The state forgets a wait nobody
 reported on after `PUBLISH_WAIT`. Seen in `panel.sh panel`: the at-load message
 of each of the run's panel pages reached the worker without
 `sender.tab`, the word coming within the same second as the report.
@@ -1238,13 +1238,7 @@ covers a worker the message itself started, whose own question
 (`bridge.panels`) is not answered yet, and a panel that has just
 opened. `stripOf` is not held for the tab ids at a worker's first
 start (`hands_out_tab_ids`), so the wait is one round trip to the
-engine. After a held delivery, when no listener answered and none kept
-the channel, the wrapper answers with nothing: it kept the channel open
-itself and nothing else would close it. The sender then gets
-`undefined` without the `runtime.lastError` Chromium sets for a message
-nobody answers, and where two contexts of the extension listen, that
-empty answer can come before the other context's. A context that knows
-the id delivers at once and returns what `onMessage`'s wrapper returns.
+engine. After a held delivery, a worker whose listeners keep no channel answers with nothing: the wrapper kept the channel open itself and nothing else would close it. Where another context of the extension answers the same message, that empty answer can come first (a worker does this; an extension page does not, see below). Held messages of one tab are delivered in the order they came (2026-11-28). An extension page holds a message only until it has been told its panels: then a tab it does not know is no panel, and the message goes at once. Before then it holds the message, keeps the channel open, and answers nothing of its own; if no listener of the page keeps the channel, the channel stays open until the page goes, and another context's answer still reaches the sender (2026-11-28). A context that knows the id delivers at once and returns what `onMessage`'s wrapper returns.
 Not done: a port (`runtime.onConnectExternal`'s `port.sender`) is
 Chromium's, as `onConnect`'s is; and a panel's id is told only to the
 panel's own extension, so a page framed in one extension's panel that
