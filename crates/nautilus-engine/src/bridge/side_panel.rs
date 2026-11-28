@@ -853,7 +853,10 @@ pub(crate) fn notice_event(
     let mut info = serde_json::Map::new();
     info.insert("windowId".to_string(), json!(world.window_id(open.window)));
     info.insert("path".to_string(), json!(open.page));
-    if let Some(tab) = open.tab.and_then(|tab| world.tab_id(tab)) {
+    // The strip's id while it holds the tab, else the id the panel's record
+    // kept: a tab that closed is pruned from the strip before its notice is
+    // sent, and the notice must still name it.
+    if let Some(tab) = open.tab.and_then(|tab| world.tab_id(tab)).or(open.tab_id) {
         info.insert("tabId".to_string(), json!(tab));
     }
     (open.extension.clone(), name, Value::Object(info))
@@ -1964,6 +1967,7 @@ mod tests {
             page: "panel.html?tab=101".to_string(),
             window: WindowId(1),
             tab: Some(TabId(1)),
+            tab_id: None,
         };
         assert_eq!(
             notice_event(&world, &PanelNotice::Opened(tab_panel.clone())),
@@ -1985,6 +1989,42 @@ mod tests {
                 "sidePanel.onClosed",
                 json!({ "windowId": 11, "path": "panel.html" })
             )
+        );
+    }
+
+    #[test]
+    fn a_closed_panel_names_its_tab_after_the_strip_has_let_the_tab_go() {
+        // Tab 9 is not in the strip any more (its id was pruned as it
+        // closed); the panel's record kept the id the bridge had named it.
+        let world = Fake::default();
+        let closed = OpenPanel {
+            view: TabId(21),
+            extension: EXT.to_string(),
+            page: "panel.html?tab=109".to_string(),
+            window: WindowId(1),
+            tab: Some(TabId(9)),
+            tab_id: Some(109),
+        };
+        assert_eq!(
+            notice_event(&world, &PanelNotice::Closed(closed)),
+            (
+                EXT.to_string(),
+                "sidePanel.onClosed",
+                json!({ "windowId": 11, "tabId": 109, "path": "panel.html?tab=109" })
+            )
+        );
+        // A tab the strip still holds is named by the strip, as before.
+        let open = OpenPanel {
+            view: TabId(22),
+            extension: EXT.to_string(),
+            page: "panel.html?tab=101".to_string(),
+            window: WindowId(1),
+            tab: Some(TabId(1)),
+            tab_id: Some(999),
+        };
+        assert_eq!(
+            notice_event(&world, &PanelNotice::Closed(open)).2["tabId"],
+            json!(101)
         );
     }
 }

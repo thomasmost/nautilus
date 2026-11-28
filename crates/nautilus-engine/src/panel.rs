@@ -231,6 +231,10 @@ pub(crate) struct OpenPanel {
     pub window: WindowId,
     /// The tab the panel belongs to; `None` for the window's panel.
     pub tab: Option<TabId>,
+    /// The extension-visible id of `tab` as the bridge last named it
+    /// (`refresh_tab_ids`). A notice about the panel can be sent after the
+    /// strip has let go of the tab, and then names this id.
+    pub tab_id: Option<i64>,
 }
 
 /// What became of a panel, for `chrome.sidePanel.onOpened`/`onClosed`.
@@ -287,6 +291,7 @@ impl PanelRegistry {
             page: expected.page,
             window: expected.window,
             tab: expected.tab,
+            tab_id: None,
         };
         self.open.push(panel.clone());
         Some(panel)
@@ -316,6 +321,16 @@ impl PanelRegistry {
 
     pub(crate) fn all(&self) -> impl Iterator<Item = &OpenPanel> {
         self.open.iter()
+    }
+
+    /// Each open panel's tab id, as the bridge names the tab now. An id the
+    /// bridge does not name leaves the panel's last one in place.
+    pub(crate) fn refresh_tab_ids(&mut self, ids: impl Fn(TabId) -> Option<i64>) {
+        for panel in &mut self.open {
+            if let Some(id) = panel.tab.and_then(&ids) {
+                panel.tab_id = Some(id);
+            }
+        }
     }
 
     pub(crate) fn of_extension<'a>(
@@ -586,5 +601,21 @@ mod tests {
         assert!(panels.bind(TabId(20), EXT, "panel.html").is_some());
         panels.settle(8);
         assert!(panels.get(TabId(20)).is_some());
+    }
+
+    #[test]
+    fn a_panel_keeps_the_tab_id_the_bridge_last_named() {
+        let mut panels = PanelRegistry::default();
+        panels.expect(1, EXT, &open(1, Some(4), "panel.html?tab=4"));
+        panels.bind(TabId(21), EXT, "panel.html?tab=4").unwrap();
+        assert_eq!(panels.get(TabId(21)).unwrap().tab_id, None);
+        panels.refresh_tab_ids(|tab| (tab == TabId(4)).then_some(104));
+        assert_eq!(panels.get(TabId(21)).unwrap().tab_id, Some(104));
+        // The strip no longer holds the tab: the last id stays.
+        panels.refresh_tab_ids(|_| None);
+        assert_eq!(panels.get(TabId(21)).unwrap().tab_id, Some(104));
+        // A replaced tab names its new id.
+        panels.refresh_tab_ids(|tab| (tab == TabId(4)).then_some(204));
+        assert_eq!(panels.get(TabId(21)).unwrap().tab_id, Some(204));
     }
 }

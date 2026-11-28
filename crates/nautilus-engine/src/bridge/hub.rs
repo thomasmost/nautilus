@@ -231,6 +231,19 @@ impl Hub {
         let Some(delegate) = self.delegate.upgrade() else {
             return;
         };
+        // Before the strip is pruned (`strip_changed`): each open panel keeps
+        // the id its tab has now, for a notice sent after the tab is gone.
+        {
+            let state = self.state.borrow();
+            let world = StripWorld {
+                snapshot: &state.published,
+                ids: &state.ids,
+            };
+            delegate
+                .panels
+                .borrow_mut()
+                .refresh_tab_ids(|tab| side_panel::World::tab_id(&world, tab));
+        }
         let panels = delegate
             .panels
             .borrow()
