@@ -13,7 +13,7 @@ use cef::{
 use dpi::PhysicalSize;
 use keyboard_types::{Key, KeyState, NamedKey};
 use osmena_core::{
-    ButtonAction, EngineEvent, EngineInput, MouseButton, PageCommand, PendingTab, TabId,
+    ButtonAction, EngineEvent, EngineInput, KeyInput, MouseButton, PageCommand, PendingTab, TabId,
 };
 use osmena_engine::{EngineError, FrameRef, PagePaint, ScreenRect, TabHost as TabHostApi};
 use raw_window_handle::RawWindowHandle;
@@ -788,26 +788,7 @@ impl TabHostApi for TabHost {
                 }
                 host.send_mouse_wheel_event(Some(&mouse(x, y, flags)), steps_x, steps_y);
             }
-            EngineInput::Key(key) => {
-                for spec in input::key_events(&key) {
-                    let event = KeyEvent {
-                        type_: match spec.kind {
-                            KeyEventKind::RawKeyDown => KeyEventType::RAWKEYDOWN,
-                            KeyEventKind::KeyUp => KeyEventType::KEYUP,
-                            KeyEventKind::Char => KeyEventType::CHAR,
-                        },
-                        modifiers: spec.modifiers,
-                        windows_key_code: spec.windows_key_code,
-                        native_key_code: spec.native_key_code,
-                        is_system_key: 0,
-                        character: spec.character,
-                        unmodified_character: spec.unmodified_character,
-                        focus_on_editable_field: 0,
-                        ..KeyEvent::default()
-                    };
-                    host.send_key_event(Some(&event));
-                }
-            }
+            EngineInput::Key(key) => send_key(&host, &key),
             EngineInput::ImeStart => {}
             EngineInput::ImePreedit(text) => {
                 host.ime_set_composition(Some(&CefString::from(text.as_str())), None, None, None);
@@ -971,9 +952,46 @@ pub(crate) fn set_view_focused(browser: &Browser, view: &ViewState, tab: TabId, 
     }
 }
 
-/// Carry out a choice from the page's context menu. The editing
-/// commands go to the frame the menu was opened in; the rest are the
-/// browser host's tools, at the point the menu was opened.
+/// Send a view one key event of the shell's, as the CEF events it
+/// stands for (`input::key_events`).
+fn send_key(host: &cef::BrowserHost, key: &KeyInput) {
+    for spec in input::key_events(key) {
+        let event = KeyEvent {
+            type_: match spec.kind {
+                KeyEventKind::RawKeyDown => KeyEventType::RAWKEYDOWN,
+                KeyEventKind::KeyUp => KeyEventType::KEYUP,
+                KeyEventKind::Char => KeyEventType::CHAR,
+            },
+            modifiers: spec.modifiers,
+            windows_key_code: spec.windows_key_code,
+            native_key_code: spec.native_key_code,
+            is_system_key: 0,
+            character: spec.character,
+            unmodified_character: spec.unmodified_character,
+            focus_on_editable_field: 0,
+            ..KeyEvent::default()
+        };
+        host.send_key_event(Some(&event));
+    }
+}
+
+/// Carry out a page command for a view: a choice from the page's
+/// context menu, or an editing command of the menu bar's.
+///
+/// A choice from the context menu is for the frame the menu was opened
+/// in (the editing commands) or for the browser host's tools at the
+/// point it was opened (the rest).
+///
+/// With no menu open the command is the macOS menu bar's, which took
+/// its key equivalent (Cmd+Z and the rest) before the window saw the
+/// key. The view is then sent that key (`input::key_for_command`), so
+/// the page's own handler runs first, as it does for every other key: a
+/// page with an undo of its own (an editor that keeps its own history)
+/// must get the key and not Chromium's undo underneath it. A page that
+/// leaves the key alone has the command carried out on its focused
+/// frame by `delegate::unhandled_key`, once. A view without the
+/// keyboard, a command with no key (Delete) and every other platform
+/// get the command on the focused frame directly.
 pub(crate) fn page_command(
     browser: &Browser,
     view: &Rc<ViewState>,
@@ -985,15 +1003,33 @@ pub(crate) fn page_command(
     };
     // The menu's point and frame are copied out; the borrow ends here, so
     // no CEF call below runs under it (a closed menu would need it).
-    let (point, frame) = {
+    let (point, menu_frame, from_menu) = {
         let menu = view.context_menu.borrow();
         let point = menu.as_ref().map(|m| (m.x, m.y));
-        let frame = menu
-            .as_ref()
-            .and_then(|m| m.frame.clone())
-            .or_else(|| browser.main_frame());
-        (point, frame)
+        let frame = menu.as_ref().and_then(|m| m.frame.clone());
+        (point, frame, menu.is_some())
     };
+    let press = input::key_for_command(
+        &command,
+        from_menu,
+        view.focused.get(),
+        cfg!(target_os = "macos"),
+    );
+    if let Some(press) = press {
+        log::debug!("tab {}: {command:?} sent as its key", view.label());
+        let release = KeyInput {
+            state: KeyState::Up,
+            ..press.clone()
+        };
+        send_key(&host, &press);
+        send_key(&host, &release);
+        return;
+    }
+    // The menu's frame; with no menu, the frame that has the focus,
+    // which is where an editing command belongs.
+    let frame = menu_frame
+        .or_else(|| browser.focused_frame())
+        .or_else(|| browser.main_frame());
     let Some(frame) = frame else {
         return;
     };

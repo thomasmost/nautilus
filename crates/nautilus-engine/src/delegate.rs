@@ -2690,6 +2690,32 @@ mod tests {
     }
 
     #[test]
+    fn the_key_sent_for_an_editing_command_is_read_back_as_that_command() {
+        // `host::page_command` sends the page the key (`input::edit_key`);
+        // a page that leaves it alone hands it to `unhandled_key`, which
+        // must read the same command off it, or the menu bar's Undo
+        // would do nothing, or something else.
+        use osmena_core::PageCommand;
+        for (command, edit) in [
+            (PageCommand::Undo, EditCommand::Undo),
+            (PageCommand::Redo, EditCommand::Redo),
+            (PageCommand::Cut, EditCommand::Cut),
+            (PageCommand::Copy, EditCommand::Copy),
+            (PageCommand::Paste, EditCommand::Paste),
+            (PageCommand::PasteAsPlainText, EditCommand::PastePlain),
+            (PageCommand::SelectAll, EditCommand::SelectAll),
+        ] {
+            let press = crate::input::edit_key(&command).expect("an editing key");
+            let events = crate::input::key_events(&press);
+            assert_eq!(
+                edit_command(events[0].modifiers, events[0].windows_key_code),
+                Some(edit),
+                "{command:?}"
+            );
+        }
+    }
+
+    #[test]
     fn other_chords_are_left_alone() {
         // Ctrl+C is the renderer's own on Windows and Linux.
         assert_eq!(edit_command(FLAG_CONTROL, 0x43), None);
