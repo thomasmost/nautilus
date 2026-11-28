@@ -723,6 +723,88 @@ A task is complete only when:
   when a bug or feature turns out to be upstream; re-check every `C` entry
   on a CEF bump.
 
+## Status and handoff (2026-11-28, the final round of the panel's handshake)
+
+Commits after `cd0bc28` (the review's fixes, each commit's trailer
+Fable 5.2; two commits combine items, said below): `c11073e` (I-1 with
+M-6 and the page side of I-2, combined), `6302436` (M-1), `6a187a1`
+(M-2 and M-3, combined), `09ac026` (the I-2 scripted check and the
+cold-start step), `43a4c8b` (a revert of M-3's closed-early rule, below),
+`6516276` (CHANGELOG), `d7ec500` (M-7, 127.0.0.1), `8911a19` (the idle
+check), `27611c6` (bridge_check's clocks), `152bb48` (docs),
+`ee64eaa` (M-5 convention), `2b71c88` (the stripOf hold, below), `8801e91`
+(panel log kept on failure). The code the final runs measured is `8801e91`.
+
+What is true now:
+
+- I-1, the hold's race. The race exists in the code: a worker's
+  identity hello waited for the debugger's probes (up to 2 s), and the
+  first held external message waited for the hello, against a 1 s bound.
+  The fix: the identity hello goes at once, the sessions in a second hello
+  (`bridge.js` `adopt`); the hold ends at the engine's answer or at 5 s
+  (`runtime.js` `HOLD_MS` = 3 s relay wait + 2 s hello bound), and a message
+  delivered at the bound is logged. The race was NOT reproduced in the real
+  browser: the baseline at `cd0bc28` (`panel.sh panel`, a stopped worker
+  with a debugger session on a background tab, three cycles, twice) gave
+  first answers of 47 to 92 ms, with no `sender.tab`. The bridge_check case
+  that fails on the old scripts is the evidence for the race (the first
+  hello carries sessions the probes have not given). `panel_checks.py`'s
+  cold-start step is a guard, and passes at the old code too.
+- I-2, the page's competing answer. An extension page no longer holds a
+  message after it has been told its panels (a tab it does not know is then
+  no panel), and it never sends an answer for a message no listener of it
+  keeps; a worker still sends an empty answer when no listener keeps the
+  channel (the one case not changed, documented in the README). Chromium's
+  rule was not measured with a probe: what is known is that the first
+  response wins, from the code's own comments and the scripted check
+  `external-slow` (the worker's 300 ms answer reaches a tab and a panel
+  frame past a page's silent listener, in the runs that passed).
+- M-1 (`sidePanel.onClosed` lacking `tabId`): the open panel's record keeps
+  the tab's id, refreshed before each prune. The check "closing a tab closes
+  its own panel, and onClosed names the tab" passed in all 14 `panel` runs of
+  this round.
+- M-2, M-3 (windows.create waits for its tabs' ids, as tabs.create does).
+  The "closed before its id arrives, answered at once" rule was added and
+  REVERTED the same day: a strip published since the reply can be an older
+  snapshot without the new tab, so a tab not yet published was failed (the
+  external-message control tab). The engine has no signal for a tab closed
+  before its publication, so the answer waits for the id or the 5 s limit,
+  as before. The CHANGELOG and the protocol document say so now.
+- stripOf (`2b71c88`): a web page's first message from a tab the strip does
+  not show yet was given with index and windowId -1 when the worker's
+  `stripOf` was answered null before the publish. A worker's `stripOf` for
+  such a tab is held (`Hold::Strip`) while a strip is held back.
+- M-4, M-5, M-6, M-7: done as the brief says (CHANGELOG wording of the
+  web page's place in the strip, the convention of the wrap in every
+  bridged extension, the per-tab queue with its bridge_check case, the
+  127.0.0.1 address and the bind message).
+- The idle check (I15): fails only on a restart after an engine send to the
+  extension (`event`/`delivery ... sent`); prints those sends; a failed run
+  keeps its logs under `ci/side-panel/out/`. Six runs at `8801e91`, 9 checks
+  each, all exit 0, no worker restart logged in any window.
+- `panel` is NOT green at `8801e91`. Five runs (the final evidence,
+  `evidence/final-5/`): three passed (173 checks each), two failed. Run 3:
+  one check, the first message of a web page in a tab carried index -1
+  (`failed-panel-*.log`). Run 4: eleven checks: the first action click on the
+  focused tab (`TabId(1)`) was "sent to the bridge" and not "opened or closed
+  its side panel", and the cold-start checks after it. Hunt 2 at the same code:
+  4 of 6 passed; the clicks went to `TabId(2)` in every passing
+  run and to `TabId(1)` in every failing one, so the cause is in which tab is
+  focused when the control clicks, or in `ExtensionManager::click` ->
+  `side_panel::action_click` (`window_of`, the tab's options). NOT
+  root-caused. Before this round the same suite passed three single runs
+  (`cold-base2`, `panel-i2`, and the eleven-mode run at `ee64eaa`). Do not read the
+  panel suite as green until the cause is found.
+- The signed-in Claude panel has NOT been verified by any script. The owner
+  should open it signed in on the next build (README, checklist item 25).
+- Not run: Windows (nothing built or run there); the eleven modes at the
+  earlier code are `evidence/final-4/`, the final ones `evidence/final-5/`.
+
+Not verified in this round: the click failure's cause; whether the
+tab-message index race is the same as the one `2b71c88` addresses (the
+runs with the fix show it still in one run of five); Chromium's
+behaviour for a kept-open channel with a probe; a Windows run.
+
 ## Status and handoff (2026-11-28, the panel's handshake)
 
 The owner, on build 98, signed in to claude.ai: the Claude button

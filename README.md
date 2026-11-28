@@ -337,12 +337,17 @@ under `<dir>` instead, for a second Nautilus beside the first.
   (`functional-samples/cookbook.sidepanel-global` and
   `cookbook.sidepanel-site-specific`; run at its commit `7314683`),
   copy it with a probe added to its page, and click its action three
-  times; `sample-site` needs `www.google.com` to load. **Status:** on
-  2026-11-27, at the end of the branch's last round of fixes, `panel`
-  passed 127 checks, `groups` 59 and `behavior` 23, none failing, and
-  on the same bundle `phase5.py` 76, `run.sh spike` 54, `pump` 7,
-  `reload` 7, `zombie` 21, `stop` 17, `idle` 9 and `broken` 14; the
-  two samples last ran earlier that day, before the groups and
+  times; `sample-site` needs `www.google.com` to load. **Status:** at commit `8801e91` (the code the final runs of
+  2026-11-28 measured; the docs after it change no code): `phase5.py` 76
+  checks, `run.sh spike` 54, `pump` 7, `reload` 7, `zombie` 21, `stop` 17,
+  `idle` 9 (six runs, 9 each) and `broken` 14, all passing with every launch
+  exiting 0; `groups` 59 and `behavior` 23, all passing. `panel` is NOT green
+  on this commit: of five runs, three passed (173 checks each) and two failed
+  (one check in one run; eleven in the other, from a first click that went to
+  the worker and not to the panel, and the cold-start checks after it). Not
+  explained yet; the status section of 2026-11-28 (the final round) has the
+  signatures. The earlier counts of 2026-11-27 (`panel` 127) are superseded;
+  the two samples last ran earlier that day, before the groups and
   commands work, with 11 and 22. Not in CI.
   No run presses a key or moves the pointer: the toolbar's button, a
   shortcut's keys and everything inside a panel are checklist item 25.
