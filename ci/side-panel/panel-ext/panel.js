@@ -5,6 +5,11 @@
 const pointer = document.getElementById('pointer');
 const keys = document.getElementById('keys');
 
+// An external message's listener that ignores every message, as an extension
+// page's own listener may: a web page's message the worker answers must still
+// reach the page that sent it (the external-slow check of panel_checks.py).
+chrome.runtime.onMessageExternal.addListener(() => undefined);
+
 document.addEventListener('mousemove', (event) => {
   pointer.textContent = `${event.clientX}, ${event.clientY} of ${innerWidth} x ${innerHeight}`;
 });

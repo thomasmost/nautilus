@@ -28,11 +28,11 @@ extension's externally_connectable.</p>
     },
   };
   // One message, by callback: the answer, runtime.lastError, and how long.
-  const send = (label) => new Promise((resolve) => {
+  const send = (label, type = 'external-ping') => new Promise((resolve) => {
     const started = performance.now();
     const timer = setTimeout(() => resolve({ label, timedOut: true }), 8000);
     try {
-      chrome.runtime.sendMessage(ext, { type: 'external-ping', where, label }, (answer) => {
+      chrome.runtime.sendMessage(ext, { type, where, label }, (answer) => {
         clearTimeout(timer);
         const error = chrome.runtime.lastError;
         resolve({ label, answer: answer === undefined ? null : answer, lastError: error ? error.message : null, ms: Math.round(performance.now() - started) });
@@ -47,6 +47,9 @@ extension's externally_connectable.</p>
   out.first = await send('first');
   await sleep(1500);
   out.second = await send('second');
+  // Answered by the worker after a while, the page's own listener silent
+  // (panel.js); a web page's channel must not be answered by anything else.
+  out.slow = await send('slow', 'external-slow');
   out.port = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ timedOut: true }), 8000);
     try {

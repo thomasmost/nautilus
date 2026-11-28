@@ -735,6 +735,10 @@ def external_check(h):
         silent = [[p.get("first"), p.get("second")] for p in group if not (answered(p, "first") and answered(p, "second"))]
         h.check(f"a web page {where} reaches the extension by external message, as it loads and later",
                 bool(group) and not silent, silent[:2])
+        slow = [p.get("slow") for p in group]
+        h.check(f"a web page {where} gets the worker's answer, given after a while, past a page's listener that ignores the message",
+                bool(group) and all(((s or {}).get("answer") or {}).get("slow") is True and (s or {}).get("lastError") is None for s in slow),
+                slow[:2])
         mute = [p.get("port") for p in group if ((p.get("port") or {}).get("echoed") or {}).get("echo") != {"hello": p.get("where")}]
         h.check(f"a web page {where} reaches the extension by an external port", bool(group) and not mute, mute[:2])
     lost = [p.get("parent") for p in framed

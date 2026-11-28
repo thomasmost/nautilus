@@ -115,6 +115,15 @@
     frameId: sender.frameId,
   });
   chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+    // Answered after a while, by this worker and not by a page's listener
+    // (which ignores the message: panel.js): the answer must still reach the
+    // sender (the external-slow check of panel_checks.py).
+    if (message && message.type === 'external-slow') {
+      const slow = senderOf(sender);
+      post('external', Object.assign({ where: message.where, label: message.label }, slow));
+      setTimeout(() => sendResponse({ slow: true, hasTab: slow.hasTab }), 300);
+      return true;
+    }
     if (!message || message.type !== 'external-ping') return undefined;
     const seen = senderOf(sender);
     post('external', Object.assign({ where: message.where, label: message.label }, seen));
