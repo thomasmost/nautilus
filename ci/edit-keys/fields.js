@@ -6,7 +6,8 @@
    root element) and answers each (POST /done). It decides nothing itself.
 
    Every field records the key-downs and key-ups it sees (the modifier
-   keys' own left out; each key-down's `code` beside its `key`), the undos and redos Chromium carried out in it
+   keys' own left out; each key-down's `code` beside its `key`), the
+   undos and redos Chromium carried out in it
    (`input` events of type historyUndo and historyRedo), and its cut, copy
    and paste events, which it cancels: the clipboard is the owner's, and a
    cancelled event neither writes nor reads it. A field with

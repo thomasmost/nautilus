@@ -261,6 +261,13 @@ has no releases yet; `Unreleased` holds everything on `main`.
   menu's shortcuts: it goes to the page as any key does, and pastes as
   plain text when the page leaves it alone, as before.
 
+- macOS: Undo, Redo, Cut, Copy, Paste and Select All from the menu bar
+  (and so Cmd+Z, Cmd+C, Cmd+V and the rest) work in an extension's side
+  panel when it has the keyboard, the Claude panel's message box for
+  one. They acted on the page behind the panel. And none of them
+  reaches a page that a crash panel, a block page or an open prompt
+  covers (osmena `4db5580`).
+
 - The Claude extension's side panel reaches the extension when you are
   signed in. The panel shows claude.ai in a frame, and that page asks
   the extension about the panel it is in; the extension answered as it

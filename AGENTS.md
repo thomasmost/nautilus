@@ -766,11 +766,11 @@ A task is complete only when:
 The owner's report: "something weird is going on with default hotkeys
 like CMD+Z". On the branch `edit-keys` (worktree
 `.worktrees/edit-keys/nautilus`, with osmena's `edit-keys` branch
-patched in), six commits after `cd0bc28`, not pushed. The pins in
-`Cargo.toml` still name the osmena revision `main` has: this change
-needs nothing of osmena's, and osmena `7520f0c` (the menu bar's pick
-goes to the view with the keyboard, a side panel's included) is
-adopted by moving the pins once it is pushed.
+patched in), after `cd0bc28`. The engine's change needs nothing of
+osmena's; the pins move with it to osmena `4db5580`, whose
+`routing::edit_target` sends the menu bar's pick to the view with the
+keyboard (a side panel's included), to the chrome while it takes
+every key, and to nobody under a crash panel or a block page.
 
 The cause. On macOS the menu bar takes the editing chords before the
 window sees the key, and osmena sends `TabHost::page_command`. The

@@ -355,8 +355,9 @@ under `<dir>` instead, for a second Nautilus beside the first.
   each command through the test control's `page_command`, which enters
   the engine where the menu bar's pick does. Checked: one undo per
   command and the key seen going down and up once each by the page, in
-  the main frame and in both frames, with the redo after it; the field with its own undo has
-  its handler run once and Chromium's undo not at all; select all;
+  the main frame and in both frames, with the redo after it; the field
+  with its own undo has its handler run once and Chromium's undo not
+  at all; select all;
   cut, copy, paste and paste as plain text (Opt+Shift+Cmd+V, the menu
   bar's chord) as one event each (the page cancels them, so the
   clipboard is neither read nor written); delete, which has no key; a
