@@ -6,7 +6,7 @@
    root element) and answers each (POST /done). It decides nothing itself.
 
    Every field records the key-downs and key-ups it sees (the modifier
-   keys' own left out), the undos and redos Chromium carried out in it
+   keys' own left out; each key-down's `code` beside its `key`), the undos and redos Chromium carried out in it
    (`input` events of type historyUndo and historyRedo), and its cut, copy
    and paste events, which it cancels: the clipboard is the owner's, and a
    cancelled event neither writes nor reads it. A field with
@@ -26,7 +26,7 @@ function chord(event) {
 }
 
 function fresh() {
-  return { keydowns: [], keyups: [], undos: 0, redos: 0, cut: 0, copy: 0, paste: 0, own: 0 };
+  return { keydowns: [], codes: [], keyups: [], undos: 0, redos: 0, cut: 0, copy: 0, paste: 0, own: 0 };
 }
 
 function fields() {
@@ -41,6 +41,7 @@ function instrument(field) {
   field.addEventListener("keydown", (event) => {
     if (event.key === "Meta" || event.key === "Shift") return;
     records[field.id].keydowns.push(chord(event));
+    records[field.id].codes.push(event.code);
     if (takesUndo && event.metaKey && !event.shiftKey && event.key.toLowerCase() === "z") {
       records[field.id].own += 1;
       event.preventDefault();

@@ -6,8 +6,11 @@
     python3 -I ci/edit-keys/check.py
 
 On macOS the menu bar takes Cmd+Z, Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V,
-Shift+Cmd+V and Cmd+A before the window sees the key, and the shell hands
-the engine a page command (`TabHost::page_command`). Nobody can press a key
+Opt+Shift+Cmd+V (Paste and Match Style) and Cmd+A before the window sees
+the key, and the shell hands the engine a page command
+(`TabHost::page_command`). A plain Shift+Cmd+V is no key equivalent of the
+menu bar's: it reaches the page as the key it is, like any other, and is
+not what this checks. Nobody can press a key
 here, and no key or pointer event of the system's is made: the test
 control's `page_command` (NAUTILUS_TEST_CONTROL, `{"page_command": "undo"}`)
 enters the engine where the menu bar's pick does, for the tab focused last,
@@ -22,10 +25,11 @@ Chromium gives a renderer process of its own). Each document asks this
 script for its steps and answers with what its fields saw. Checked:
 
   plain    a field of the main frame: one undo per command, and the page
-           sees the key (Cmd+Z, then Shift+Cmd+Z for the redo); select
-           all, and cut, copy, paste and paste as plain text as one event
-           each (the page cancels them: the clipboard is not touched);
-           delete, which has no key.
+           sees the key go down and up, once each (Cmd+Z, then
+           Shift+Cmd+Z for the redo); select all, and cut, copy, paste
+           and paste as plain text (Opt+Shift+Cmd+V) as one event each
+           (the page cancels them: the clipboard is not touched); delete,
+           which has no key.
   own      a field that takes Cmd+Z itself: its handler runs once and
            Chromium's own undo does not.
   same     a field in a frame of the page's site: the command reaches it.
@@ -33,6 +37,11 @@ script for its steps and answers with what its fields saw. Checked:
            command reaches it.
   unfocused  the view told it has no keyboard: the command is carried out
            on the focused frame all the same, with no key.
+  the log  the engine's line for a command sent as its key
+           (`sent as its key`, a debug line; run.sh serve turns it on)
+           is there once per such command and no more: a key Chromium
+           offered the menu bar again would come back as a second
+           command.
 
 Not checked here: a command from the page's context menu (it needs a
 pointer), a side panel's view (the control names tabs only), and the real
@@ -148,6 +157,8 @@ class Run:
     def __init__(self):
         self.failed = 0
         self.commands = 0
+        # The commands sent that the engine is to send on as a key.
+        self.keyed = 0
         self.control = Path(tempfile.mkdtemp(prefix="nautilus-edit-keys-ctl-"))
         os.chmod(self.control, 0o700)
         self.log = Path(tempfile.mkdtemp(prefix="nautilus-edit-keys-log-")) / "browser.log"
@@ -182,7 +193,11 @@ class Run:
             STEPS.ask("page", do="focus_frame", frame=owner)
         STEPS.ask(owner, do="setup", field=field, select=select)
 
-    def send(self, command):
+    def send(self, command, keyed=True):
+        """Send a page command; `keyed` when the engine is to send the
+        view its key (a command with a key, a view with the keyboard)."""
+        if keyed:
+            self.keyed += 1
         line = self.command({"page_command": command})
         if "carried out" not in line or "not carried out" in line:
             raise RuntimeError("the control did not carry the command out: " + line)
@@ -190,10 +205,10 @@ class Run:
     def read(self, field):
         return STEPS.ask(OWNER[field], do="state")["fields"][field]
 
-    def after(self, field, command, select=False):
+    def after(self, field, command, select=False, keyed=True):
         """Set `field` up, send `command`, and read its document twice."""
         self.setup(field, select)
-        self.send(command)
+        self.send(command, keyed)
         time.sleep(SETTLE)
         first = STEPS.ask(OWNER[field], do="state")
         time.sleep(AGAIN)
@@ -215,48 +230,54 @@ class Run:
 
         got = self.after("plain", "undo")
         self.expect("plain, undo: one step is undone, once", got, value="one two", undos=1)
-        self.expect("plain, undo: the page sees Cmd+Z, once", got, keydowns=["meta+z"])
+        self.expect("plain, undo: the page sees Cmd+Z go down and up, once each", got,
+                    keydowns=["meta+z"], keyups=["meta+z"])
 
         got = self.after("own", "undo")
-        self.expect("own, undo: the page's handler runs once", got, own=1, keydowns=["meta+z"])
+        self.expect("own, undo: the page's handler runs once, and the key comes up once", got,
+                    own=1, keydowns=["meta+z"], keyups=["meta+z"])
         self.expect("own, undo: Chromium's undo is left out", got, value=TEXT, undos=0)
 
         for field, where in [("same-field", "same"), ("cross-field", "cross")]:
             got = self.after(field, "undo")
             self.expect("%s, undo: the frame's field is undone, once" % where, got, value="one two", undos=1)
-            self.expect("%s, undo: the frame sees Cmd+Z, once" % where, got, keydowns=["meta+z"])
+            self.expect("%s, undo: the frame sees Cmd+Z go down and up, once each" % where, got,
+                        keydowns=["meta+z"], keyups=["meta+z"])
             # A redo of the undo just made in the frame: no setup in between.
             self.send("redo")
             time.sleep(SETTLE + AGAIN)
             self.expect("%s, redo: the step comes back, once, and the frame sees Shift+Cmd+Z" % where,
-                        self.read(field), value=TEXT, redos=1, keydowns=["meta+z", "meta+shift+z"])
+                        self.read(field), value=TEXT, redos=1, keydowns=["meta+z", "meta+shift+z"],
+                        keyups=["meta+z", "meta+shift+z"])
 
         got = self.after("plain", "select_all")
-        self.expect("plain, select all: everything is selected, the page sees Cmd+A", got,
-                    selection=[0, len(TEXT)], keydowns=["meta+a"])
+        self.expect("plain, select all: everything is selected, the page sees Cmd+A down and up", got,
+                    selection=[0, len(TEXT)], keydowns=["meta+a"], keyups=["meta+a"])
 
         for command, event, key in [
             ("copy", "copy", "meta+c"),
             ("cut", "cut", "meta+x"),
             ("paste", "paste", "meta+v"),
-            ("paste_as_plain_text", "paste", "meta+shift+v"),
+            # The menu bar's Paste and Match Style is Opt+Shift+Cmd+V.
+            ("paste_as_plain_text", "paste", "meta+alt+shift+v"),
         ]:
             got = self.after("plain", command, select=True)
-            self.expect("plain, %s: one %s event, the page sees the key" % (command, event), got,
-                        **{event: 1, "keydowns": [key], "value": TEXT})
+            self.expect("plain, %s: one %s event, the page sees %s down and up, once each" % (command, event, key),
+                        got, **{event: 1, "keydowns": [key], "keyups": [key], "codes": ["Key" + key[-1].upper()],
+                                "value": TEXT})
 
-        got = self.after("plain", "delete", select=True)
-        self.expect("plain, delete: the selection goes, with no key", got, value="", keydowns=[])
+        got = self.after("plain", "delete", select=True, keyed=False)
+        self.expect("plain, delete: the selection goes, with no key", got, value="", keydowns=[], keyups=[])
 
         # The view without the keyboard: no key can land, so the command
         # is carried out on the focused frame directly.
         for field, where in [("plain", "the page"), ("cross-field", "the other site's frame")]:
             self.setup(field)
             print("NOTE " + self.command({"view_focus": False}), flush=True)
-            self.send("undo")
+            self.send("undo", keyed=False)
             time.sleep(SETTLE + AGAIN)
             self.expect("unfocused, undo in %s: one step is undone, once, with no key" % where,
-                        self.read(field), value="one two", undos=1, keydowns=[])
+                        self.read(field), value="one two", undos=1, keydowns=[], keyups=[])
             print("NOTE " + self.command({"view_focus": True}), flush=True)
 
 
@@ -293,6 +314,12 @@ def main():
     if broken:
         print("FAIL the run: " + broken, flush=True)
         run.failed += 1
+    # A key the engine sent that came back as a second command (Chromium
+    # offering it to the menu bar, C7) would be sent as a key again.
+    sent = sum(1 for line in text.splitlines() if "sent as its key" in line)
+    if not broken:
+        run.check("the log: %d commands were sent as their keys, once each" % run.keyed, sent == run.keyed,
+                  "%d lines say `sent as its key`" % sent)
     run.check("the checks ended before the browser did (%d s of %d)" % (took, SECS), took < SECS)
     run.check("the launch passed (run.sh serve exited %s)" % status, status == 0,
               "; ".join(line for line in text.splitlines() if "FAIL serve:" in line))
