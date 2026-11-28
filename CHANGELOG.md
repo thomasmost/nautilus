@@ -249,6 +249,12 @@ has no releases yet; `Unreleased` holds everything on `main`.
 - `chrome.sidePanel.onClosed` names the panel's tab (`tabId`) when the
   tab closes: the notice could be sent after the tab had left the
   strip, and then had no `tabId`. The panel keeps the id it was last given.
+- A tab that closes keeps its id to the end. Now and then (two of
+  sixty tabs closed in a row) an extension was told the closing tab had
+  been replaced by a tab with a made-up id (`tabs.onReplaced`), then that
+  the made-up id was removed (`tabs.onRemoved`), and a side panel of that
+  tab closed naming it (`sidePanel.onClosed`): the browser had let go of
+  the tab's id before the window had listed its tabs without it.
 - `windows.create` answers with the real ids of the window's tabs, as
   `tabs.create` does: a tab the table had not yet been told the id of was
   answered with a synthetic one.

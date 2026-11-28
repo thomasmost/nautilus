@@ -254,6 +254,11 @@ pub(crate) struct BridgeState {
     /// strip before its next wait, and a tab's page can load and write to
     /// its extension before that.
     made: BTreeMap<TabId, Instant>,
+    /// The tabs of the published strip whose browser the engine has let go
+    /// of (`tab_gone`), until a strip without them is published: the table
+    /// forgets a closed tab's id before the shell describes the strip
+    /// without the tab, and the tab keeps its id meanwhile (`publish`).
+    gone: BTreeSet<TabId>,
 }
 
 impl BridgeState {
@@ -688,15 +693,24 @@ impl BridgeState {
     /// loaded and written to its extension by then. A tab the published
     /// strip holds already (a deferred tab woken) is not waited for.
     pub(crate) fn tab_made(&mut self, tab: TabId, now: Instant) {
+        self.gone.remove(&tab);
         if self.published.locate(tab).is_none() {
             self.made.insert(tab, now);
         }
     }
 
     /// The engine let go of `tab`'s browser: a tab closed before any strip
-    /// showed it is waited for no longer.
+    /// showed it is waited for no longer, and one the published strip still
+    /// shows keeps the id extensions know it by until the strip without it
+    /// is published. The table forgets the id at once, and the strip
+    /// republished for that change gave the closing tab a synthetic id:
+    /// `tabs.onReplaced` and then `tabs.onRemoved` with an id no extension
+    /// had seen, and `sidePanel.onClosed` naming it.
     pub(crate) fn tab_gone(&mut self, tab: TabId) {
         self.made.remove(&tab);
+        if self.published.locate(tab).is_some() && self.ids.is_live(tab) {
+            self.gone.insert(tab);
+        }
     }
 
     /// Whether a strip that could show a tab the published one lacks is on
@@ -955,8 +969,23 @@ impl BridgeState {
         }
         // A deferred tab stays on its synthetic id even while a hidden
         // browser warms it: that browser goes again.
+        // A tab whose browser the engine has closed keeps the id it has
+        // until the strip without it comes (`tab_gone`).
+        let kept = |tab: TabId| {
+            self.gone
+                .contains(&tab)
+                .then(|| self.ids.ext(tab))
+                .flatten()
+        };
         let pairs: Vec<(TabId, Option<i64>)> = tabs()
-            .map(|tab| (tab.id, if tab.deferred { None } else { chromium(tab.id) }))
+            .map(|tab| {
+                let id = if tab.deferred {
+                    None
+                } else {
+                    chromium(tab.id).or_else(|| kept(tab.id))
+                };
+                (tab.id, id)
+            })
             .collect();
         let replaced = self.ids.sync(&pairs);
         let events = differ::diff(&self.published, &next, &self.ids, &replaced);
@@ -972,6 +1001,7 @@ impl BridgeState {
         self.published = next;
         self.seq += 1;
         let published = &self.published;
+        self.gone.retain(|tab| published.locate(*tab).is_some());
         self.made.retain(|tab, since| {
             published.locate(*tab).is_none() && now.saturating_duration_since(*since) < PUBLISH_WAIT
         });
@@ -1765,6 +1795,57 @@ mod tests {
         assert_eq!(
             state.worker_call(call(8, EXT, "tabs", "stripOf", json!([433])), t0),
             vec![Effect::Reply(8, Ok(json!({ "panel": true })))]
+        );
+    }
+
+    #[test]
+    fn a_closed_tab_keeps_its_id_until_the_strip_without_it_is_published() {
+        // The engine has closed the tab's browser and the table has let go
+        // of its id, before the shell has described the strip without the
+        // tab. The table's change republishes the old strip: the tab is not
+        // given a made-up id (and no `tabs.onReplaced` says so), and its
+        // removal names the id the extension knows.
+        let (mut state, t0) = started(vec![tab(1, "a*"), tab(2, "b")]);
+        listen(&mut state, EXT, "tabs.onReplaced");
+        listen(&mut state, EXT, "tabs.onRemoved");
+        state.tab_gone(TabId(2));
+        let without = |t: TabId| (t != TabId(2)).then_some(100 + t.0 as i64);
+        assert_eq!(state.table_changed(&without, t0), vec![]);
+        assert_eq!(queried_ids(&mut state), vec![101, 102]);
+        let effects = state.strip_changed(
+            snapshot(vec![window(1, true, vec![tab(1, "a*")])]),
+            &without,
+            t0,
+        );
+        let [
+            Effect::Emit {
+                event: "tabs.onRemoved",
+                args,
+                ..
+            },
+        ] = &effects[..]
+        else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(args[0], json!(102));
+        // A tab made again under the same id (moved to another window) is
+        // a new tab: the table's word for it counts again.
+        state.strip_changed(
+            snapshot(vec![window(1, true, vec![tab(1, "a*"), tab(2, "b")])]),
+            &live,
+            t0,
+        );
+        state.tab_gone(TabId(2));
+        state.tab_made(TabId(2), t0);
+        let renamed = |t: TabId| Some(if t == TabId(2) { 202 } else { 100 + t.0 as i64 });
+        let effects = state.table_changed(&renamed, t0);
+        assert_eq!(
+            effects,
+            vec![Effect::Emit {
+                extension: EXT.to_string(),
+                event: "tabs.onReplaced",
+                args: vec![json!(202), json!(102)],
+            }]
         );
     }
 
