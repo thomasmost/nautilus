@@ -580,6 +580,61 @@ mod native {
         }
     }
 
+    /// The test control's `page_command`: an editing command of the menu
+    /// bar's Edit menu by name, as `{"page_command": "undo"}`.
+    #[cfg(feature = "test-hooks")]
+    fn control_page_command(command: &serde_json::Value) -> Option<osmena_core::PageCommand> {
+        use osmena_core::PageCommand;
+        Some(match command.get("page_command")?.as_str()? {
+            "undo" => PageCommand::Undo,
+            "redo" => PageCommand::Redo,
+            "cut" => PageCommand::Cut,
+            "copy" => PageCommand::Copy,
+            "paste" => PageCommand::Paste,
+            "paste_as_plain_text" => PageCommand::PasteAsPlainText,
+            "delete" => PageCommand::Delete,
+            "select_all" => PageCommand::SelectAll,
+            _ => return None,
+        })
+    }
+
+    #[cfg(all(test, feature = "test-hooks"))]
+    mod page_command_tests {
+        use osmena_core::PageCommand;
+        use serde_json::json;
+
+        use super::control_page_command;
+
+        #[test]
+        fn the_test_hook_names_the_edit_menus_commands_and_no_other() {
+            for (name, command) in [
+                ("undo", PageCommand::Undo),
+                ("redo", PageCommand::Redo),
+                ("cut", PageCommand::Cut),
+                ("copy", PageCommand::Copy),
+                ("paste", PageCommand::Paste),
+                ("paste_as_plain_text", PageCommand::PasteAsPlainText),
+                ("delete", PageCommand::Delete),
+                ("select_all", PageCommand::SelectAll),
+            ] {
+                assert_eq!(
+                    control_page_command(&json!({"page_command": name})),
+                    Some(command),
+                    "{name}"
+                );
+            }
+            for command in [
+                json!({"page_command": "print"}),
+                json!({"page_command": "inspect"}),
+                json!({"page_command": 3}),
+                json!({"page_command": {"name": "undo"}}),
+                json!({"click": "undo"}),
+            ] {
+                assert_eq!(control_page_command(&command), None, "{command}");
+            }
+        }
+    }
+
     /// What the manager remembers of an extension beyond the model.
     struct Known {
         id: String,
@@ -1253,6 +1308,46 @@ mod native {
                 };
                 log::info!(
                     "TEST HOOK: command {number}: extension_command {name:?} of {extension} for {tab:?}: {outcome}"
+                );
+            } else if let Some(page) = control_page_command(&command) {
+                // A key equivalent of the menu bar cannot be pressed from
+                // a script: the command goes where the menu bar's pick
+                // goes, `host::page_command`, for the tab focused last.
+                let tab = self
+                    .delegate
+                    .last_focused()
+                    .or_else(|| self.bridge.any_tab());
+                let found = tab.and_then(|tab| Some((tab, self.bridge.tracked(tab)?)));
+                let outcome = match found {
+                    None => "not carried out (no tab)",
+                    Some((tab, (browser, view))) => {
+                        crate::host::page_command(&browser, &view, tab, page);
+                        "carried out"
+                    }
+                };
+                log::info!(
+                    "TEST HOOK: command {number}: page_command {} for {tab:?}: {outcome}",
+                    command["page_command"]
+                );
+            } else if let Some(focused) = command.get("view_focus").and_then(|v| v.as_bool()) {
+                // What the shell says when the window gains or loses the
+                // keyboard (`TabHost::set_focused`), which a launch that
+                // is not the frontmost application never hears.
+                let tab = self
+                    .delegate
+                    .last_focused()
+                    .or_else(|| self.bridge.any_tab());
+                let found = tab.and_then(|tab| Some((tab, self.bridge.tracked(tab)?)));
+                let outcome = match found {
+                    None => "not carried out (no tab)".to_string(),
+                    Some((tab, (browser, view))) => {
+                        let was = view.focused.get();
+                        crate::host::set_view_focused(&browser, &view, tab, focused);
+                        format!("was {was}")
+                    }
+                };
+                log::info!(
+                    "TEST HOOK: command {number}: view_focus {focused} for {tab:?}: {outcome}"
                 );
             } else {
                 log::warn!("TEST HOOK: command {number} is not understood: {command}");

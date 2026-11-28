@@ -1,0 +1,15 @@
+<!doctype html>
+<html data-who="page">
+<meta charset="utf-8">
+<title>edit keys</title>
+<!-- The page of ci/edit-keys/check.py (fields.js says what a field
+     records): `plain`, a textarea that handles no key itself; `own`, an
+     input that takes Cmd+Z for itself; and two frames with a textarea
+     each, one of this site and one of another. CROSS is the other
+     site's address, which check.py writes in. -->
+<textarea id="plain" data-field="plain" rows="3" cols="30"></textarea>
+<input id="own" data-field="own" size="30">
+<iframe id="same" src="frame.html?who=same" width="320" height="100"></iframe>
+<iframe id="cross" src="CROSS/frame.html?who=cross" width="320" height="100"></iframe>
+<script src="fields.js"></script>
+</html>
