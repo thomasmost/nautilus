@@ -255,6 +255,14 @@ function world({ viaPage, prime = null, sidePanel = true, pinned = false, comman
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// An 'eventually' wait: polls until `test` holds, for up to 5 s (Windows timers
+// are coarse; no assertion here depends on how fast the poll runs).
+async function until(test, secs = 5) {
+  const end = Date.now() + secs * 1000;
+  while (!test() && Date.now() < end) { await wait(5); }
+  return test();
+}
 // A clock the check moves by hand: the timers a script sets in the sandbox
 // run when `advance` passes their time, never on a real timer.
 function fakeClock() {
@@ -895,9 +903,9 @@ for (const viaPage of [false, true]) {
       const waited = seen.length;
       const errors = s.errors.length;
       assert.deepEqual(from(60), [true]);
-      clock.advance(HOLD_MS - 1);
+      clock.advance(HOLD_MS - 1); await tick(); await tick();
       assert.equal(seen.length, waited, 'the hold let go before its bound');
-      clock.advance(1);
+      clock.advance(1); await tick(); await tick();
       assert.deepEqual(seen.slice(waited), [['ask', { id: 60, index: -1, windowId: -1 }, 'https://web.example']], 'a message held for an engine that never answers was not delivered at the bound');
       assert.ok(s.errors.slice(errors).some((line) => line.includes('held external message was delivered at its bound')), 'the delivery at the bound was not logged');
     }
@@ -1323,7 +1331,7 @@ for (const twin of [null, 'alias']) {
   // attach and a detach the extension makes are reported under the names
   // the engine takes them by (`Bridge::worker_call`).
   onDetach.fire({ tabId: 9 }, 'target_closed');
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await until(() => w.served.length === 1);
   assert.deepEqual(w.served, ['debugger.detached']);
   await sandbox.chrome.debugger.attach({ tabId: 7 }, '1.3');
   await sandbox.chrome.debugger.detach({ tabId: 7 });
@@ -1348,7 +1356,7 @@ for (const twin of [null, 'alias']) {
 // first change of the document. Chromium's `chrome` appears between the two,
 // as the render process measures it, so it is set at the change. The
 // observer is a stand-in that delivers only while it is connected.
-function pageContext({ bindingsAtChange = true, hasDocument = true, answers = true, browser = false, sidePanel = false }) {
+function pageContext({ bindingsAtChange = true, hasDocument = true, answers = true, browser = false, sidePanel = false, clock = null }) {
   const observers = [];
   const messages = []; // what Chromium's own runtime.sendMessage was given
   const rawMessages = []; // the same, unchanged (undefined kept, the callback left out)
@@ -1398,7 +1406,7 @@ function pageContext({ bindingsAtChange = true, hasDocument = true, answers = tr
   const nativeSendMessage = chrome.runtime.sendMessage;
   const sandbox = {
     console: { error: (...a) => errors.push(a.map(String).join(' ')), log() {} },
-    Promise, Map, Set, JSON, Object, Array, Error, String, Math, Date, setTimeout, clearTimeout,
+    Promise, Map, Set, JSON, Object, Array, Error, String, Math, Date, setTimeout: clock ? clock.setTimeout : setTimeout, clearTimeout: clock ? clock.clearTimeout : clearTimeout,
     // The browser answers each call (an empty answer) unless `answers` is false,
     // so a call nobody waits for is never refused by its bound.
     __nautilusBridgeSend: (text) => {
@@ -1499,7 +1507,6 @@ function pageContext({ bindingsAtChange = true, hasDocument = true, answers = tr
 // does not exist" (nothing on that end ever sees a message), and a port to a
 // listening page delivers both ways. The worker's own first port is opened
 // when no page listens yet, as a worker started before the relay page does.
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function portEnd(name) {
   const end = {
@@ -1686,7 +1693,7 @@ function loadWorker(runtime) {
   w.runtime.onConnect.fire(worker);
   const strip = { index: 2, windowId: 1, groupId: 5, active: true, highlighted: true, selected: true, pinned: false };
   relay.postMessage({ deliver: { id: 1, event: 'action.onClicked', tabId: 433, strip } });
-  await wait(30);
+  await until(() => done.length === 1);
   assert.deepEqual(asked, [433]);
   assert.deepEqual(clicked, [{ id: 433, index: 2, windowId: 1, active: true, highlighted: true, selected: true, pinned: false, groupId: 5, url: 'https://x.example/', title: 'X' }]);
   assert.deepEqual(done, [{ id: 1, ok: true }]);
@@ -1694,7 +1701,7 @@ function loadWorker(runtime) {
   // Without a strip (a tab the published strip did not hold when the click
   // was sent): the worker asks the engine for it before the dispatch.
   relay.postMessage({ deliver: { id: 2, event: 'action.onClicked', tabId: 434 } });
-  await wait(60);
+  await until(() => calls.length === 1);
   assert.deepEqual(calls, [['tabs.stripOf', [434]]]);
   assert.equal(clicked.length, 2);
   assert.deepEqual([clicked[1].id, clicked[1].windowId, clicked[1].index], [434, 3, 0]);
@@ -1737,13 +1744,14 @@ function loadWorker(runtime) {
   failed.chrome.tabs.query({});
   await tick(); await tick();
   assert.equal(failed.sent.length, 1);
-  const silent = pageContext({});
+  const clock = fakeClock();
+  const silent = pageContext({ clock, });
   silent.chrome.tabs.getCurrent = () => new Promise(() => {});
   silent.mutate();
   silent.chrome.tabs.query({});
-  await wait(20);
+  clock.advance(999); await tick(); await tick();
   assert.equal(silent.sent.length, 0, 'the bound has not passed');
-  await wait(1100);
+  clock.advance(1); await tick(); await tick();
   assert.equal(silent.sent.length, 1, 'the bound passed, and the call went');
   assert.deepEqual(silent.reports, []);
 }
@@ -1804,21 +1812,19 @@ function loadWorker(runtime) {
   const content = forgedFrom({ id: 'x', tab: { id: 3 }, url: 'https://web.example/' });
   runtime.onConnect.fire(content);
   content.peer.postMessage({ call: { id: 1, method: 'group', args: [] } });
-  const seen = await Promise.race([sandbox.nautilusRelay.next(), wait(30).then(() => 'nothing')]);
-  assert.equal(seen, 'nothing', 'a content script port was adopted by the relay');
   const other = forgedFrom({ id: 'y' });
   runtime.onConnect.fire(other);
   other.peer.postMessage({ call: { id: 2, method: 'query', args: [] } });
-  assert.equal(await Promise.race([sandbox.nautilusRelay.next(), wait(30).then(() => 'nothing')]), 'nothing');
   // Another page of this extension (a popup, the options page) and another
   // script of it are not the worker: their ports are refused too.
   for (const url of ['chrome-extension://x/popup.html', 'chrome-extension://x/options.html', 'chrome-extension://x/background/other.js']) {
     const page = forgedFrom({ id: 'x', url });
     runtime.onConnect.fire(page);
     page.peer.postMessage({ call: { id: 4, method: 'query', args: [] } });
-    assert.equal(await Promise.race([sandbox.nautilusRelay.next(), wait(30).then(() => 'nothing')]), 'nothing', `the relay adopted a port from ${url}`);
   }
-  // The worker's own port (from this extension, no tab) is adopted.
+  // The worker's own port (from this extension, no tab) is adopted. The
+  // refused ports' calls are not queued ahead of it: the first call the relay
+  // holds is the worker's (a refused port's call would come first).
   const worker = forgedFrom({ id: 'x', url: 'chrome-extension://x/background/nautilus-loader.js' });
   runtime.onConnect.fire(worker);
   worker.peer.postMessage({ call: { id: 3, method: 'query', args: [] } });
@@ -1982,7 +1988,8 @@ function loadWorker(runtime) {
 // the caller's as Chromium gave it.
 {
   // A panel's page: nothing is sent before the engine's word.
-  const p = pageContext({ sidePanel: true });
+  const clock = fakeClock();
+  const p = pageContext({ clock,  sidePanel: true });
   p.chrome.tabs.getCurrent = () => Promise.resolve({ id: 50, windowId: -1 });
   p.mutate();
   const runtime = p.sandbox.chrome.runtime;
@@ -1996,7 +2003,7 @@ function loadWorker(runtime) {
   p.tell('bridge.reported', [{ panel: true }]);
   await tick(); await tick();
   assert.deepEqual(p.messages, [], 'a panel\'s message left before the engine said its id was told');
-  await wait(100);
+  clock.advance(100); await tick(); await tick();
   assert.deepEqual(p.messages, []);
   p.tell('bridge.told', []);
   // In the order they were made, with the arguments they were given.
@@ -2061,15 +2068,16 @@ function loadWorker(runtime) {
 }
 {
   // The engine never says the id was told: the message goes after a second.
-  const p = pageContext({ sidePanel: true });
+  const clock = fakeClock();
+  const p = pageContext({ clock,  sidePanel: true });
   p.chrome.tabs.getCurrent = () => Promise.resolve({ id: 50 });
   p.mutate();
   const sent = p.sandbox.chrome.runtime.sendMessage('first');
   await tick(); await tick();
   p.tell('bridge.reported', [{ panel: true }]);
-  await wait(700);
+  clock.advance(700); await tick(); await tick();
   assert.deepEqual(p.messages, [], 'the engine was not given its second');
-  await wait(500);
+  clock.advance(500); await tick(); await tick();
   assert.deepEqual(p.messages, [['first']], 'a message the engine never released stayed held');
   assert.deepEqual(await sent, { heard: 'first' });
   // A word that comes late changes nothing.
@@ -2101,13 +2109,14 @@ function loadWorker(runtime) {
   assert.equal(popup.sandbox.chrome.runtime.sendMessage, popup.nativeSendMessage);
   // An engine that never answers the report: the message goes at the
   // report's own bound.
-  const silent = pageContext({ sidePanel: true });
+  const clock = fakeClock();
+  const silent = pageContext({ clock,  sidePanel: true });
   silent.chrome.tabs.getCurrent = () => Promise.resolve({ id: 433 });
   silent.mutate();
   silent.sandbox.chrome.runtime.sendMessage('unanswered');
-  await wait(600);
+  clock.advance(600); await tick(); await tick();
   assert.deepEqual(silent.messages, []);
-  await wait(600);
+  clock.advance(600); await tick(); await tick();
   assert.deepEqual(silent.messages, [['unanswered']], 'a message waited for an answer past the report\'s bound');
 }
 {
@@ -2236,12 +2245,12 @@ function loadWorker(runtime) {
 // panel's page is closed by the model (the engine answers nothing), any
 // other page closes itself (false, a rejection, or no answer in the bound).
 // An extension without the permission keeps Chromium's own function.
-function closer({ permission, answer }) {
+function closer({ permission, answer, clock = null }) {
   const state = { closed: 0, asked: [] };
   const nativeClose = () => { state.closed += 1; };
   const chrome = { runtime: { id: 'x' } };
   if (permission) { chrome.sidePanel = { open() {} }; }
-  const sandbox = { chrome, console: { error() {}, log() {} }, close: nativeClose, setTimeout, clearTimeout, Promise, Object, Error };
+  const sandbox = { chrome, console: { error() {}, log() {} }, close: nativeClose, setTimeout: clock ? clock.setTimeout : setTimeout, clearTimeout: clock ? clock.clearTimeout : clearTimeout, Promise, Object, Error };
   sandbox.self = sandbox;
   sandbox.window = sandbox;
   sandbox.top = sandbox;
@@ -2256,22 +2265,24 @@ function closer({ permission, answer }) {
   return { state, sandbox, nativeClose };
 }
 for (const [answer, closes] of [[() => null, 0], [() => false, 1], [() => { throw new Error('the extension is not bridged.'); }, 1]]) {
-  const c = closer({ permission: true, answer });
+  const clock = fakeClock();
+  const c = closer({ clock,  permission: true, answer });
   vm.runInContext('window.close()', c.sandbox);
   await tick(); await tick();
   assert.deepEqual(c.state.asked, [['sidePanel', 'closeSelf']]);
   assert.equal(c.state.closed, closes);
   // The bound passing changes nothing once the engine has answered.
-  await wait(700);
+  clock.advance(700); await tick(); await tick();
   assert.equal(c.state.closed, closes, 'the page was closed again, or after the model took the close');
 }
 {
   // An engine that never answers: the page closes itself within the bound.
-  const c = closer({ permission: true, answer: () => new Promise(() => {}) });
+  const clock = fakeClock();
+  const c = closer({ clock,  permission: true, answer: () => new Promise(() => {}) });
   vm.runInContext('window.close()', c.sandbox);
-  await wait(100);
+  clock.advance(100); await tick(); await tick();
   assert.equal(c.state.closed, 0, 'the engine was not given its half second');
-  await wait(700);
+  clock.advance(700); await tick(); await tick();
   assert.equal(c.state.closed, 1, 'a page whose close the engine never answers stayed open');
 }
 {
