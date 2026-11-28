@@ -1140,6 +1140,17 @@ mod native {
             ))
         }
 
+        /// The tab a control's `click` or `extension_command` is for: the
+        /// tab the toolbar's button would name, which is the active tab of
+        /// its window (`BridgeState::front_tab`, from the strip the shell
+        /// described). Not the tab that last had the keyboard: a launch
+        /// behind another application never gives one, and the click then
+        /// went to whichever tab had the lowest id.
+        #[cfg(feature = "test-hooks")]
+        fn control_tab(&self) -> Option<TabId> {
+            self.hub.front_tab()
+        }
+
         /// Carry out the next command of a scripted run, if one is
         /// waiting. Called by the engine on every spin; does nothing
         /// unless `NAUTILUS_TEST_CONTROL` was set.
@@ -1184,10 +1195,7 @@ mod native {
                 log::info!("TEST HOOK: command {number}: load {dir}");
                 self.load_bridged(PathBuf::from(dir));
             } else if let Some(id) = command.get("click").and_then(|v| v.as_str()) {
-                let tab = self
-                    .delegate
-                    .last_focused()
-                    .or_else(|| self.bridge.any_tab());
+                let tab = self.control_tab();
                 let clicked = tab.map(|tab| self.click(id, tab));
                 log::info!(
                     "TEST HOOK: command {number}: click on {id} for {tab:?}: {}",
@@ -1239,10 +1247,7 @@ mod native {
                 // command is the toolbar's click, decided as the `click`
                 // command decides it; any other goes to the extension's
                 // `commands.onCommand` listeners.
-                let tab = self
-                    .delegate
-                    .last_focused()
-                    .or_else(|| self.bridge.any_tab());
+                let tab = self.control_tab();
                 let outcome = match tab {
                     None => "not sent (no tab to command for)",
                     Some(tab) if crate::commands::is_action_command(name) => {

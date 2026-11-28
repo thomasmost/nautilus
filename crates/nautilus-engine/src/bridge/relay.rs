@@ -492,13 +492,6 @@ impl Bridge {
         drop(record);
     }
 
-    /// Any tab the table could name, for a test click when no tab has
-    /// had the focus yet.
-    #[cfg(feature = "test-hooks")]
-    pub(crate) fn any_tab(&self) -> Option<TabId> {
-        self.inner.borrow().tabs.keys().min().copied()
-    }
-
     /// The extensions were listed: record what is wanted and close what is
     /// gone. A callback (the extension list's answer) is no place to create a
     /// browser, so what is missing is opened by `reopen`, on the engine's turn.

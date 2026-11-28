@@ -1401,7 +1401,9 @@ and is still listed here.
 
 **The test control** (a build with `test-hooks`):
 `{"extension_command": {"extension": "<id>", "name": "<command>"}}`
-does what `TabHost::extension_command` does, for the tab focused last,
+does what `TabHost::extension_command` does, for the tab the toolbar would
+name (the active tab of the window focused last, else of the first window:
+`BridgeState::front_tab`; the control's `click` is for the same tab),
 short of opening a popup. Its log line is `TEST HOOK: command N:
 extension_command "<name>" of <id> for Some(TabId(n)): ` and then
 `handed to the bridge`, or for an action command the click's own words

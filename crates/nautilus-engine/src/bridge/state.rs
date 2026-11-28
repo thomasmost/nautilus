@@ -278,6 +278,25 @@ impl BridgeState {
         Some(view.strip_json(window, index))
     }
 
+    /// The tab a click on a toolbar action is for when nothing names a
+    /// window (the test control's `click` and `extension_command`): the
+    /// active tab of the window focused last, else of one focused now,
+    /// else of the first, as `View::last_focused_window` picks the window.
+    /// The toolbar's own click names its window, and the shell passes that
+    /// window's active tab. Never the tab that last had the keyboard: a
+    /// window launched behind another application has none, and one that
+    /// lost the keyboard keeps a stale one while its active tab changes.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn front_tab(&self) -> Option<TabId> {
+        let windows = &self.published.windows;
+        let window = self
+            .last_focused
+            .and_then(|id| self.published.window(id))
+            .or_else(|| windows.iter().find(|window| window.focused))
+            .or(windows.first())?;
+        window.tabs.iter().find(|tab| tab.active).map(|tab| tab.id)
+    }
+
     /// What the router reads of each served extension beyond its grants.
     /// No effects.
     pub(crate) fn set_facts(&mut self, facts: Vec<(String, ExtensionFacts)>) {
@@ -1765,6 +1784,35 @@ mod tests {
             state.worker_call(call(9, EXT, "tabs", "stripOf", json!([999])), t0),
             vec![Effect::Reply(9, Ok(Value::Null))]
         );
+    }
+
+    #[test]
+    fn the_controls_click_is_for_the_active_tab_of_the_window_focused_last() {
+        // No window has the keyboard (a scripted launch behind another
+        // application): the first window's active tab, never just any tab.
+        let mut state = BridgeState::default();
+        assert_eq!(state.front_tab(), None);
+        let t0 = Instant::now();
+        let unfocused = || window(1, false, vec![tab(1, "a"), tab(2, "b*")]);
+        state.strip_changed(snapshot(vec![unfocused()]), &live, t0);
+        assert_eq!(state.front_tab(), Some(TabId(2)));
+        // The active tab changes without the window ever being focused.
+        state.strip_changed(
+            snapshot(vec![window(1, false, vec![tab(1, "a*"), tab(2, "b")])]),
+            &live,
+            t0,
+        );
+        assert_eq!(state.front_tab(), Some(TabId(1)));
+        // A second window that is focused is the one clicked in, and stays
+        // so after it loses the keyboard to another application.
+        let second = |focused| window(2, focused, vec![tab(3, "c"), tab(4, "d*")]);
+        state.strip_changed(snapshot(vec![unfocused(), second(true)]), &live, t0);
+        assert_eq!(state.front_tab(), Some(TabId(4)));
+        state.strip_changed(snapshot(vec![unfocused(), second(false)]), &live, t0);
+        assert_eq!(state.front_tab(), Some(TabId(4)));
+        // That window closed: the first again.
+        state.strip_changed(snapshot(vec![unfocused()]), &live, t0);
+        assert_eq!(state.front_tab(), Some(TabId(2)));
     }
 
     #[test]

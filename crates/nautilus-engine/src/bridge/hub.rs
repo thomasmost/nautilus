@@ -487,6 +487,12 @@ impl Hub {
         self.run(effects);
     }
 
+    /// The tab the test control's click is for (`BridgeState::front_tab`).
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn front_tab(&self) -> Option<TabId> {
+        self.state.try_borrow().ok()?.front_tab()
+    }
+
     /// The engine made a browser for `tab`: a worker's `stripOf` waits for
     /// the strip that shows it (`BridgeState::tab_made`). The state is pure
     /// and calls nothing, so it is never borrowed when the host gets here.
