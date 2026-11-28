@@ -257,9 +257,15 @@ cleanup() {
     [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
   done
   if [ -n "$work" ]; then
-    if [ -n "${SIDE_PANEL_LOGS:-}" ]; then
-      mkdir -p "$SIDE_PANEL_LOGS" && cp -R "$work/." "$SIDE_PANEL_LOGS/" || true
-      echo "logs: $SIDE_PANEL_LOGS"
+    # A failed run keeps its logs (out/, which is ignored) unless
+    # SIDE_PANEL_LOGS names a place: an intermittent failure is judged from them.
+    keep="${SIDE_PANEL_LOGS:-}"
+    if [ -z "$keep" ] && [ -n "$failed" ]; then
+      keep="$(cd "$(dirname "$0")" && pwd)/out/failed-$mode-$(date +%Y%m%d-%H%M%S)"
+    fi
+    if [ -n "$keep" ]; then
+      mkdir -p "$keep" && cp -R "$work/." "$keep/" || true
+      echo "logs: $keep"
     fi
     rm -rf "$work"
   fi

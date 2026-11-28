@@ -685,13 +685,26 @@ def idle_provocation(ext):
     check('idle: the window after the stop lasted 90 s', time.time() - stopped_at >= 90)
     window = engine_lines(1)[at_stop:]
     asks = [line for line in window if 'asks its relay which worker it reaches' in line]
-    restarts = [line for line in window if 'runs a new worker instance' in line]
+    # The engine's own sends to the extension in the window: a `bridge.wake` or
+    # an event or click delivery (relay.rs logs each as "... (event|delivery) ...
+    # sent"). A worker restart that follows one of them is the engine's doing;
+    # one that follows none is Chromium's (it may have started the worker for
+    # its own reason), and is reported, not failed.
+    sent = re.compile(r'bridge: %s: (event|delivery) .* sent$' % re.escape(ext_id or '-'))
+    sends = [i for i, line in enumerate(window) if sent.search(line)]
+    restarts = [(i, line) for i, line in enumerate(window) if 'runs a new worker instance' in line]
+    engine_restarts = [line for i, line in restarts if any(j < i for j in sends)]
+    chromium_restarts = [line for i, line in restarts if not any(j < i for j in sends)]
     check('idle (I15): the engine asked for no worker identity after the stop', not asks,
           asks[:2])
-    check('idle (I15): the engine restarted no worker after the stop', not restarts,
-          restarts[:2])
-    if restarts:
-        print('INFO idle: a worker restart was logged (not the engine\'s request): ' + restarts[0], flush=True)
+    check('idle (I15): no worker restart followed an engine wake or delivery to the extension',
+          not engine_restarts, engine_restarts[:2])
+    if engine_restarts:
+        print('INFO idle: the engine\'s sends to the extension in the window:', flush=True)
+        for j in sends:
+            print('INFO idle:   ' + window[j], flush=True)
+    for line in chromium_restarts[:1]:
+        print('INFO idle: a worker restart with no engine send before it (Chromium\'s): ' + line, flush=True)
     gone = [line for line in window
             if (tab_name + ' has no debugger left' in line) or ('hidden again' in line and tab_name in line)]
     check('idle: the tab stays shown (no debugger was forgotten)', not gone, gone[:2])
