@@ -886,10 +886,7 @@ pub(crate) fn settle(
                     Settled::Now(Ok(view.tab_json(window, index)))
                 }
                 Some(_) => Settled::Wait,
-                // A strip published since the reply does not hold it: it was
-                // closed, and no later strip brings it back, so the answer is
-                // not held for the limit.
-                None if last_chance || fresh => Settled::Now(Err(
+                None if last_chance => Settled::Now(Err(
                     "The tab was closed before it could be reported.".to_string(),
                 )),
                 None => Settled::Wait,
@@ -2699,25 +2696,5 @@ mod tests {
             panic!("the created tab was not answered once it was live");
         };
         assert_eq!(created["id"], 106);
-    }
-
-    #[test]
-    fn a_tab_closed_before_its_id_arrives_is_answered_at_once() {
-        // Tab 9 was created and closed: the strip published since then does
-        // not hold it, and no later strip will. The answer does not wait for
-        // the settle limit.
-        let world = World::new(snapshot(vec![window(1, true, vec![tab(1, "a*")])]));
-        assert_eq!(
-            settle(
-                &Then::CreatedTab,
-                &ExtensionReply::Tab(TabId(9)),
-                &world.view(),
-                true,
-                Duration::ZERO
-            ),
-            Settled::Now(Err(
-                "The tab was closed before it could be reported.".to_string()
-            ))
-        );
     }
 }
