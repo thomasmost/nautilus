@@ -252,8 +252,6 @@ has no releases yet; `Unreleased` holds everything on `main`.
 - `windows.create` answers with the real ids of the window's tabs, as
   `tabs.create` does: a tab the table had not yet been told the id of was
   answered with a synthetic one.
-- `tabs.create` answers at once when the tab closes before its id arrives;
-  it waited five seconds and then failed.
 
 - The Claude extension's side panel reaches the extension when you are
   signed in. The panel shows claude.ai in a frame, and that page asks
@@ -265,9 +263,12 @@ has no releases yet; `Unreleased` holds everything on `main`.
   in that extension's side panel now arrives without `sender.tab`, as
   in Chrome, from a worker's first message on (a worker holds the message
   until the browser says which tab sent it, for at most 5 seconds, and logs
-  it when that runs out); and one from a web page in a
-  tab carries the tab's place in the strip (`index`, `windowId`,
-  `groupId` and the rest), where `index` and `windowId` were -1.
+  it when that runs out). A web page in a tab sends a message that carries
+  the tab's place in the strip (`index`, `windowId`, `groupId` and the rest)
+  when the extension has been told of that tab: a worker is told of the tabs
+  open when it starts and of each tab opened after, and an extension page
+  is told of none. A message from a tab not yet known gives Chromium's own
+  `index` and `windowId` of -1, and the place from the tab's next message.
 
 - `chrome.debugger.onDetach.hasListeners()` answers for the
   extension's own listeners. It was always true in an extension with
@@ -314,8 +315,9 @@ has no releases yet; `Unreleased` holds everything on `main`.
   at load) keeps its wrapper once the hold ends. A call whose argument
   shape Chromium refuses throws at once, as Chromium's does; any other
   argument error comes after the hold. `chrome.tabs.create` answers with
-  the new tab's Chromium id once the page has reported it, so an
-  extension does not keep an id that the tab then replaces.
+  the new tab's Chromium id, from the helper's listing or the page's own
+  report, whichever comes first; after five seconds it answers with the
+  synthetic id the tab has.
 
 - A side panel's page that sends a message and closes itself, with the
   message still held (the hold above), no longer loses that message: the
