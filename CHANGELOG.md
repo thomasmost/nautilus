@@ -246,6 +246,18 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Fixed
 
+- macOS: Cmd+Z, Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V and Cmd+A
+  reach the page as keys again. The menu bar takes these keys before
+  the page sees them, and Nautilus then undid, copied or pasted in the
+  page itself without the page ever getting the key. A page that
+  handles one of them itself, an editor with its own undo history above
+  all (Claude's, Google Docs', Notion's), got Chromium's undo
+  underneath it and never its own, so Cmd+Z did something other than
+  what the page meant. The page now gets the key first, in whichever
+  frame has the focus, and Nautilus carries the command out only when
+  the page leaves the key alone, once. Choosing the entry from the Edit
+  menu with the pointer does the same.
+
 - The Claude extension's side panel reaches the extension when you are
   signed in. The panel shows claude.ai in a frame, and that page asks
   the extension about the panel it is in; the extension answered as it

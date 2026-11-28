@@ -346,12 +346,35 @@ under `<dir>` instead, for a second Nautilus beside the first.
   commands work, with 11 and 22. Not in CI.
   No run presses a key or moves the pointer: the toolbar's button, a
   shortcut's keys and everything inside a panel are checklist item 25.
+- `python3 -I ci/edit-keys/check.py` (macOS, needs the same bundle,
+  about a minute and a half; judge it by its exit status, not through a
+  pipe) — the menu bar's editing commands as a page gets them. It
+  serves a page with a plain field, a field that takes Cmd+Z itself,
+  a frame of the page's site and a frame of another site, starts the
+  browser on it through `run.sh serve` with no extension, and sends
+  each command through the test control's `page_command`, which enters
+  the engine where the menu bar's pick does. Checked: one undo per
+  command and the key seen once by the page, in the main frame and in
+  both frames, with the redo after it; the field with its own undo has
+  its handler run once and Chromium's undo not at all; select all;
+  cut, copy, paste and paste as plain text as one event each (the page
+  cancels them, so the clipboard is neither read nor written); delete,
+  which has no key; and a view told it has no keyboard, where the
+  command is carried out with no key. No key is pressed and no pointer
+  moved: the real key through the real menu bar, a choice from the
+  page's context menu and a side panel's field are checklist items 7
+  and 25. **Status:** on 2026-11-28, 30 checks passed and none failed;
+  on the build before the fix 12 of them failed (no field saw a key,
+  and the field with its own undo got Chromium's). Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
   where the toolbar's button would, and never opens a popup),
   `extension_command` (an extension's shortcut as if pressed for the
-  focused tab), send a raw DevTools message on the
+  focused tab), `page_command` (an editing command of the Edit menu,
+  as if picked from the menu bar for the focused tab), `view_focus`
+  (tell the focused tab's view it has the keyboard, or has not), send
+  a raw DevTools message on the
   management browser's browser-wide channel (its answers go to
   `devtools.log`, which records that browser's DevTools traffic), and
   `table`. The hook exists only in a build with the `test-hooks` cargo
@@ -451,10 +474,14 @@ engine glue. Each item must pass.
    image in new tab, Save image as…, Copy image, Copy image address.
    Right-click a text field: Undo, Redo, Cut, Copy, Paste, Paste as
    plain text, Delete, Select all, with their shortcuts, and the
-   spelling suggestions for a misspelled word. On macOS, Cmd+Z, Cmd+X,
-   Cmd+C, Cmd+V, Shift+Cmd+V, and Cmd+A pressed in the field do what
-   those entries do (Nautilus carries them out itself; there is no
-   Edit menu). Select some text and
+   spelling suggestions for a misspelled word. On macOS, Cmd+Z,
+   Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V, and Cmd+A pressed in
+   the field do what those entries do, once each (the menu bar's Edit
+   menu takes the key and Nautilus sends it on to the page), also in a
+   field inside a frame; and in an editor with an undo of its own
+   (a claude.ai chat box, a Google Docs document) Cmd+Z and
+   Shift+Cmd+Z undo and redo as that editor means them, not a
+   character at a time underneath it. Select some text and
    right-click it: Copy, Search Google for "…", Print…. Right-click
    empty page: Back, Forward, Reload (with their shortcuts), Save as…,
    Print…, View page source, Inspect. "Save link as…" opens the system's
