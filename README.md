@@ -354,18 +354,20 @@ under `<dir>` instead, for a second Nautilus beside the first.
   browser on it through `run.sh serve` with no extension, and sends
   each command through the test control's `page_command`, which enters
   the engine where the menu bar's pick does. Checked: one undo per
-  command and the key seen once by the page, in the main frame and in
-  both frames, with the redo after it; the field with its own undo has
+  command and the key seen going down and up once each by the page, in
+  the main frame and in both frames, with the redo after it; the field with its own undo has
   its handler run once and Chromium's undo not at all; select all;
-  cut, copy, paste and paste as plain text as one event each (the page
-  cancels them, so the clipboard is neither read nor written); delete,
-  which has no key; and a view told it has no keyboard, where the
-  command is carried out with no key. No key is pressed and no pointer
+  cut, copy, paste and paste as plain text (Opt+Shift+Cmd+V, the menu
+  bar's chord) as one event each (the page cancels them, so the
+  clipboard is neither read nor written); delete, which has no key; a
+  view told it has no keyboard, where the command is carried out with
+  no key; and that the engine's log has one `sent as its key` line per
+  command sent as a key, no more. No key is pressed and no pointer
   moved: the real key through the real menu bar, a choice from the
   page's context menu and a side panel's field are checklist items 7
-  and 25. **Status:** on 2026-11-28, 30 checks passed and none failed;
-  on the build before the fix 12 of them failed (no field saw a key,
-  and the field with its own undo got Chromium's). Not in CI.
+  and 25. **Status:** on 2026-11-28, 31 checks passed and none failed;
+  on the build before the fix 12 of the 30 it then had failed (no
+  field saw a key, and the field with its own undo got Chromium's). Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -475,10 +477,12 @@ engine glue. Each item must pass.
    Right-click a text field: Undo, Redo, Cut, Copy, Paste, Paste as
    plain text, Delete, Select all, with their shortcuts, and the
    spelling suggestions for a misspelled word. On macOS, Cmd+Z,
-   Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V, and Cmd+A pressed in
-   the field do what those entries do, once each (the menu bar's Edit
-   menu takes the key and Nautilus sends it on to the page), also in a
-   field inside a frame; and in an editor with an undo of its own
+   Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Opt+Shift+Cmd+V, and Cmd+A pressed
+   in the field do what those entries do, once each (the menu bar's
+   Edit menu takes the key and Nautilus sends it on to the page), also
+   in a field inside a frame; Shift+Cmd+V, which is no shortcut of the
+   menu's and reaches the page as an ordinary key, pastes as plain
+   text too; and in an editor with an undo of its own
    (a claude.ai chat box, a Google Docs document) Cmd+Z and
    Shift+Cmd+Z undo and redo as that editor means them, not a
    character at a time underneath it. Select some text and

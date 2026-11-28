@@ -244,7 +244,11 @@ Ninja on `PATH`:
 - **macOS editing shortcuts are the embedder's, and the page's
   first.** Blink leaves Cmd+Z,
   Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V, and Cmd+A to the
-  browser's Edit menu on macOS (it handles Ctrl+… itself elsewhere).
+  browser's Edit menu on macOS (it handles Ctrl+… itself elsewhere);
+  the menu bar's own key equivalent for Paste and Match Style is
+  Opt+Shift+Cmd+V (osmena's `menus::menu_bar`), and a Shift+Cmd+V is
+  no menu entry's: it reaches the page through the ordinary key path
+  and `unhandled_key` pastes as plain text when the page leaves it.
   `TabKeyboardHandler::on_key_event`, which CEF calls for a key the
   renderer did not handle, carries them out on the focused frame
   (`unhandled_key` in `delegate.rs`); on other platforms it does
@@ -252,9 +256,15 @@ Ninja on `PATH`:
   them and sends `TabHost::page_command` for the view that has the
   keyboard (a tab's or a side panel's; both are in the host's
   `tabs`). With no context menu open, `host::page_command` therefore
-  sends that view the key the command stands for, down and up
+  sends that view the key the command stands for, which is the
+  menu entry's key equivalent, down and up
   (`input::edit_key`, `key_for_command`, through `send_key` like any
-  key of the shell's), and never calls the frame itself: the page's
+  key of the shell's), and never calls the frame itself. The key
+  carries the key's own letter as its character whatever is held
+  (`v` for Opt+Shift+Cmd+V: what Option composes depends on a layout
+  the engine does not have; the page reads `key` "v", `code` "KeyV"
+  and the three modifiers). `edit_command` accepts Option for that
+  one chord and no other. The reason for the key: the page's
   own handler must run first, because an editor with its own undo
   history (ProseMirror, Google Docs, the chat box of claude.ai in the
   Claude extension's panel) is broken by Chromium's undo underneath
@@ -755,8 +765,8 @@ A task is complete only when:
 
 The owner's report: "something weird is going on with default hotkeys
 like CMD+Z". On the branch `edit-keys` (worktree
-`.worktrees/edit-keys/nautilus`, with osmena's `edit-keys` at `7520f0c`
-patched in), three commits after `cd0bc28`, not pushed. The pins in
+`.worktrees/edit-keys/nautilus`, with osmena's `edit-keys` branch
+patched in), six commits after `cd0bc28`, not pushed. The pins in
 `Cargo.toml` still name the osmena revision `main` has: this change
 needs nothing of osmena's, and osmena `7520f0c` (the menu bar's pick
 goes to the view with the keyboard, a side panel's included) is
@@ -789,21 +799,29 @@ Verified, on the Mac (Apple silicon), bundle with `test-hooks`, scratch
 `--data-dir`:
 
 - `python3 -I ci/edit-keys/check.py`: before the fix (`f4fa610`) 12
-  checks fail (no field sees a key; the field with its own undo has
-  its handler not run and Chromium's undo applied); after it 30 pass,
-  none fail: one undo and one key-down per command in the main frame
-  and in both frames, the redo, the own-undo field's handler once with
-  no Chromium undo, select all, one cut, copy, paste event each,
-  delete with no key, and a view told it has no keyboard undone with
-  no key. Each read is repeated a second later and must not differ
-  (no late second undo). The log has `sent as its key` exactly once
-  per command that has a key, so CEF did not offer the synthetic key
-  to the menu bar again (C7; `mac_unhandled_key` answers handled).
+  of its then 30 checks fail (no field sees a key; the field with its
+  own undo has its handler not run and Chromium's undo applied); at
+  the end 31 pass, none fail, twice: one undo, one key-down and one
+  key-up per command in the main frame and in both frames, the redo,
+  the own-undo field's handler once with no Chromium undo, select
+  all, one cut, copy, paste event each, delete with no key and no
+  key-up, and a view told it has no keyboard undone with no key. Each
+  read is repeated a second later and must not differ (no late second
+  undo). The check counts the log's `sent as its key` lines (a debug
+  line, on in `run.sh serve`): 11 for the 11 commands sent as keys,
+  so CEF did not offer the synthetic key to the menu bar again (C7;
+  `mac_unhandled_key` answers handled).
+- Paste and Match Style, after the review found the first version
+  sending Shift+Cmd+V where the menu bar's chord is Opt+Shift+Cmd+V:
+  the page sees one key-down and one key-up with `metaKey`, `altKey`
+  and `shiftKey`, `key` "v" (compared in lower case) and `code`
+  "KeyV", and one `paste` event follows.
 - The launched window's tab had been told it has the keyboard without
   any help (`view_focus true ... was true`, `document.hasFocus()`
   true), so the control's `view_focus` was needed only to take the
   keyboard away.
-- The unit tests of the mapping failed first (4, on stubs) and pass.
+- The unit tests of the mapping failed first (4, on stubs; 3 again
+  for the Option chord) and pass.
 
 Not verified: a real key through the real menu bar (no key can be
 pressed here; the control enters at `host::page_command`, below
@@ -815,7 +833,11 @@ page's context menu (it needs a pointer; that arm is unchanged but for
 its frame being chosen in one place); a real cut, copy or paste (the
 page cancels the events to leave the owner's clipboard alone, so only
 the event and the key are counted); Windows (the direct path, now on
-the focused frame; built nowhere here). A pick of Edit > Undo with the
+the focused frame; built nowhere here); a real Shift+Cmd+V, which is
+no menu equivalent and takes the ordinary key path (`edit_command`
+still reads it as paste as plain text, by its unit test only); what
+`key` a real Opt+Shift+Cmd+V has in Chrome on a given layout (the
+engine sends the letter). A pick of Edit > Undo with the
 pointer now also sends the page a Cmd+Z key-down, which Chrome does
 not; it is the same key the shortcut is.
 
