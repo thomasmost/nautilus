@@ -956,10 +956,12 @@ mod native {
             view: Rc<crate::delegate::ViewState>,
         ) {
             self.bridge.track(tab, browser, view);
+            self.hub.tab_made(tab);
         }
 
         pub(crate) fn untrack_tab(&self, tab: TabId) {
             self.bridge.untrack(tab);
+            self.hub.tab_gone(tab);
         }
 
         /// A click on `id`'s toolbar action at `tab`. Returns the popup's

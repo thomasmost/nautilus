@@ -36,8 +36,10 @@ pub(crate) enum Hold {
     /// have the ids Chromium knows them by (`BridgeState::worker_call`).
     Ids,
     /// A worker's `stripOf` for a tab (by its Chromium id) the published strip
-    /// does not hold, while a strip is held back: answered once the strip
-    /// shows it, or the strip is published (`BridgeState::worker_call`).
+    /// does not hold, while a strip is awaited (one is held back, or the
+    /// engine has made a tab no strip shows yet: `strip_awaited`): answered
+    /// once the strip shows it, or nothing more is awaited
+    /// (`BridgeState::worker_call`).
     Strip(i64),
     /// The tab the page is in is not in the published strip, and a strip is
     /// still pending.
@@ -247,6 +249,11 @@ pub(crate) struct BridgeState {
     telling: Vec<Telling>,
     last_telling: u64,
     seq: u64,
+    /// The tabs the engine has made a browser for that no published strip
+    /// has shown yet, and since when (`tab_made`). The shell describes the
+    /// strip before its next wait, and a tab's page can load and write to
+    /// its extension before that.
+    made: BTreeMap<TabId, Instant>,
 }
 
 impl BridgeState {
@@ -643,7 +650,7 @@ impl BridgeState {
             return Vec::new();
         }
         if let Some(id) = self.unpublished_strip(&call)
-            && self.held.is_some()
+            && self.strip_awaited(now)
         {
             self.held_calls.push(HeldCall {
                 call,
@@ -655,16 +662,50 @@ impl BridgeState {
         self.call(call)
     }
 
+    /// The engine made a browser for `tab` (a new tab, or a popup adopted as
+    /// one). Until a published strip shows it, a worker's `stripOf` for a tab
+    /// the strip does not hold is held (`strip_awaited`): the shell describes
+    /// the strip only before its next wait, and the tab's page can have
+    /// loaded and written to its extension by then. A tab the published
+    /// strip holds already (a deferred tab woken) is not waited for.
+    pub(crate) fn tab_made(&mut self, tab: TabId, now: Instant) {
+        if self.published.locate(tab).is_none() {
+            self.made.insert(tab, now);
+        }
+    }
+
+    /// The engine let go of `tab`'s browser: a tab closed before any strip
+    /// showed it is waited for no longer.
+    pub(crate) fn tab_gone(&mut self, tab: TabId) {
+        self.made.remove(&tab);
+    }
+
+    /// Whether a strip that could show a tab the published one lacks is on
+    /// its way: one is held back for its ids, or the engine made a tab less
+    /// than `PUBLISH_WAIT` ago that no published strip has shown.
+    fn strip_awaited(&self, now: Instant) -> bool {
+        self.held.is_some()
+            || self
+                .made
+                .values()
+                .any(|since| now.saturating_duration_since(*since) < PUBLISH_WAIT)
+    }
+
     /// The Chromium id of a worker's `stripOf` for a tab the published strip
     /// does not hold (or whose id the table does not name yet). A web page in
     /// a tab can send its first message before the strip shows the tab, and
-    /// that answer is held while a strip is held back (`worker_call`), rather
-    /// than given as no place. A tab the strip holds is answered at once.
+    /// that answer is held while a strip is awaited (`worker_call`,
+    /// `strip_awaited`), rather than given as no place. A tab the strip holds
+    /// is answered at once.
     fn unpublished_strip(&self, call: &BridgeCall) -> Option<i64> {
         if call.namespace != "tabs" || call.method != "stripOf" {
             return None;
         }
         let id = call.args.first().and_then(Value::as_i64)?;
+        // A panel's page is in no strip: its mark is answered at once.
+        if self.panel_ids.holds(&call.extension, id) {
+            return None;
+        }
         let published = self
             .ids
             .tab(id)
@@ -797,7 +838,7 @@ impl BridgeState {
                     self.ids
                         .tab(id)
                         .is_some_and(|tab| self.published.locate(tab).is_some())
-                        || self.held.is_none()
+                        || !self.strip_awaited(now)
                 }
             };
             let waited = now.saturating_duration_since(held.since);
@@ -911,6 +952,10 @@ impl BridgeState {
         }
         self.published = next;
         self.seq += 1;
+        let published = &self.published;
+        self.made.retain(|tab, since| {
+            published.locate(*tab).is_none() && now.saturating_duration_since(*since) < PUBLISH_WAIT
+        });
         let mut effects = Vec::new();
         // A worker is woken only for an event it registered, and only an
         // extension with a worker has one.
@@ -1628,6 +1673,98 @@ mod tests {
         assert!(state.needs_tick());
         let effects = state.table_changed(&live, t0);
         assert_eq!(answered(&effects), vec![8]);
+    }
+
+    #[test]
+    fn a_workers_strip_answer_for_a_tab_the_shell_has_not_described_yet_waits_for_it() {
+        // The engine has made the tab's browser, and its page has loaded and
+        // written to the worker, before the shell has described a strip with
+        // the tab in it: no strip is held back, and the published one does
+        // not hold the tab. The answer waits for the strip that shows it.
+        let (mut state, t0) = started(vec![tab(1, "a*")]);
+        state.tab_made(TabId(2), t0);
+        let effects = state.worker_call(call(8, EXT, "tabs", "stripOf", json!([102])), t0);
+        assert!(
+            effects.is_empty(),
+            "a worker's strip answer was given before the shell described the tab"
+        );
+        assert!(state.needs_tick());
+        let effects = state.strip_changed(
+            snapshot(vec![window(1, true, vec![tab(1, "a*"), tab(2, "b")])]),
+            &live,
+            t0 + Duration::from_millis(5),
+        );
+        let reply = effects.iter().find_map(|effect| match effect {
+            Effect::Reply(8, Ok(value)) => Some(value.clone()),
+            _ => None,
+        });
+        let strip = reply.expect("the held strip answer was not given at the publish");
+        assert_eq!(strip["index"], json!(1));
+        assert_eq!(strip["windowId"], json!(1));
+        // Nothing is awaited any more: an id no tab has is answered at once.
+        let effects = state.worker_call(
+            call(9, EXT, "tabs", "stripOf", json!([999])),
+            t0 + Duration::from_millis(6),
+        );
+        assert_eq!(effects, vec![Effect::Reply(9, Ok(Value::Null))]);
+    }
+
+    #[test]
+    fn a_made_tab_that_no_strip_shows_holds_a_strip_answer_only_for_the_publish_wait() {
+        let (mut state, t0) = started(vec![tab(1, "a*")]);
+        state.tab_made(TabId(2), t0);
+        assert!(
+            state
+                .worker_call(call(8, EXT, "tabs", "stripOf", json!([102])), t0)
+                .is_empty()
+        );
+        assert_eq!(
+            state.tick(&live, t0 + PUBLISH_WAIT - Duration::from_millis(1)),
+            vec![]
+        );
+        // The bound: answered as no place, and the tab is waited for no more.
+        assert_eq!(
+            state.tick(&live, t0 + PUBLISH_WAIT),
+            vec![Effect::Reply(8, Ok(Value::Null))]
+        );
+        assert!(!state.needs_tick());
+        let later = t0 + PUBLISH_WAIT + Duration::from_millis(1);
+        assert_eq!(
+            state.worker_call(call(9, EXT, "tabs", "stripOf", json!([102])), later),
+            vec![Effect::Reply(9, Ok(Value::Null))]
+        );
+    }
+
+    #[test]
+    fn a_panels_strip_answer_is_its_mark_at_once_while_a_strip_is_awaited() {
+        // A panel's page is in no strip: the answer about its id is the
+        // mark, and never waits for a tab's strip.
+        let (mut state, t0) = started(vec![tab(1, "a*")]);
+        state.set_panel_windows(HashMap::from([(TabId(20), WindowId(1))]));
+        state.panel_reported(TabId(20), EXT, 433, 9, t0);
+        state.tab_made(TabId(2), t0);
+        assert_eq!(
+            state.worker_call(call(8, EXT, "tabs", "stripOf", json!([433])), t0),
+            vec![Effect::Reply(8, Ok(json!({ "panel": true })))]
+        );
+    }
+
+    #[test]
+    fn a_made_tab_that_closed_or_that_the_strip_already_shows_holds_no_strip_answer() {
+        let (mut state, t0) = started(vec![tab(1, "a*"), tab(2, "b~")]);
+        // A deferred tab of the strip woken: the strip shows it already.
+        state.tab_made(TabId(2), t0);
+        assert_eq!(
+            state.worker_call(call(8, EXT, "tabs", "stripOf", json!([999])), t0),
+            vec![Effect::Reply(8, Ok(Value::Null))]
+        );
+        // A tab made and closed before any strip showed it.
+        state.tab_made(TabId(3), t0);
+        state.tab_gone(TabId(3));
+        assert_eq!(
+            state.worker_call(call(9, EXT, "tabs", "stripOf", json!([999])), t0),
+            vec![Effect::Reply(9, Ok(Value::Null))]
+        );
     }
 
     #[test]

@@ -487,6 +487,18 @@ impl Hub {
         self.run(effects);
     }
 
+    /// The engine made a browser for `tab`: a worker's `stripOf` waits for
+    /// the strip that shows it (`BridgeState::tab_made`). The state is pure
+    /// and calls nothing, so it is never borrowed when the host gets here.
+    pub(crate) fn tab_made(&self, tab: TabId) {
+        self.state.borrow_mut().tab_made(tab, Instant::now());
+    }
+
+    /// The engine let go of `tab`'s browser (`BridgeState::tab_gone`).
+    pub(crate) fn tab_gone(&self, tab: TabId) {
+        self.state.borrow_mut().tab_gone(tab);
+    }
+
     /// The table gained or lost a tab's Chromium id.
     pub(crate) fn table_changed(self: &Rc<Self>) {
         let effects = self

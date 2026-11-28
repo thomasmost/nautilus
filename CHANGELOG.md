@@ -269,7 +269,9 @@ has no releases yet; `Unreleased` holds everything on `main`.
   open when it starts and of each tab opened after, and an extension page
   is told of none. A worker holds a message from a tab the strip does not
   show yet until the strip does (two seconds at most), so the place is the
-  tab's from its first message; an extension page gives Chromium's own
+  tab's from its first message, also when the tab's page writes before the
+  window has listed the tab at all (a page that loads at once did, in a few
+  of every sixty tabs opened); an extension page gives Chromium's own
   `index` and `windowId` of -1 for a tab it does not know.
 
 - `chrome.debugger.onDetach.hasListeners()` answers for the

@@ -1238,7 +1238,16 @@ covers a worker the message itself started, whose own question
 (`bridge.panels`) is not answered yet, and a panel that has just
 opened. `stripOf` is not held for the tab ids at a worker's first
 start (`hands_out_tab_ids`), so the wait is one round trip to the
-engine. After a held delivery, a worker whose listeners keep no channel answers with nothing: the wrapper kept the channel open itself and nothing else would close it. Where another context of the extension answers the same message, that empty answer can come first (a worker does this; an extension page does not, see below). Held messages of one tab are delivered in the order they came (2026-11-28). An extension page holds a message only until it has been told its panels: then a tab it does not know is no panel, and the message goes at once. Before then it holds the message, keeps the channel open, and answers nothing of its own; if no listener of the page keeps the channel, the channel stays open until the page goes, and another context's answer still reaches the sender (2026-11-28). A context that knows the id delivers at once and returns what `onMessage`'s wrapper returns.
+engine. One case waits longer: a worker's `stripOf` for a tab the published
+strip does not hold is held (`Hold::Strip`) while a strip that could show it is
+on its way (`BridgeState::strip_awaited`): one is held back for its ids, or the
+engine has made a tab's browser (`tab_made`, from `ExtensionManager::track_tab`)
+that no published strip shows yet. The shell describes the strip only before
+its next wait, and a page served from nearby can load and write to its
+extension before that, with no strip held back at all (measured on 2026-11-28:
+2 to 8 of 60 tabs opened in a row, at `cd0bc28` and after `2b71c88` alike). The
+answer goes when the strip shows the tab or nothing more is awaited, after
+`PUBLISH_WAIT` at most. After a held delivery, a worker whose listeners keep no channel answers with nothing: the wrapper kept the channel open itself and nothing else would close it. Where another context of the extension answers the same message, that empty answer can come first (a worker does this; an extension page does not, see below). Held messages of one tab are delivered in the order they came (2026-11-28). An extension page holds a message only until it has been told its panels: then a tab it does not know is no panel, and the message goes at once. Before then it holds the message, keeps the channel open, and answers nothing of its own; if no listener of the page keeps the channel, the channel stays open until the page goes, and another context's answer still reaches the sender (2026-11-28). A context that knows the id delivers at once and returns what `onMessage`'s wrapper returns.
 Not done: a port (`runtime.onConnectExternal`'s `port.sender`) is
 Chromium's, as `onConnect`'s is; and a panel's id is told only to the
 panel's own extension, so a page framed in one extension's panel that
