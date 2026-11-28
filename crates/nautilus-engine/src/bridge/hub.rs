@@ -490,7 +490,17 @@ impl Hub {
     /// The tab the test control's click is for (`BridgeState::front_tab`).
     #[cfg(feature = "test-hooks")]
     pub(crate) fn front_tab(&self) -> Option<TabId> {
-        self.state.try_borrow().ok()?.front_tab()
+        match self.state.try_borrow() {
+            Ok(state) => state.front_tab(),
+            Err(_) => {
+                // The state is borrowed by the caller's own turn; the control
+                // then has no tab to click, and says so in its log.
+                log::warn!(
+                    "bridge: the test control asked for the front tab while the bridge state is borrowed; no tab is given"
+                );
+                None
+            }
+        }
     }
 
     /// The engine made a browser for `tab`: a worker's `stripOf` waits for
