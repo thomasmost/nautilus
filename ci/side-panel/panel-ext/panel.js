@@ -142,7 +142,7 @@ if (external) {
     }
     event.source.postMessage({ type: 'external-tab', answer }, event.origin);
   });
-  external.src = `http://localhost:47616/external.html?where=panel&ext=${chrome.runtime.id}`;
+  external.src = `http://127.0.0.1:47616/external.html?where=panel&ext=${chrome.runtime.id}`;
 }
 
 (async () => {

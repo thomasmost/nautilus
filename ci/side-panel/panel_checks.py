@@ -1270,7 +1270,11 @@ def main():
         sys.exit(f"{APP} is missing: cargo xtask bundle-mac --features test-hooks")
     Path(args.out).mkdir(parents=True, exist_ok=True)
 
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError as error:
+        sys.exit(f"panel_checks.py cannot serve on 127.0.0.1:{PORT} ({error.strerror}): "
+                 "another process holds that port; stop it and run again")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     h = Harness(args.mode, args)
     try:

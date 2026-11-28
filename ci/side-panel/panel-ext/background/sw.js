@@ -320,7 +320,7 @@
 
     // The control of the external-message check: the page the panel frames,
     // as a tab. (The framed one runs with every load of panel.html.)
-    const web = await chrome.tabs.create({ url: `http://localhost:47616/external.html?where=tab&ext=${self_}`, active: false });
+    const web = await chrome.tabs.create({ url: `http://127.0.0.1:47616/external.html?where=tab&ext=${self_}`, active: false });
     post('external-tab', { id: web.id });
     await checkpoint('external');
     await chrome.tabs.remove(web.id).catch(() => {});
