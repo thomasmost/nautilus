@@ -222,8 +222,24 @@ class Run:
         seen = {key: got[key] for key in want}
         self.check(name, seen == want, "wanted %s, got %s" % (json.dumps(want), json.dumps(seen)))
 
+    def first_command(self, body):
+        """The launch's first control command. The engine has no window's
+        active tab until the shell has described a strip, which a launch can
+        do after the control's first command is read: that one outcome, "no
+        tab: no strip described yet", is retried, every 0.25 s for 15 s, and
+        then the run fails. Any other outcome, and any later command, is taken
+        as the engine said it."""
+        deadline = time.time() + 15
+        line = self.command(body)
+        while "no strip described yet" in line and time.time() < deadline:
+            time.sleep(0.25)
+            line = self.command(body)
+        if "no strip described yet" in line:
+            raise RuntimeError("the shell described no strip in 15 s; the control had no tab: " + line)
+        return line
+
     def checks(self):
-        focus = self.command({"view_focus": True})
+        focus = self.first_command({"view_focus": True})
         print("NOTE " + focus, flush=True)
         first = STEPS.ask("page", do="state")
         print("NOTE document.hasFocus() with the view focused: %s" % first["hasFocus"], flush=True)

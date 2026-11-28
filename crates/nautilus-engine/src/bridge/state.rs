@@ -283,6 +283,14 @@ impl BridgeState {
         Some(view.strip_json(window, index))
     }
 
+    /// Whether the shell has described a strip yet. Until it has, there is no
+    /// window to take a front tab from (`front_tab`), whatever the engine has
+    /// made.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn has_strip(&self) -> bool {
+        !self.published.windows.is_empty()
+    }
+
     /// The tab a click on a toolbar action is for when nothing names a
     /// window (the test control's `click` and `extension_command`): the
     /// active tab of the window focused last, else of one focused now,

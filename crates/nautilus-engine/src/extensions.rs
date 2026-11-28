@@ -1195,6 +1195,19 @@ mod native {
             ))
         }
 
+        #[cfg(feature = "test-hooks")]
+        // The outcome of a command that needs the window's active tab and finds
+        // none. Before the shell has described a strip there is no window to
+        // take it from, which is the launch's first moment and not a fault of
+        // the command; the harness retries that one outcome only.
+        fn no_tab_outcome(strip_described: bool) -> &'static str {
+            if strip_described {
+                "not carried out (no tab)"
+            } else {
+                "not carried out (no tab: no strip described yet)"
+            }
+        }
+
         /// The tab a control's `click` or `extension_command` is for: the
         /// tab the toolbar's button would name, which is the active tab of
         /// its window (`BridgeState::front_tab`, from the strip the shell
@@ -1323,7 +1336,7 @@ mod native {
                 let tab = self.control_tab();
                 let found = tab.and_then(|tab| Some((tab, self.bridge.tracked(tab)?)));
                 let outcome = match found {
-                    None => "not carried out (no tab)",
+                    None => Self::no_tab_outcome(self.hub.strip_described()),
                     Some((tab, (browser, view))) => {
                         crate::host::page_command(&browser, &view, tab, page);
                         "carried out"
@@ -1340,7 +1353,7 @@ mod native {
                 let tab = self.control_tab();
                 let found = tab.and_then(|tab| Some((tab, self.bridge.tracked(tab)?)));
                 let outcome = match found {
-                    None => "not carried out (no tab)".to_string(),
+                    None => Self::no_tab_outcome(self.hub.strip_described()).to_string(),
                     Some((tab, (browser, view))) => {
                         let was = view.focused.get();
                         crate::host::set_view_focused(&browser, &view, tab, focused);

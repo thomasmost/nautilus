@@ -498,6 +498,13 @@ impl Hub {
         self.run(effects);
     }
 
+    /// Whether the shell has described a strip yet (`BridgeState::has_strip`).
+    /// A borrowed state says no, and the control's log says why it had no tab.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn strip_described(&self) -> bool {
+        self.state.try_borrow().is_ok_and(|state| state.has_strip())
+    }
+
     /// The tab the test control's click is for (`BridgeState::front_tab`).
     #[cfg(feature = "test-hooks")]
     pub(crate) fn front_tab(&self) -> Option<TabId> {
