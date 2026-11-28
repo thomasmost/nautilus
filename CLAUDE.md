@@ -6,7 +6,7 @@ pages; the model, the egui chrome, and the winit application come from
 with Paladin (Servo). This repository holds only what is Chromium's: the
 engine crate and the binary that brands it.
 
-_Last updated: 2026-11-28 (a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
+_Last updated: 2026-11-28 (the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
 camera is answered through osmena's dialog; popups are browsers
 Chromium creates, so `window.open` keeps its opener; before that blocked sites over Chromium's before-browse
 hook (osmena's list and block page); before that osmena's restored tabs warmed one by one
@@ -723,6 +723,89 @@ A task is complete only when:
   when a bug or feature turns out to be upstream; re-check every `C` entry
   on a CEF bump.
 
+## Status and handoff (2026-11-28, the panel suite's three races)
+
+The round before left `panel.sh panel` failing about one run in three,
+with two failures not root-caused. Both are now, a third was found on the
+way, and each has a commit after `c284442`: `ab4fdc2`, `e834d6b`,
+`89dc463`. Not pushed. Evidence is `evidence/final-6/` beside the
+worktrees.
+
+One thing is behind all three: the shell describes the strip to the
+engine only before its next wait (`sync_strip`), and the engine acts
+sooner. A tab's browser exists, loads and is closed between two
+descriptions.
+
+- **A web page's first message with `index` and `windowId` -1**
+  (`ab4fdc2`). A product defect, in `cd0bc28` too. The page loads and
+  writes to the worker before the shell has described a strip with its
+  tab; no strip is held back then, so the hold of `2b71c88` ("while a
+  strip is held back") did not apply and `stripOf` was answered `null`.
+  Shown with temporary log lines: each failing trial had "not in the
+  published strip, no strip held back" and then the shell's description.
+  A scratch extension that opens a local page in a tab sixty times a
+  launch (`evidence/final-6/strip-stress/`, not committed) gave 2, 4 and
+  4 of 60 at `cd0bc28`, 8 and 5 of 60 at `c284442`, and 0 of 60 in three
+  launches after. `ExtensionManager::track_tab` and `untrack_tab` now tell
+  the state (`tab_made`, `tab_gone`), and a worker's `stripOf` for a tab
+  the published strip lacks is held while a strip is awaited
+  (`strip_awaited`), `PUBLISH_WAIT` at most. A panel's id is answered
+  with its mark at once: `2b71c88` could make it wait for a tab's strip.
+- **The control's click "sent to the bridge" for `TabId(1)`**
+  (`e834d6b`). A flaw of the test control, in `cd0bc28` too; the engine's
+  decision was right and the toolbar's click never took this path (the
+  shell passes the clicked window's active tab). The control took the tab
+  that last had the keyboard, and with none the lowest tab id. A window
+  launched behind another application never has the keyboard (no `focus =
+  true` in the failing logs), so the click went to the background tab
+  whose panel the suite had disabled with `setOptions({tabId, enabled:
+  false})`, for which `action.onClicked` is Chrome's answer too. The
+  control now clicks for `BridgeState::front_tab`. The suite's assertion
+  is unchanged.
+- **A closing tab given a made-up id** (`89dc463`). A product defect, in
+  `cd0bc28` too, found when the suite's "closing a tab closes its own
+  panel, and onClosed names the tab" failed with `tabId` 2000000000.
+  `close_tab` untracks the tab, the table forgets its id, and the table's
+  change republished the strip that still showed the tab: `tabs.onReplaced`
+  to a synthetic id, `tabs.onRemoved` with it, `sidePanel.onClosed` naming
+  it. 2 of 60 closes at `cd0bc28`. `publish` keeps the id of a tab the
+  engine has let go of until a strip without it is published.
+
+Verified at `89dc463` (the Mac, Apple silicon, CEF 156, the bundle with
+`test-hooks`):
+
+- The gate: `cargo fmt --all --check`, clippy with and without
+  `--all-features`, `cargo build --workspace`, `cargo test --workspace`
+  (371 and 3; 384 and 3 with all features), `node
+  ci/side-panel/bridge_check.mjs`.
+- `panel.sh panel` eleven times in a row (`HOLD=5`): ten exit 0 with 173
+  checks each; run 7 exit 1 with 11 checks failing. In run 7 the test
+  window was typed into by the person at the machine: its log has
+  `TabId(2)` closed with no request of the extension's and a focused new
+  tab at `https://docs.new/` five seconds later, and the failures follow
+  from the missing tab. Run 11 was a launch that never had the keyboard
+  (no `focus = true` in its log): its nine clicks were for `TabId(2)`, the
+  active tab, and each opened or closed the panel.
+- `panel.sh groups` (59), `phase5.py` (76), `run.sh pump` (7) and `spike`
+  (54), once each, exit 0.
+
+Not verified: Windows; `behavior`, `reload`, `zombie`, `stop`, `idle` and
+`broken` were not run again; the signed-in Claude panel (README,
+checklist item 25).
+
+Known and left:
+
+- The scripted launches take the keyboard from whoever is at the machine,
+  and what they type lands in the test window. A run can fail for that
+  alone; read the log for a tab closed or opened with no `asks the
+  browser for` line before it.
+- `BridgeState::page_call` holds a page's call for a tab the strip lacks
+  only while a strip is held back, the condition `stripOf` had. No
+  failure was traced to it and it was not changed.
+- A tab navigated away from an extension page loses its reported row
+  (`prune_reports`) and can be republished under a synthetic id until the
+  helper lists it. Not measured.
+
 ## Status and handoff (2026-11-28, the final round of the panel's handshake)
 
 Commits after `cd0bc28` (the review's fixes, each commit's trailer
@@ -793,8 +876,8 @@ What is true now:
   focused when the control clicks, or in `ExtensionManager::click` ->
   `side_panel::action_click` (`window_of`, the tab's options). NOT
   root-caused. Before this round the same suite passed three single runs
-  (`cold-base2`, `panel-i2`, and the eleven-mode run at `ee64eaa`). Do not read the
-  panel suite as green until the cause is found.
+  (`cold-base2`, `panel-i2`, and the eleven-mode run at `ee64eaa`). Both causes
+  were found afterwards: the section above.
 - The signed-in Claude panel has NOT been verified by any script. The owner
   should open it signed in on the next build (README, checklist item 25).
 - Not run: Windows (nothing built or run there); the eleven modes at the
