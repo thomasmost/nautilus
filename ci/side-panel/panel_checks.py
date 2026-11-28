@@ -68,6 +68,10 @@ POPUP_EXT = HERE / "popup-ext"
 RUN_SH = HERE / "run.sh"
 PORT = 47616
 PANEL_WIDTH = 360  # osmena-chrome theme::SIDE_PANEL_WIDTH, in points
+# The cold start's cycles (cold_start): each stops the worker and opens the panel.
+CYCLES = 3
+# The checkpoints after which the worker does not post `done`.
+FINAL_CHECKPOINTS = ("cold",)
 # A page's reports come every half second, a hidden page's once a second
 # (Chromium throttles its timers): a page silent for this long has stopped
 # reporting. That alone is true of a hung page too, so a check that says
@@ -415,6 +419,10 @@ class Harness:
                         handler()
                     with lock:
                         released.add(data["name"])
+                    if data["name"] in FINAL_CHECKPOINTS:
+                        # The worker does not reach `done` past these: the
+                        # harness ends the suite here (cold_start).
+                        return True
                 elif kind == "done":
                     return True
             time.sleep(0.2)
@@ -558,6 +566,7 @@ def panel_checks(h):
             "the web page opened as a tab reported (the external-message control)",
             wait(lambda: latest("external-page", lambda d: d.get("where") == "tab"), 25)),
         "left-open": lambda: left_open(h),
+        "cold": lambda: None,  # the suite ends here; cold_start runs after the log checks
     }
     h.launch(EXT, "https://example.com/ https://example.org/", h.args.budget, suite_name="panel")
     h.find_window()
@@ -586,6 +595,7 @@ def panel_checks(h):
     views = set(re.findall(r"side panel (TabId\(\d+\)): chrome-extension://", log))
     stray = [line for line in log.splitlines() if "no engine tab for" in line and any(view in line for view in views)]
     h.check("no input or command went to a panel's view after it closed", not stray, stray[:3])
+    cold_start(h)
     h.finish()
 
 
@@ -750,6 +760,76 @@ def external_check(h):
     h.note("external ports' senders, from a panel's frame with a tab: %d of %d"
            % (sum(1 for d in ports if d.get("name") == "external-panel" and d.get("hasTab")),
               sum(1 for d in ports if d.get("name") == "external-panel")))
+
+
+def devtools(h, method, params=None, secs=10):
+    """A DevTools message through the management browser, and its answer
+    (the message with the same id in devtools.log), or None (driver.py's)."""
+    h.send({"devtools": {"method": method, "params": params or {}}})
+    n = h.commands
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            with open(h.control / "devtools.log") as f:
+                for line in f:
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if message.get("id") == 9000 + n:
+                        return message
+        except FileNotFoundError:
+            pass
+        time.sleep(0.3)
+    return None
+
+
+def cold_start(h):
+    """I-1: a stopped worker that has a debugger session of its own is
+    started by a web page framed in the side panel. The worker kept a session
+    on a background tab (worker, cold-debugger); each cycle the harness stops
+    the worker with DevTools and opens the window panel, whose frame sends its
+    first external message as it loads. That message starts the stopped worker
+    and is held for the engine's word on the panel's tab id (js/runtime.js);
+    it must reach the worker with no sender.tab. Each cycle's first answer
+    (first.ms, the frame's own round trip) is reported."""
+    said = wait(lambda: latest("cold-debugger"), 15)
+    data = said["data"] if said else {}
+    h.check("the worker kept a debugger session on a background tab for the cold start",
+            data.get("attach") == "ok", data)
+    if data.get("attach") != "ok":
+        return
+    if h.alive("panel.html"):  # left-open leaves the window panel open
+        h.send({"click": h.ext_id})
+        wait(lambda: h.closed("panel.html"), 15)
+    enabled = devtools(h, "ServiceWorker.enable", secs=5)
+    h.check("DevTools answers ServiceWorker.enable", enabled is not None and "error" not in enabled, enabled)
+    for cycle in range(1, CYCLES + 1):
+        stopped = devtools(h, "ServiceWorker.stopAllWorkers", secs=5)
+        h.check(f"cold start {cycle}: DevTools stopped the worker", stopped is not None and "error" not in stopped, stopped)
+        time.sleep(1.5)  # the stop settles: no listener of the worker is left
+        since = time.time()
+        h.send({"click": h.ext_id})  # the window panel opens and its frame loads
+        frames = wait(lambda: [r for r in records_since(since) if r["kind"] == "external-page"
+                               and isinstance(r["data"], dict) and r["data"].get("where") == "panel"], 30) or []
+        firsts = [r["data"] for r in records_since(since) if r["kind"] == "external"
+                  and isinstance(r["data"], dict) and r["data"].get("where") == "panel" and r["data"].get("label") == "first"]
+        ms = [((r["data"].get("first") or {}).get("ms")) for r in frames]
+        h.note(f"cold start {cycle}: the panel's frame reported {len(frames)} page(s); its first answer took {ms} ms")
+        h.check(f"cold start {cycle}: the panel's frame's first message reached the stopped worker",
+                bool(firsts), [r["data"] for r in records_since(since) if r["kind"] == "external"][:3])
+        with_tab = [d for d in firsts if d.get("hasTab")]
+        h.check(f"cold start {cycle}: the frame's first message reached the cold worker with no sender.tab",
+                bool(firsts) and not with_tab, with_tab[:1])
+        h.send({"click": h.ext_id})
+        h.check(f"cold start {cycle}: the window panel closed again", wait(lambda: h.closed("panel.html"), 15),
+                [h.panel("panel.html"), h.view_closed("panel.html")])
+
+
+def records_since(since):
+    """The records that arrived at or after `since` (their arrival time)."""
+    with lock:
+        return [r for r in records if r["at"] >= since]
 
 
 def start(h):

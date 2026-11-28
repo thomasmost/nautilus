@@ -49,7 +49,7 @@ const namespacesScript = () => NAMESPACES.map(([file, refuses]) => guarded(read(
 // property that can be redefined. `stuck`: [namespace, member], the same property holding
 // an object one member of which cannot be replaced. `throwing`: a namespace
 // whose property throws when read.
-function world({ viaPage, prime = null, sidePanel = true, pinned = false, commands = true, tabGroups = true, contexts = null, panels = null, browser = null, pinnedBrowser = false, runtimeApart = false, debuggerApi = false, frozen = null, sealed = null, stuck = null, throwing = null }) {
+function world({ viaPage, prime = null, sidePanel = true, pinned = false, commands = true, tabGroups = true, contexts = null, panels = null, browser = null, pinnedBrowser = false, runtimeApart = false, debuggerApi = false, frozen = null, sealed = null, stuck = null, throwing = null, clock = null, panelsPending = false }) {
   const reached = []; // Chromium functions that were really called
   const calls = []; // what the engine was asked
   const answers = new Map(); // "ns.method" -> (args) => value | throws
@@ -208,7 +208,7 @@ function world({ viaPage, prime = null, sidePanel = true, pinned = false, comman
     const answer = answers.get(ns + '.' + method);
     try { return Promise.resolve(answer ? answer(args) : null); } catch (e) { return Promise.reject(e); }
   };
-  const sandbox = { chrome, console: { error: (...a) => sandbox.errors.push(a.join(' ')), log() {} }, errors: [], Promise, Map, JSON, Object, Array, Error, String, setTimeout, clearTimeout };
+  const sandbox = { chrome, console: { error: (...a) => sandbox.errors.push(a.join(' ')), log() {} }, errors: [], Promise, Map, JSON, Object, Array, Error, String, setTimeout: clock ? clock.setTimeout : setTimeout, clearTimeout: clock ? clock.clearTimeout : clearTimeout };
   sandbox.self = sandbox;
   if (twin) { sandbox.browser = twin; }
   vm.createContext(sandbox);
@@ -230,6 +230,9 @@ function world({ viaPage, prime = null, sidePanel = true, pinned = false, comman
   // The Chromium tab ids of the extension's open side panels, as the engine
   // answers a context that asks when it starts.
   if (panels) { answers.set('bridge.panels', () => panels); }
+  // The engine's answer to that question, held until the check gives it.
+  let tellPanels = null;
+  if (panelsPending) { answers.set('bridge.panels', () => new Promise((resolve) => { tellPanels = resolve; })); }
   if (viaPage) {
     // The page lane: the native function and the delivery function.
     sandbox.__nautilusBridgeSend = (text) => {
@@ -248,10 +251,41 @@ function world({ viaPage, prime = null, sidePanel = true, pinned = false, comman
     sandbox.__nautilusTransport = { protocol: 1, portHidden: true };
   }
   vm.runInContext(namespacesScript(), sandbox);
-  return { chrome, natives, ownCommands, reached, calls, answers, messages, externals, filters, debuggerState, errors: sandbox.errors, emit: (name, args) => handler(name, args), sandbox };
+  return { chrome, natives, ownCommands, reached, calls, answers, messages, externals, filters, debuggerState, errors: sandbox.errors, emit: (name, args) => handler(name, args), sandbox, pendingPanels: { tell: (ids) => tellPanels(ids) } };
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+// A clock the check moves by hand: the timers a script sets in the sandbox
+// run when `advance` passes their time, never on a real timer.
+function fakeClock() {
+  let now = 0;
+  let next = 1;
+  let timers = [];
+  const scheduled = [];
+  return {
+    setTimeout(fn, ms = 0) {
+      const timer = { id: next++, at: now + ms, fn };
+      timers.push(timer);
+      scheduled.push(ms);
+      return timer.id;
+    },
+    clearTimeout(id) { timers = timers.filter((timer) => timer.id !== id); },
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        const timer = timers[0];
+        if (!timer || timer.at > end) { break; }
+        timers.shift();
+        now = timer.at;
+        timer.fn();
+      }
+      now = end;
+    },
+    pending: () => timers.length,
+    scheduled,
+  };
+}
 
 for (const viaPage of [false, true]) {
   const w = world({ viaPage });
@@ -746,17 +780,23 @@ for (const viaPage of [false, true]) {
   // panel as its sender.tab; in Chrome such a sender has no tab, and an
   // extension tells its own panel's frame from a tab by exactly that. The
   // sending end is a web page, which the bridge is not in and cannot hold,
-  // so the receiving end decides: a sender whose tab id this context knows
-  // (a panel's, or a tab's with its strip) is delivered at once, as
-  // onMessage delivers; one it does not know waits for the engine's word on
-  // that id, with the channel kept open, and is then delivered once.
+  // so the receiving end decides. A worker holds a message whose tab id it
+  // cannot place until the engine has answered about that id, for HOLD_MS at
+  // most, and the messages of one tab are delivered in the order they came.
+  // An extension page holds only until it has been told its panels: from then
+  // on a tab it does not know is no panel, and its message goes at once. The
+  // time is the test's own (fakeClock): nothing here waits on a real timer.
   {
-    const s = world({ viaPage, panels: [50], prime: viaPage ? null : [{ id: 9, index: 2, windowId: 4, groupId: -1, active: false, highlighted: false, selected: false, pinned: false }] });
+    // runtime.js: RECEIVER_WAIT_MS (3 s) and HELLO_MS (2 s).
+    const HOLD_MS = 3000 + 2000;
+    const clock = fakeClock();
+    const s = world({ viaPage, panels: [50], clock, prime: viaPage ? null : [{ id: 9, index: 2, windowId: 4, groupId: -1, active: false, highlighted: false, selected: false, pinned: false }] });
     const never = new Promise(() => {});
-    s.answers.set('tabs.stripOf', ([id]) => (id === 7 ? { index: 3, windowId: 1, groupId: -1, active: true } : id === 52 || id === 53 ? { panel: true } : id === 60 ? never : null));
+    let release54 = null;
+    s.answers.set('tabs.stripOf', ([id]) => (id === 7 ? { index: 3, windowId: 1, groupId: -1, active: true } : id === 52 || id === 53 ? { panel: true } : id === 60 ? never : id === 54 ? new Promise((resolve) => { release54 = resolve; }) : null));
     const seen = [];
-    // The 'later' listener answers when the check says so, not after a time:
-    // a timer here raced the ticks below where timers are coarse (Windows).
+    // The 'later' listener answers when the check says so: its answer is
+    // released by the check, after the message is seen delivered.
     let answerLater = null;
     const listener = (message, sender, respond) => {
       seen.push([message, 'tab' in sender ? Object.assign({}, sender.tab) : 'none', sender.origin]);
@@ -782,79 +822,102 @@ for (const viaPage of [false, true]) {
     // No tab at all (another extension's worker): straight through.
     assert.deepEqual(from(null), [false]);
     assert.deepEqual(seen.at(-1), ['ask', 'none', 'https://web.example']);
-    // A panel this context was not told of (it just started, or the panel
-    // just opened): held, the channel kept, and delivered without a tab once
-    // the engine has marked the id. Its first message, not its second.
-    const before = seen.length;
-    const told = answers.length;
-    assert.deepEqual(from(52), [true], 'an unknown sender tab was not held with the channel open');
-    assert.equal(seen.length, before, 'an unknown sender tab was delivered before the engine answered');
-    await tick(); await tick(); await tick();
-    assert.deepEqual(seen.slice(before), [['ask', 'none', 'https://web.example']], 'the first external message from a panel the context had not been told of arrived with a sender.tab');
-    assert.deepEqual(answers.slice(told), [['ask', 'answer']], 'the held message\'s answer did not reach the sender exactly once');
-    // And at once from then on.
-    assert.deepEqual(from(52), [false]);
-    assert.equal(seen.at(-1)[1], 'none');
-    // A listener that answers later keeps the channel through the hold, and
-    // nothing is sent in its place meanwhile.
-    const mark = answers.length;
-    assert.deepEqual(from(53, 'later'), [true]);
-    await tick(); await tick(); await tick();
-    assert.equal(seen.at(-1)[1], 'none');
-    assert.equal(answers.length, mark, 'a held message whose listener keeps the channel was answered early');
-    answerLater();
-    assert.deepEqual(answers.slice(mark), [['later', 'late answer']]);
-    // A tab this context has not learnt: held, then delivered with its tab
-    // and the strip's fields, from its first message.
-    assert.deepEqual(from(7), [true]);
-    await tick(); await tick(); await tick();
-    assert.deepEqual(seen.at(-1)[1], { id: 7, index: 3, windowId: 1, groupId: -1, active: true }, 'a tab\'s first external message lacks its strip');
-    assert.deepEqual(from(7), [false], 'a tab the context has learnt was held again');
-    assert.deepEqual(seen.at(-1)[1], { id: 7, index: 3, windowId: 1, groupId: -1, active: true });
+    // A tab this context has learnt the strip of: at once, with the strip.
     if (!viaPage) {
-      // A tab the worker listed at its start: at once, with its strip.
       assert.deepEqual(from(9), [false]);
       assert.deepEqual(seen.at(-1)[1], { id: 9, index: 2, windowId: 4, groupId: -1, active: false, highlighted: false, selected: false, pinned: false });
     }
-    // A tab the engine knows nothing of: held, then delivered as Chromium gave
-    // it. Nobody answers 'quiet': the channel this context held open is closed
-    // with one empty answer, since nothing else would close it.
-    const quiet = answers.length;
-    assert.deepEqual(from(8, 'quiet'), [true]);
-    await tick(); await tick(); await tick();
-    assert.deepEqual(seen.at(-1), ['quiet', { id: 8, index: -1, windowId: -1 }, 'https://web.example']);
-    assert.deepEqual(answers.slice(quiet), [['quiet', undefined]], 'a held message nobody answers left its channel open');
-    // Not held twice: what the engine does not know is asked once per message
-    // only while it stays unknown, and every message is delivered exactly once.
-    const count = seen.length;
-    from(8, 'quiet'); await tick(); await tick(); await tick();
-    assert.equal(seen.length, count + 1);
-    // An engine that never answers does not keep the message: it goes, as
-    // Chromium gave it, after the bound.
+    if (!viaPage) {
+      // A worker: a panel it was not told of is held, the channel kept, and
+      // delivered without a tab once the engine has marked the id.
+      const before = seen.length;
+      const told = answers.length;
+      assert.deepEqual(from(52), [true], 'an unknown sender tab was not held with the channel open');
+      assert.equal(seen.length, before, 'an unknown sender tab was delivered before the engine answered');
+      await tick(); await tick(); await tick();
+      assert.deepEqual(seen.slice(before), [['ask', 'none', 'https://web.example']], 'the first external message from a panel the worker had not been told of arrived with a sender.tab');
+      assert.deepEqual(answers.slice(told), [['ask', 'answer']], 'the held message\'s answer did not reach the sender exactly once');
+      assert.deepEqual(from(52), [false]);
+      assert.equal(seen.at(-1)[1], 'none');
+      // A listener that answers later keeps the channel through the hold, and
+      // nothing is sent in its place meanwhile. The message is seen delivered
+      // before the check releases its answer.
+      const mark = answers.length;
+      assert.deepEqual(from(53, 'later'), [true]);
+      await tick(); await tick(); await tick();
+      assert.equal(seen.at(-1)[0], 'later', 'the later message was not delivered by the time the check looks');
+      assert.equal(seen.at(-1)[1], 'none');
+      assert.equal(answers.length, mark, 'a held message whose listener keeps the channel was answered early');
+      answerLater();
+      assert.deepEqual(answers.slice(mark), [['later', 'late answer']]);
+      // A tab this context has not learnt: held, then delivered with its tab
+      // and the strip's fields, from its first message.
+      assert.deepEqual(from(7), [true]);
+      await tick(); await tick(); await tick();
+      assert.deepEqual(seen.at(-1)[1], { id: 7, index: 3, windowId: 1, groupId: -1, active: true }, 'a tab\'s first external message lacks its strip');
+      assert.deepEqual(from(7), [false], 'a tab the context has learnt was held again');
+      // Messages of one tab keep their order while the first is held: the
+      // second waits behind it, and both arrive in the order sent, with the
+      // strip the engine gave.
+      const order = seen.length;
+      assert.deepEqual(from(54, 'first'), [true]);
+      assert.deepEqual(from(54, 'second'), [true], 'a message behind a held one for the same tab was not held');
+      assert.equal(seen.length, order, 'a message for a tab with a held message was delivered ahead of it');
+      release54({ index: 4, windowId: 1, groupId: -1, active: false });
+      await tick(); await tick(); await tick();
+      assert.deepEqual(seen.slice(order).map((entry) => entry[0]), ['first', 'second'], 'the messages of one tab were not delivered in the order sent');
+      assert.deepEqual(seen.at(-1)[1], { id: 54, index: 4, windowId: 1, groupId: -1, active: false });
+      // A tab the engine knows nothing of: held, then delivered as Chromium
+      // gave it. Nobody answers 'quiet': the channel this worker held open is
+      // closed with one empty answer, since nothing else would close it.
+      const quiet = answers.length;
+      assert.deepEqual(from(8, 'quiet'), [true]);
+      await tick(); await tick(); await tick();
+      assert.deepEqual(seen.at(-1), ['quiet', { id: 8, index: -1, windowId: -1 }, 'https://web.example']);
+      assert.deepEqual(answers.slice(quiet), [['quiet', undefined]], 'a held message nobody answers left its channel open');
+    } else {
+      // An extension page told its panels: an unknown tab is no panel, so
+      // its message goes at once, with its tab as Chromium gave it, and a
+      // listener that keeps no channel keeps none.
+      assert.deepEqual(from(52), [false], 'a page held a message from a tab it had been told is no panel');
+      assert.deepEqual(seen.at(-1)[1], { id: 52, index: -1, windowId: -1 });
+      assert.deepEqual(from(53, 'later'), [true]);
+      assert.equal(seen.at(-1)[0], 'later');
+      answerLater();
+      assert.deepEqual(answers.at(-1), ['later', 'late answer']);
+      const pageQuiet = answers.length;
+      assert.deepEqual(from(8, 'quiet'), [false], 'a page kept the channel of a message no listener of it keeps');
+      assert.deepEqual(answers.slice(pageQuiet), [], 'a page answered a message on another context\'s behalf');
+    }
+    // A worker's bound: a message whose engine never answers is delivered
+    // at the bound, as Chromium gave it, and that is logged. Nothing before.
     if (!viaPage) {
       const waited = seen.length;
+      const errors = s.errors.length;
       assert.deepEqual(from(60), [true]);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      clock.advance(HOLD_MS - 1);
       assert.equal(seen.length, waited, 'the hold let go before its bound');
-      await new Promise((resolve) => setTimeout(resolve, 900));
+      clock.advance(1);
       assert.deepEqual(seen.slice(waited), [['ask', { id: 60, index: -1, windowId: -1 }, 'https://web.example']], 'a message held for an engine that never answers was not delivered at the bound');
+      assert.ok(s.errors.slice(errors).some((line) => line.includes('held external message was delivered at its bound')), 'the delivery at the bound was not logged');
     }
-    // removeListener lets go of Chromium's event.
-    external.removeListener(listener);
-    assert.equal(s.externals.count(), 0);
-    assert.equal(external.hasListeners(), false);
-    // An extension that cannot have a side panel holds nothing: its senders
-    // are tabs, delivered at once as onMessage delivers them.
-    const bare = world({ viaPage, sidePanel: false });
-    bare.answers.set('tabs.stripOf', ([id]) => (id === 7 ? { index: 3, windowId: 1 } : null));
-    const plain = [];
-    bare.chrome.runtime.onMessageExternal.addListener((message, sender, respond) => { plain.push(sender.tab && sender.tab.windowId); respond('answer'); });
-    await tick(); await tick();
-    assert.deepEqual(bare.externals.fire('ask', { tab: { id: 7, windowId: -1 } }, () => {}), [false], 'an extension without a side panel held an external message');
-    assert.deepEqual(plain, [-1]);
-    await tick(); await tick();
-    bare.externals.fire('ask', { tab: { id: 7, windowId: -1 } }, () => {});
-    assert.deepEqual(plain, [-1, 1], 'the next external message from the tab lacks its strip');
+    // An extension page told its panels holds nothing: the bound is for the
+    // page only before it has been told, which the next case checks.
+    if (viaPage) {
+      // A page not yet told its panels holds a message until it is told, and
+      // answers nothing of its own while it holds it (another context's
+      // answer must reach the sender).
+      const w = world({ viaPage, clock, panelsPending: true });
+      w.answers.set('tabs.stripOf', () => null);
+      const told = [];
+      w.chrome.runtime.onMessageExternal.addListener((message, sender) => { told.push([message, 'tab' in sender]); });
+      await tick();
+      assert.deepEqual(w.externals.fire('ask', { origin: 'https://web.example', tab: { id: 52, index: -1, windowId: -1 } }, () => {}), [true], 'a page not yet told its panels did not hold a tab it does not know');
+      assert.equal(told.length, 0, 'a page not yet told its panels delivered a message it had not been told of');
+      w.pendingPanels.tell([]);
+      await tick(); await tick(); await tick();
+      assert.deepEqual(told, [['ask', true]], 'the held message was not delivered once the page was told its panels');
+    }
   }
   // An asynchronous listener keeps the channel.
   chrome.runtime.onMessage.addListener((message) => (message === 'later' ? Promise.resolve('promised') : undefined));
@@ -1508,6 +1571,47 @@ function loadWorker(runtime) {
   return sandbox;
 }
 
+{
+  // The worker's identity hello goes out before the debugger's probes have
+  // answered, and a call is answered while they have not: the sessions follow
+  // in a second hello, once the probes have answered (bridge.js). A debugger
+  // that answers late holds neither the first call nor an external message.
+  const w = workerWorld();
+  const hellos = [];
+  let answerTargets = null;
+  w.pages.push((port) => {
+    port.onMessage.addListener((message) => {
+      if (message.hello) { hellos.push(message.hello); return; }
+      if (!message.call) { return; }
+      port.postMessage({ reply: { id: message.call.id, instance: message.call.instance, result: 'answer to ' + message.call.method } });
+    });
+  });
+  const sandbox = {
+    chrome: {
+      runtime: w.runtime,
+      debugger: {
+        getTargets: () => new Promise((resolve) => { answerTargets = resolve; }),
+        sendCommand: () => Promise.resolve({}),
+        attach: () => Promise.resolve(),
+        detach: () => Promise.resolve(),
+        onDetach: nativeEvent(),
+      },
+    },
+    console: { error() {}, log() {} }, Promise, Map, Set, JSON, Object, Array, Error, String, Date, setTimeout, clearTimeout,
+  };
+  sandbox.self = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('bridge.js'), sandbox);
+  assert.equal(await sandbox.__bridgeCall('tabs', 'query', [{}]), 'answer to tabs.query', 'a call waited for the debugger\'s probes');
+  assert.equal(typeof answerTargets, 'function', 'the probes were not asked');
+  assert.equal(hellos.length, 1, 'the identity hello was not sent before the probes answered');
+  assert.deepEqual(Object.keys(hellos[0]), ['instance'], 'the first hello carries sessions the probes have not given');
+  answerTargets([{ tabId: 9 }]);
+  for (let i = 0; i < 200 && hellos.length < 2; i++) { await tick(); }
+  assert.equal(hellos.length, 2, 'the sessions were never sent');
+  assert.deepEqual(hellos[1].sessions, [{ tab: 9, state: 'attached' }]);
+  assert.equal(hellos[1].instance, hellos[0].instance, 'the two hellos name different instances');
+}
 {
   // A call made before any relay listens waits for one, and each call is
   // answered once by the relay that listens.

@@ -254,7 +254,9 @@ has no releases yet; `Unreleased` holds everything on `main`.
   Chrome". A message a web page sends an extension
   (`externally_connectable`, `runtime.onMessageExternal`) from a frame
   in that extension's side panel now arrives without `sender.tab`, as
-  in Chrome, from the first message on; and one from a web page in a
+  in Chrome, from a worker's first message on (a worker holds the message
+  until the browser says which tab sent it, for at most 5 seconds, and logs
+  it when that runs out); and one from a web page in a
   tab carries the tab's place in the strip (`index`, `windowId`,
   `groupId` and the rest), where `index` and `windowId` were -1.
 

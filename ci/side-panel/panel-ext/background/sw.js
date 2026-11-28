@@ -319,6 +319,15 @@
     // Left open for the steps by hand (side-panel.AC1.2, AC1.3).
     await sp.open({ windowId: window });
     await checkpoint('left-open');
+
+    // The cold start (panel_checks.py, cold_start): this worker keeps a
+    // debugger session on a background tab, and the harness then stops it
+    // with DevTools and opens the panel again. The panel's frame's first
+    // message starts the stopped worker. The worker does not get past the
+    // checkpoint below, so the harness ends the suite there.
+    const coldAttach = await chrome.debugger.attach({ tabId: other.id }, '1.3').then(() => 'ok', (error) => 'rejected: ' + error.message);
+    post('cold-debugger', { attach: coldAttach, tab: other.id });
+    await checkpoint('cold');
   }
 
   // Beyond the acceptance lines: a new page for an open panel, what a

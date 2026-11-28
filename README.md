@@ -968,7 +968,8 @@ Upstream causes and the features they block are tracked in
     no `sender.tab` either, from the first one. Where the extension
     has not been told who the sender is (its worker was just started,
     by that message perhaps), the message waits for the browser's
-    answer, a second at the very most; if no listener then answers it
+    answer, for 5 seconds at the very most (then it is delivered with its
+    tab and a console error says so); if no listener then answers it
     or keeps it open, the sender gets an empty answer without the
     `runtime.lastError` Chrome sets. An external port
     (`runtime.onConnectExternal`) keeps the `sender.tab` Chromium

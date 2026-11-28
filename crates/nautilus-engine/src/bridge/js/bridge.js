@@ -71,8 +71,8 @@
   // The listeners of the engine's events (`__bridgeOnEvent`), which every
   // delivery other than a click reaches.
   var handlers = [];
-  // Resolves once the hello of the port in use has been sent: a call waits
-  // for it, so the engine has this instance's identity before any call.
+  // Resolves once the identity hello of the port in use has been posted (at
+  // once, `adopt`), so a call posted after it arrives after the identity.
   var ready = Promise.resolve();
 
   // ---- the worker's debugger sessions, asked by `sendCommand`.
@@ -154,9 +154,16 @@
         calls.delete(id);
       });
     });
-    // `ready` never rejects, and settles within HELLO_TIMEOUT_MS, so a call
-    // waits for the hello for a bounded time only.
-    ready = sessionStates().then(function (sessions) {
+    // Two hellos. The first names the instance at once, and the calls and any
+    // held external message (runtime.js) go after it: none of them waits for
+    // the debugger's probes. The second carries the sessions, once probed (the
+    // whole chain is bounded by HELLO_TIMEOUT_MS). The engine reads a hello
+    // without sessions as no evidence about any tab, so the first forgets
+    // nothing, and the second decides as before.
+    ready = Promise.resolve();
+    try { newPort.postMessage({ hello: { instance: INSTANCE } }); }
+    catch (ignored) { /* the port went before the hello */ }
+    sessionStates().then(function (sessions) {
       if (port !== newPort) { return; }
       try { newPort.postMessage({ hello: { instance: INSTANCE, sessions: sessions } }); }
       catch (ignored) { /* the port went before the hello */ }
