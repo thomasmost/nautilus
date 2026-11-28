@@ -74,6 +74,11 @@
   // Resolves once the identity hello of the port in use has been posted (at
   // once, `adopt`), so a call posted after it arrives after the identity.
   var ready = Promise.resolve();
+  // Resolves once the sessions hello of the port in use has been posted, or
+  // will not be (its port went, or its probes hit their bound: `sessionStates`
+  // always settles). A debugger report waits for it, so the engine reads the
+  // sessions before any report that follows them (`report`).
+  var sessionsPosted = Promise.resolve();
 
   // ---- the worker's debugger sessions, asked by `sendCommand`.
   // `getTargets` lists the tabs; each is probed with `Runtime.evaluate` of `1`,
@@ -163,7 +168,7 @@
     ready = Promise.resolve();
     try { newPort.postMessage({ hello: { instance: INSTANCE } }); }
     catch (ignored) { /* the port went before the hello */ }
-    sessionStates().then(function (sessions) {
+    sessionsPosted = sessionStates().then(function (sessions) {
       if (port !== newPort) { return; }
       try { newPort.postMessage({ hello: { instance: INSTANCE, sessions: sessions } }); }
       catch (ignored) { /* the port went before the hello */ }
@@ -364,13 +369,23 @@
   // The debuggee is Chromium's tab id, or {targetId} for an attach by a
   // DevTools target id; any other target (an extension's, say) is not
   // reported. The engine maps either one through its table.
+  // A report waits for the sessions hello (`sessionsPosted`), and only the
+  // reports do: an ordinary call waits for the identity hello alone. The port
+  // is made first, so the promise waited on is the one of the port the report
+  // goes on. The sessions settle within HELLO_TIMEOUT_MS at most, so a report
+  // (and the extension's callback after it) is delayed by that bound at most.
+  // Reports keep their order: each waits on the same promise, and `call` posts
+  // them in the order they were made.
   function report(method, target) {
     if (!target) { return Promise.resolve(); }
     var debuggee;
     if (typeof target.tabId === 'number') { debuggee = target.tabId; }
     else if (typeof target.targetId === 'string') { debuggee = { targetId: target.targetId }; }
     else { return Promise.resolve(); }
-    return call(method, [debuggee]).then(function () {}, function () {});
+    try { ensurePort(); } catch (ignored) { return Promise.resolve(); }
+    return sessionsPosted.then(function () {
+      return call(method, [debuggee]);
+    }).then(function () {}, function () {});
   }
 
   // A wrapper of Chromium's call that reports `method` for the target after

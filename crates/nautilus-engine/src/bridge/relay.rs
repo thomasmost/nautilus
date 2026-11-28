@@ -1338,6 +1338,11 @@ impl Bridge {
     /// and applied (its session survives a stop), with its answer suppressed
     /// (`reply_due`). A session for a tab the table cannot name yet is kept
     /// pending (`apply_pending`).
+    ///
+    /// A tab the extension attached since its last sessions hello is not
+    /// forgotten by that hello (`debugger::Debuggers::attached_since_hello`):
+    /// the hello's probe can predate the attach. A new instance starts a new
+    /// window of attaches, and a sessions hello ends the window it judged.
     fn worker_hello(&self, extension: &str, hello: &Hello) {
         let (identity, stale, forget, pending, retired) = {
             let mut inner = self.inner.borrow_mut();
@@ -1370,8 +1375,19 @@ impl Bridge {
                     .pending_sessions
                     .insert(extension.to_string(), pending);
             }
+            // A new worker instance starts a new window of attaches: those of
+            // the old one protect nothing of its sessions.
+            if identity == Identity::Restarted {
+                inner.debuggers.end_hello_window(extension);
+            }
             let tracked = inner.debuggers.tabs_of(extension);
-            let forget = tabs_to_forget(&resolved, &tracked);
+            let attached_since = inner.debuggers.attached_since_hello(extension);
+            let forget = tabs_to_forget(&resolved, &tracked, &attached_since);
+            // Only a sessions hello ends the window: an identity-only hello
+            // (or an answer to `identify` that repeats one) probes nothing.
+            if hello.sessions_given {
+                inner.debuggers.end_hello_window(extension);
+            }
             let pending_count = inner.pending_sessions.get(extension).map_or(0, Vec::len);
             (identity, stale, forget, pending_count, retired)
         };

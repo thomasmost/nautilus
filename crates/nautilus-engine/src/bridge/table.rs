@@ -22,6 +22,10 @@ use super::policy::Session;
 pub(crate) struct Hello {
     pub instance: String,
     pub sessions: Vec<(i64, Session)>,
+    /// Whether the hello carries a `sessions` list at all: the identity hello
+    /// does not, the sessions hello does (bridge.js). Only the latter ends the
+    /// window of attaches a sessions hello may not forget (`debugger.rs`).
+    pub sessions_given: bool,
 }
 
 /// Read a worker's hello. `None` when it names no instance (a malformed hello
@@ -29,6 +33,7 @@ pub(crate) struct Hello {
 /// out, which is no evidence about its tab.
 pub(crate) fn hello_of(hello: &Value) -> Option<Hello> {
     let instance = hello.get("instance")?.as_str()?.to_string();
+    let sessions_given = hello.get("sessions").is_some();
     let sessions = hello
         .get("sessions")
         .and_then(Value::as_array)
@@ -45,7 +50,11 @@ pub(crate) fn hello_of(hello: &Value) -> Option<Hello> {
             Some((tab, state))
         })
         .collect();
-    Some(Hello { instance, sessions })
+    Some(Hello {
+        instance,
+        sessions,
+        sessions_given,
+    })
 }
 
 /// The target id of `extension`'s worker in the helper's list: the target of
@@ -433,6 +442,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_hello_says_whether_it_carries_the_sessions() {
+        // The identity hello names no sessions; the sessions hello names them,
+        // none or some. Only the sessions hello ends a debugger window.
+        assert!(
+            !hello_of(&json!({"instance": "abc"}))
+                .unwrap()
+                .sessions_given
+        );
+        assert!(
+            hello_of(&json!({"instance": "abc", "sessions": []}))
+                .unwrap()
+                .sessions_given
+        );
+    }
+
+    #[test]
     fn a_hello_reports_each_tab_as_attached_not_attached_or_unknown() {
         let hello = json!({"instance": "abc", "sessions": [
             {"tab": 5, "state": "attached"},
@@ -443,6 +468,7 @@ mod tests {
             hello_of(&hello),
             Some(Hello {
                 instance: "abc".to_string(),
+                sessions_given: true,
                 sessions: vec![
                     (5, Session::Attached),
                     (9, Session::NotAttached),
@@ -461,6 +487,7 @@ mod tests {
             ),
             Some(Hello {
                 instance: "abc".to_string(),
+                sessions_given: true,
                 sessions: Vec::new(),
             }),
             "an entry missing its tab or its state, or with an unknown state, is left out"
@@ -469,6 +496,7 @@ mod tests {
             hello_of(&json!({"instance": "abc"})),
             Some(Hello {
                 instance: "abc".to_string(),
+                sessions_given: false,
                 sessions: Vec::new(),
             }),
             "no sessions at all names no tab"
@@ -479,6 +507,7 @@ mod tests {
             hello_of(&json!({"instance": "old", "attached": [5]})),
             Some(Hello {
                 instance: "old".to_string(),
+                sessions_given: false,
                 sessions: Vec::new(),
             }),
             "the old shape is read as its instance and no sessions (M21)"

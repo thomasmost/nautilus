@@ -1620,6 +1620,75 @@ function loadWorker(runtime) {
   assert.equal(hellos[1].instance, hellos[0].instance, 'the two hellos name different instances');
 }
 {
+  // A debugger report waits for the sessions hello (bridge.js), so the engine
+  // reads the sessions before any report that follows them. Tab 9 is probed
+  // not-attached; tab 10's probe is still running when the extension attaches
+  // and then detaches tab 9. The sessions hello names 9 not-attached and must
+  // be posted before both reports. Every gate here is a promise the check
+  // releases, or the fake clock, which is never advanced: no real-timer
+  // assertion decides an order.
+  const w = workerWorld();
+  const clock = fakeClock();
+  const log = [];
+  const sessionsSent = [];
+  w.pages.push((port) => {
+    port.onMessage.addListener((message) => {
+      if (message.hello) {
+        log.push(message.hello.sessions ? 'sessions' : 'identity');
+        if (message.hello.sessions) { sessionsSent.push(message.hello.sessions); }
+        return;
+      }
+      if (!message.call) { return; }
+      log.push(message.call.method + ' ' + JSON.stringify(message.call.args));
+      port.postMessage({ reply: { id: message.call.id, instance: message.call.instance, result: 'answer to ' + message.call.method } });
+    });
+  });
+  let answerTargets = null;
+  const probes = new Map();
+  const sandbox = {
+    chrome: {
+      runtime: w.runtime,
+      debugger: {
+        getTargets: () => new Promise((resolve) => { answerTargets = resolve; }),
+        sendCommand: (debuggee) => new Promise((resolve, reject) => {
+          if (debuggee.tabId === 9) { reject(new Error('Debugger is not attached to the tab with id: 9.')); }
+          else { probes.set(debuggee.tabId, resolve); }
+        }),
+        attach: () => Promise.resolve(),
+        detach: () => Promise.resolve(),
+        onDetach: nativeEvent(),
+      },
+    },
+    console: { error() {}, log() {} }, Promise, Map, Set, JSON, Object, Array, Error, String, Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+  };
+  sandbox.self = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('bridge.js'), sandbox);
+  // An ordinary call is answered while the probes still run.
+  assert.equal(await sandbox.__bridgeCall('tabs', 'query', [{}]), 'answer to tabs.query');
+  for (let i = 0; i < 200 && typeof answerTargets !== 'function'; i++) { await tick(); }
+  answerTargets([{ tabId: 9 }, { tabId: 10 }]);
+  for (let i = 0; i < 200 && !probes.has(10); i++) { await tick(); }
+  assert.ok(probes.has(10), 'tab 10 was not probed');
+  // Attach, then detach, tab 9 while tab 10's probe runs. Neither report may
+  // be sent before the sessions hello.
+  const attached = sandbox.chrome.debugger.attach({ tabId: 9 });
+  const detached = sandbox.chrome.debugger.detach({ tabId: 9 });
+  for (let i = 0; i < 50; i++) { await tick(); }
+  assert.deepEqual(log.filter((line) => line.startsWith('debugger.')), [], 'a debugger report was sent before the sessions hello');
+  assert.deepEqual(log.filter((line) => line === 'sessions'), [], 'the sessions hello was sent before tab 10 was probed');
+  probes.get(10)({});
+  for (let i = 0; i < 200 && log.filter((line) => line.startsWith('debugger.')).length < 2; i++) { await tick(); }
+  await attached;
+  await detached;
+  assert.deepEqual(
+    log.filter((line) => line === 'sessions' || line.startsWith('debugger.')),
+    ['sessions', 'debugger.attached [9]', 'debugger.detached [9]'],
+    'a debugger report was not sent after the sessions hello'
+  );
+  assert.deepEqual(sessionsSent, [[{ tab: 9, state: 'not-attached' }, { tab: 10, state: 'attached' }]]);
+}
+{
   // A call made before any relay listens waits for one, and each call is
   // answered once by the relay that listens.
   const w = workerWorld();

@@ -162,9 +162,17 @@ pub(crate) fn session_evidence(state: Session) -> Evidence {
 /// hello. `sessions` are the hello's tabs resolved to Nautilus tabs; a tab
 /// the hello does not name, or names as `Attached` or `Unknown`, keeps its
 /// debugger. `tracked` are the tabs the engine shows for the extension.
-pub(crate) fn tabs_to_forget(sessions: &[(TabId, Session)], tracked: &[TabId]) -> Vec<TabId> {
+/// `attached_since` are the tabs the extension attached since its last
+/// sessions hello (`debugger::Debuggers`): the hello's probe may predate
+/// that attach, so a not-attached answer about one of them is no evidence.
+pub(crate) fn tabs_to_forget(
+    sessions: &[(TabId, Session)],
+    tracked: &[TabId],
+    attached_since: &[TabId],
+) -> Vec<TabId> {
     tracked
         .iter()
+        .filter(|tab| !attached_since.contains(tab))
         .filter(|tab| {
             sessions
                 .iter()
@@ -552,16 +560,16 @@ mod tests {
         // The three states of a hello, for the tab the engine tracks (1).
         let tracked = [TabId(1)];
         assert_eq!(
-            tabs_to_forget(&[(TabId(1), Session::NotAttached)], &tracked),
+            tabs_to_forget(&[(TabId(1), Session::NotAttached)], &tracked, &[]),
             vec![TabId(1)],
             "Chromium said the worker has no session on it"
         );
         assert_eq!(
-            tabs_to_forget(&[(TabId(1), Session::Attached)], &tracked),
+            tabs_to_forget(&[(TabId(1), Session::Attached)], &tracked, &[]),
             Vec::<TabId>::new()
         );
         assert_eq!(
-            tabs_to_forget(&[(TabId(1), Session::Unknown)], &tracked),
+            tabs_to_forget(&[(TabId(1), Session::Unknown)], &tracked, &[]),
             Vec::<TabId>::new(),
             "a timeout or another error keeps the debugger"
         );
@@ -570,11 +578,38 @@ mod tests {
     #[test]
     fn a_tab_the_hello_does_not_name_keeps_its_debugger() {
         assert_eq!(
-            tabs_to_forget(&[(TabId(2), Session::NotAttached)], &[TabId(1)]),
+            tabs_to_forget(&[(TabId(2), Session::NotAttached)], &[TabId(1)], &[]),
             Vec::<TabId>::new(),
             "no answer about tab 1, so no evidence"
         );
-        assert_eq!(tabs_to_forget(&[], &[TabId(1)]), Vec::<TabId>::new());
+        assert_eq!(tabs_to_forget(&[], &[TabId(1)], &[]), Vec::<TabId>::new());
+    }
+
+    #[test]
+    fn a_tab_attached_since_the_hello_is_not_forgotten_by_it() {
+        // The sessions hello may have been probed before an attach the engine
+        // took after the identity hello (bridge.js: a report waits for the
+        // sessions, but a probe can still be older than an attach). Tab 1 was
+        // attached since, so only tab 2, attached before no hello, is forgotten.
+        let tracked = [TabId(1), TabId(2)];
+        let named = [
+            (TabId(1), Session::NotAttached),
+            (TabId(2), Session::NotAttached),
+        ];
+        assert_eq!(
+            tabs_to_forget(&named, &tracked, &[TabId(1)]),
+            vec![TabId(2)],
+            "an attach after the identity hello survives a not-attached answer"
+        );
+        assert_eq!(
+            tabs_to_forget(&named, &tracked, &[]),
+            vec![TabId(1), TabId(2)],
+            "a tab not attached since still forgets on a genuine not-attached answer"
+        );
+        assert_eq!(
+            tabs_to_forget(&named, &tracked, &[TabId(1), TabId(2)]),
+            Vec::<TabId>::new()
+        );
     }
 
     #[test]
@@ -588,7 +623,8 @@ mod tests {
                     (TabId(1), Session::Attached),
                     (TabId(2), Session::NotAttached)
                 ],
-                &tracked
+                &tracked,
+                &[]
             ),
             vec![TabId(2)]
         );
@@ -598,7 +634,8 @@ mod tests {
                     (TabId(1), Session::NotAttached),
                     (TabId(2), Session::NotAttached)
                 ],
-                &tracked
+                &tracked,
+                &[]
             ),
             vec![TabId(1), TabId(2)],
             "an unload ended every session"
