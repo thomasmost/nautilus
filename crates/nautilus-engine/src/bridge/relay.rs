@@ -492,6 +492,15 @@ impl Bridge {
         drop(record);
     }
 
+    /// A tracked tab's browser and view, for the test control's page
+    /// commands.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn tracked(&self, tab: TabId) -> Option<(Browser, Rc<ViewState>)> {
+        let inner = self.inner.borrow();
+        let record = inner.tabs.get(&tab)?;
+        Some((record.browser.clone(), record.view.clone()))
+    }
+
     /// The extensions were listed: record what is wanted and close what is
     /// gone. A callback (the extension list's answer) is no place to create a
     /// browser, so what is missing is opened by `reopen`, on the engine's turn.

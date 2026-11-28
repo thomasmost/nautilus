@@ -2030,7 +2030,8 @@ fn mac_unhandled_key(
 }
 
 /// A key the page did not handle. On macOS the editing chords (Cmd+Z,
-/// Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V, Cmd+A) are the
+/// Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V and Opt+Shift+Cmd+V,
+/// Cmd+A) are the
 /// application's Edit menu's, not the renderer's: Blink leaves them to
 /// the browser, which Chromium serves from its menu. osmena's menu bar
 /// normally takes them before the page sees them; a chord that reaches
@@ -2089,11 +2090,18 @@ fn mac_edit_command(event: &KeyEvent) -> Option<EditCommand> {
 /// platform.
 fn edit_command(modifiers: u32, key: i32) -> Option<EditCommand> {
     let command = modifiers & input::FLAG_COMMAND != 0;
-    let other = modifiers & (input::FLAG_CONTROL | input::FLAG_ALT) != 0;
-    if !command || other {
+    let control = modifiers & input::FLAG_CONTROL != 0;
+    if !command || control {
         return None;
     }
     let shift = modifiers & input::FLAG_SHIFT != 0;
+    // Option belongs to one chord: Opt+Shift+Cmd+V, the menu bar's key
+    // equivalent for Paste and Match Style, which `host::page_command`
+    // sends the page (`input::edit_key`). Shift+Cmd+V, which no menu
+    // entry has, is the same command when the page leaves it alone.
+    if modifiers & input::FLAG_ALT != 0 {
+        return (key == 0x56 && shift).then_some(EditCommand::PastePlain);
+    }
     match (key, shift) {
         (0x5A, false) => Some(EditCommand::Undo),
         (0x5A, true) => Some(EditCommand::Redo),
@@ -2683,12 +2691,54 @@ mod tests {
     }
 
     #[test]
+    fn the_key_sent_for_an_editing_command_is_read_back_as_that_command() {
+        // `host::page_command` sends the page the key (`input::edit_key`);
+        // a page that leaves it alone hands it to `unhandled_key`, which
+        // must read the same command off it, or the menu bar's Undo
+        // would do nothing, or something else.
+        use osmena_core::PageCommand;
+        for (command, edit) in [
+            (PageCommand::Undo, EditCommand::Undo),
+            (PageCommand::Redo, EditCommand::Redo),
+            (PageCommand::Cut, EditCommand::Cut),
+            (PageCommand::Copy, EditCommand::Copy),
+            (PageCommand::Paste, EditCommand::Paste),
+            (PageCommand::PasteAsPlainText, EditCommand::PastePlain),
+            (PageCommand::SelectAll, EditCommand::SelectAll),
+        ] {
+            let press = crate::input::edit_key(&command).expect("an editing key");
+            let events = crate::input::key_events(&press);
+            assert_eq!(
+                edit_command(events[0].modifiers, events[0].windows_key_code),
+                Some(edit),
+                "{command:?}"
+            );
+        }
+    }
+
+    #[test]
     fn other_chords_are_left_alone() {
         // Ctrl+C is the renderer's own on Windows and Linux.
         assert_eq!(edit_command(FLAG_CONTROL, 0x43), None);
         // Cmd+Option+C and Cmd+Ctrl+C mean something else.
         assert_eq!(edit_command(FLAG_COMMAND | FLAG_ALT, 0x43), None);
         assert_eq!(edit_command(FLAG_COMMAND | FLAG_CONTROL, 0x43), None);
+        // Option is part of one chord only, the menu bar's Paste and
+        // Match Style: Opt+Shift+Cmd+V.
+        assert_eq!(
+            edit_command(FLAG_COMMAND | FLAG_ALT | FLAG_SHIFT, 0x56),
+            Some(EditCommand::PastePlain)
+        );
+        assert_eq!(edit_command(FLAG_COMMAND | FLAG_ALT, 0x56), None);
+        assert_eq!(
+            edit_command(FLAG_COMMAND | FLAG_ALT | FLAG_SHIFT, 0x5A),
+            None
+        );
+        assert_eq!(edit_command(FLAG_COMMAND | FLAG_ALT, 0x5A), None);
+        assert_eq!(
+            edit_command(FLAG_COMMAND | FLAG_ALT | FLAG_SHIFT | FLAG_CONTROL, 0x56),
+            None
+        );
         // Shift+Cmd+C is not a shortcut here.
         assert_eq!(edit_command(FLAG_COMMAND | FLAG_SHIFT, 0x43), None);
         assert_eq!(edit_command(FLAG_COMMAND, 0x42), None);

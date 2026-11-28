@@ -2,8 +2,8 @@
 //! to CEF's. The shell builds the events from winit; this keeps winit
 //! out of the engine and CEF out of the shell.
 
-use keyboard_types::{Key, KeyState, Location, Modifiers, NamedKey};
-use osmena_core::{KeyInput, MouseButton};
+use keyboard_types::{Code, Key, KeyState, Location, Modifiers, NamedKey};
+use osmena_core::{KeyInput, MouseButton, PageCommand};
 
 use crate::keycodes;
 
@@ -143,6 +143,69 @@ fn key_events_for(input: &KeyInput, macos: bool) -> Vec<KeyEventSpec> {
         }),
     }
     events
+}
+
+/// The press of the key an editing command of the macOS Edit menu
+/// stands for, which is the key equivalent osmena's menu bar gives its
+/// entry (`menus::menu_bar`): Cmd+Z for Undo, Shift+Cmd+Z for Redo,
+/// Cmd+X, Cmd+C, Cmd+V, Cmd+A, and Opt+Shift+Cmd+V for Paste and Match
+/// Style. `None` for a command with no key equivalent (Delete, and
+/// everything that is not editing). A plain Shift+Cmd+V is no key
+/// equivalent: the menu bar leaves it, and it reaches the page as the
+/// key it is.
+///
+/// The key is the key's own letter whatever else is held. AppKit's
+/// `characters` for a Cmd chord are the unshifted letter with Shift
+/// held too; with Option held they are what the layout composes (a
+/// lozenge for Opt+Shift+V on the US layout), which the engine cannot
+/// know, having no layout. The letter is the same on every layout that
+/// has the key, and the modifiers and the key code say the rest.
+/// `delegate::edit_command` reads the same command back off the event
+/// Chromium returns for a page that left it alone.
+pub(crate) fn edit_key(command: &PageCommand) -> Option<KeyInput> {
+    let none = Modifiers::empty();
+    let (code, letter, with) = match command {
+        PageCommand::Undo => (Code::KeyZ, "z", none),
+        PageCommand::Redo => (Code::KeyZ, "z", Modifiers::SHIFT),
+        PageCommand::Cut => (Code::KeyX, "x", none),
+        PageCommand::Copy => (Code::KeyC, "c", none),
+        PageCommand::Paste => (Code::KeyV, "v", none),
+        PageCommand::PasteAsPlainText => (Code::KeyV, "v", Modifiers::ALT | Modifiers::SHIFT),
+        PageCommand::SelectAll => (Code::KeyA, "a", none),
+        _ => return None,
+    };
+    let modifiers = Modifiers::META | with;
+    Some(KeyInput {
+        state: KeyState::Down,
+        key: Key::Character(letter.into()),
+        code,
+        location: Location::Standard,
+        modifiers,
+        repeat: false,
+    })
+}
+
+/// The key press to send a view in place of carrying `command` out on a
+/// frame, if that is how it is to be done: an editing command of the
+/// macOS menu bar, which took the key before the page could see it, for
+/// a view that has the keyboard. The page then gets the key its user
+/// pressed, its own handler first, and Chromium's command only if the
+/// page leaves the key alone (`delegate::unhandled_key`).
+///
+/// Not a choice from the page's context menu (`from_context_menu`),
+/// which is for the frame the menu was opened in and stands for no key;
+/// not for a view without the keyboard, where a key lands nowhere; and
+/// not off macOS, where no menu takes these keys from the page.
+pub(crate) fn key_for_command(
+    command: &PageCommand,
+    from_context_menu: bool,
+    view_focused: bool,
+    macos: bool,
+) -> Option<KeyInput> {
+    if from_context_menu || !view_focused || !macos {
+        return None;
+    }
+    edit_key(command)
 }
 
 /// The `character` (and `unmodified_character`) of a key's key-down and
@@ -444,6 +507,105 @@ mod tests {
             let up = key_events_for(&release(Key::Character("e".into()), Code::KeyE), macos);
             assert_eq!(up[0].character, u16::from(b'e'));
         }
+    }
+
+    /// The Edit menu's key equivalents, as osmena's `menus::menu_bar`
+    /// has them: Paste and Match Style is Opt+Shift+Cmd+V there.
+    const EDIT_KEYS: [(PageCommand, Code, &str, Modifiers); 7] = [
+        (PageCommand::Undo, Code::KeyZ, "z", Modifiers::empty()),
+        (PageCommand::Redo, Code::KeyZ, "z", Modifiers::SHIFT),
+        (PageCommand::Cut, Code::KeyX, "x", Modifiers::empty()),
+        (PageCommand::Copy, Code::KeyC, "c", Modifiers::empty()),
+        (PageCommand::Paste, Code::KeyV, "v", Modifiers::empty()),
+        (
+            PageCommand::PasteAsPlainText,
+            Code::KeyV,
+            "v",
+            Modifiers::ALT.union(Modifiers::SHIFT),
+        ),
+        (PageCommand::SelectAll, Code::KeyA, "a", Modifiers::empty()),
+    ];
+
+    #[test]
+    fn an_editing_command_stands_for_its_chord_of_the_edit_menu() {
+        for (command, code, letter, with) in EDIT_KEYS {
+            let key = edit_key(&command).unwrap_or_else(|| panic!("{command:?} has a key"));
+            assert_eq!(key.state, KeyState::Down, "{command:?}");
+            assert_eq!(key.code, code, "{command:?}");
+            // The key's own letter, whatever else is held: what Shift
+            // or Option would make of it depends on a layout the
+            // engine does not know.
+            assert_eq!(key.key, Key::Character(letter.into()), "{command:?}");
+            assert_eq!(key.modifiers, Modifiers::META | with, "{command:?}");
+            assert!(!key.repeat);
+        }
+    }
+
+    #[test]
+    fn a_command_without_a_key_equivalent_has_no_key() {
+        for command in [
+            PageCommand::Delete,
+            PageCommand::Print,
+            PageCommand::ViewSource,
+            PageCommand::Inspect,
+            PageCommand::SetMediaLoop(true),
+            PageCommand::AddToDictionary("word".into()),
+        ] {
+            assert_eq!(edit_key(&command), None, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn an_editing_chord_is_a_key_down_with_command_and_no_text() {
+        // What CEF on macOS is sent for Undo: one raw key-down with the
+        // letter as its character (never a flags change, C8), Cmd in
+        // its flags, the kVK code, and no `CHAR` event after it.
+        let press = edit_key(&PageCommand::Undo).unwrap();
+        let down = key_events_for(&press, true);
+        assert_eq!(down.len(), 1);
+        assert_eq!(down[0].kind, KeyEventKind::RawKeyDown);
+        assert_eq!(down[0].modifiers, FLAG_COMMAND);
+        assert_eq!(down[0].character, u16::from(b'z'));
+        assert_eq!(down[0].unmodified_character, u16::from(b'z'));
+        assert_eq!(down[0].windows_key_code, 0x5A);
+        assert_eq!(
+            down[0].native_key_code,
+            keycodes::native_key_code(Code::KeyZ)
+        );
+        let redo = key_events_for(&edit_key(&PageCommand::Redo).unwrap(), true);
+        assert_eq!(redo.len(), 1);
+        assert_eq!(redo[0].modifiers, FLAG_COMMAND | FLAG_SHIFT);
+        // Paste and Match Style is Opt+Shift+Cmd+V in the menu bar; a
+        // plain Shift+Cmd+V is no key equivalent and reaches the page
+        // as the real key.
+        let plain = key_events_for(&edit_key(&PageCommand::PasteAsPlainText).unwrap(), true);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].modifiers, FLAG_COMMAND | FLAG_ALT | FLAG_SHIFT);
+        assert_eq!(plain[0].character, u16::from(b'v'));
+        assert_eq!(plain[0].windows_key_code, 0x56);
+    }
+
+    #[test]
+    fn the_menu_bars_editing_command_is_a_key_only_on_macos_in_a_focused_view() {
+        let undo = PageCommand::Undo;
+        // The menu bar's pick, the view has the keyboard, macOS.
+        assert_eq!(
+            key_for_command(&undo, false, true, true),
+            edit_key(&undo),
+            "the page gets the key"
+        );
+        assert!(key_for_command(&undo, false, true, true).is_some());
+        // The context menu's choice is for the frame it was opened in.
+        assert_eq!(key_for_command(&undo, true, true, true), None);
+        // A key sent to a view without the keyboard lands nowhere.
+        assert_eq!(key_for_command(&undo, false, false, true), None);
+        // Elsewhere the menus are popups and the renderer has the chords.
+        assert_eq!(key_for_command(&undo, false, true, false), None);
+        // No key, no key press.
+        assert_eq!(
+            key_for_command(&PageCommand::Delete, false, true, true),
+            None
+        );
     }
 
     #[test]

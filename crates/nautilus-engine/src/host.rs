@@ -13,7 +13,7 @@ use cef::{
 use dpi::PhysicalSize;
 use keyboard_types::{Key, KeyState, NamedKey};
 use osmena_core::{
-    ButtonAction, EngineEvent, EngineInput, MouseButton, PageCommand, PendingTab, TabId,
+    ButtonAction, EngineEvent, EngineInput, KeyInput, MouseButton, PageCommand, PendingTab, TabId,
 };
 use osmena_engine::{EngineError, FrameRef, PagePaint, ScreenRect, TabHost as TabHostApi};
 use raw_window_handle::RawWindowHandle;
@@ -622,14 +622,8 @@ impl TabHostApi for TabHost {
     fn set_focused(&self, tab: TabId, focused: bool) {
         log::debug!("tab {tab:?}: focus = {focused}");
         if let Some(entry) = self.tabs.get(tab) {
-            entry.view.focused.set(focused);
-            // The last focused *tab* stands as the opener of tabs Chromium
-            // opens on its own; a side panel is none.
-            if focused && !entry.view.is_panel() {
-                self.delegate.set_last_focused(tab, &entry.browser);
-            }
+            set_view_focused(&entry.browser, &entry.view, tab, focused);
         }
-        self.with_host(tab, |host| host.set_focus(i32::from(focused)));
     }
 
     /// Resize a view, if its size changed. A tab's size is the page area's,
@@ -794,26 +788,7 @@ impl TabHostApi for TabHost {
                 }
                 host.send_mouse_wheel_event(Some(&mouse(x, y, flags)), steps_x, steps_y);
             }
-            EngineInput::Key(key) => {
-                for spec in input::key_events(&key) {
-                    let event = KeyEvent {
-                        type_: match spec.kind {
-                            KeyEventKind::RawKeyDown => KeyEventType::RAWKEYDOWN,
-                            KeyEventKind::KeyUp => KeyEventType::KEYUP,
-                            KeyEventKind::Char => KeyEventType::CHAR,
-                        },
-                        modifiers: spec.modifiers,
-                        windows_key_code: spec.windows_key_code,
-                        native_key_code: spec.native_key_code,
-                        is_system_key: 0,
-                        character: spec.character,
-                        unmodified_character: spec.unmodified_character,
-                        focus_on_editable_field: 0,
-                        ..KeyEvent::default()
-                    };
-                    host.send_key_event(Some(&event));
-                }
-            }
+            EngineInput::Key(key) => send_key(&host, &key),
             EngineInput::ImeStart => {}
             EngineInput::ImePreedit(text) => {
                 host.ime_set_composition(Some(&CefString::from(text.as_str())), None, None, None);
@@ -859,68 +834,15 @@ impl TabHostApi for TabHost {
         }
     }
 
-    /// Carry out a choice from the page's context menu. The editing
-    /// commands go to the frame the menu was opened in; the rest are the
-    /// browser host's tools, at the point the menu was opened.
+    /// Carry out a page command for a view (`page_command` below): a
+    /// choice from the page's context menu, or an editing command of
+    /// the menu bar's.
     fn page_command(&self, tab: TabId, command: PageCommand) {
         let Some(entry) = self.tabs.get(tab) else {
             log::warn!("no engine tab for {tab:?}");
             return;
         };
-        let Some(host) = entry.browser.host() else {
-            return;
-        };
-        // The menu's point and frame are copied out; the borrow ends here, so
-        // no CEF call below runs under it (a closed menu would need it).
-        let (point, frame) = {
-            let menu = entry.view.context_menu.borrow();
-            let point = menu.as_ref().map(|m| (m.x, m.y));
-            let frame = menu
-                .as_ref()
-                .and_then(|m| m.frame.clone())
-                .or_else(|| entry.browser.main_frame());
-            (point, frame)
-        };
-        let Some(frame) = frame else {
-            return;
-        };
-        let cef_text = |s: &str| CefString::from(s);
-        match command {
-            PageCommand::Undo => frame.undo(),
-            PageCommand::Redo => frame.redo(),
-            PageCommand::Cut => frame.cut(),
-            PageCommand::Copy => frame.copy(),
-            PageCommand::Paste => frame.paste(),
-            PageCommand::PasteAsPlainText => frame.paste_and_match_style(),
-            PageCommand::Delete => frame.del(),
-            PageCommand::SelectAll => frame.select_all(),
-            PageCommand::ReplaceMisspelling(word) => {
-                host.replace_misspelling(Some(&cef_text(&word)));
-            }
-            PageCommand::AddToDictionary(word) => {
-                host.add_word_to_dictionary(Some(&cef_text(&word)));
-            }
-            PageCommand::Save(url) => host.start_download(Some(&cef_text(url.as_str()))),
-            PageCommand::CopyImage(url) => {
-                let mut callback = ClipboardImageCallback::new(entry.view.clone());
-                host.download_image(Some(&cef_text(url.as_str())), 0, 0, 0, Some(&mut callback));
-            }
-            PageCommand::SetMediaLoop(on) => set_media_property(&frame, point, "loop", on),
-            PageCommand::SetMediaControls(on) => {
-                set_media_property(&frame, point, "controls", on);
-            }
-            PageCommand::Print => host.print(),
-            PageCommand::ViewSource => {
-                // Chromium renders `view-source:` pages in any browser;
-                // CEF's own `ViewSource` would open a text editor instead.
-                let url = CefString::from(&frame.url()).to_string();
-                match Url::parse(&format!("view-source:{url}")) {
-                    Ok(source) => self.delegate.request_tab(tab, source, false),
-                    Err(e) => log::warn!("cannot view the source of {url}: {e}"),
-                }
-            }
-            PageCommand::Inspect => devtools::open(&self.delegate, &host, point),
-        }
+        page_command(&entry.browser, &entry.view, tab, command);
     }
 
     fn context_menu_closed(&self, tab: TabId) {
@@ -1013,6 +935,140 @@ impl Drop for TabHost {
             self.delegate.panel_gone(view);
             self.close_tab(view);
         }
+    }
+}
+
+/// The view has the keyboard, or has it no longer, as the shell says
+/// (`TabHost::set_focused`).
+pub(crate) fn set_view_focused(browser: &Browser, view: &ViewState, tab: TabId, focused: bool) {
+    view.focused.set(focused);
+    // The last focused *tab* stands as the opener of tabs Chromium
+    // opens on its own; a side panel is none.
+    if focused && !view.is_panel() {
+        view.delegate.set_last_focused(tab, browser);
+    }
+    if let Some(host) = browser.host() {
+        host.set_focus(i32::from(focused));
+    }
+}
+
+/// Send a view one key event of the shell's, as the CEF events it
+/// stands for (`input::key_events`).
+fn send_key(host: &cef::BrowserHost, key: &KeyInput) {
+    for spec in input::key_events(key) {
+        let event = KeyEvent {
+            type_: match spec.kind {
+                KeyEventKind::RawKeyDown => KeyEventType::RAWKEYDOWN,
+                KeyEventKind::KeyUp => KeyEventType::KEYUP,
+                KeyEventKind::Char => KeyEventType::CHAR,
+            },
+            modifiers: spec.modifiers,
+            windows_key_code: spec.windows_key_code,
+            native_key_code: spec.native_key_code,
+            is_system_key: 0,
+            character: spec.character,
+            unmodified_character: spec.unmodified_character,
+            focus_on_editable_field: 0,
+            ..KeyEvent::default()
+        };
+        host.send_key_event(Some(&event));
+    }
+}
+
+/// Carry out a page command for a view: a choice from the page's
+/// context menu, or an editing command of the menu bar's.
+///
+/// A choice from the context menu is for the frame the menu was opened
+/// in (the editing commands) or for the browser host's tools at the
+/// point it was opened (the rest).
+///
+/// With no menu open the command is the macOS menu bar's, which took
+/// its key equivalent (Cmd+Z and the rest) before the window saw the
+/// key. The view is then sent that key (`input::key_for_command`), so
+/// the page's own handler runs first, as it does for every other key: a
+/// page with an undo of its own (an editor that keeps its own history)
+/// must get the key and not Chromium's undo underneath it. A page that
+/// leaves the key alone has the command carried out on its focused
+/// frame by `delegate::unhandled_key`, once. A view without the
+/// keyboard, a command with no key (Delete) and every other platform
+/// get the command on the focused frame directly.
+pub(crate) fn page_command(
+    browser: &Browser,
+    view: &Rc<ViewState>,
+    tab: TabId,
+    command: PageCommand,
+) {
+    let Some(host) = browser.host() else {
+        return;
+    };
+    // The menu's point and frame are copied out; the borrow ends here, so
+    // no CEF call below runs under it (a closed menu would need it).
+    let (point, menu_frame, from_menu) = {
+        let menu = view.context_menu.borrow();
+        let point = menu.as_ref().map(|m| (m.x, m.y));
+        let frame = menu.as_ref().and_then(|m| m.frame.clone());
+        (point, frame, menu.is_some())
+    };
+    let press = input::key_for_command(
+        &command,
+        from_menu,
+        view.focused.get(),
+        cfg!(target_os = "macos"),
+    );
+    if let Some(press) = press {
+        log::debug!("tab {}: {command:?} sent as its key", view.label());
+        let release = KeyInput {
+            state: KeyState::Up,
+            ..press.clone()
+        };
+        send_key(&host, &press);
+        send_key(&host, &release);
+        return;
+    }
+    // The menu's frame; with no menu, the frame that has the focus,
+    // which is where an editing command belongs.
+    let frame = menu_frame
+        .or_else(|| browser.focused_frame())
+        .or_else(|| browser.main_frame());
+    let Some(frame) = frame else {
+        return;
+    };
+    let cef_text = |s: &str| CefString::from(s);
+    match command {
+        PageCommand::Undo => frame.undo(),
+        PageCommand::Redo => frame.redo(),
+        PageCommand::Cut => frame.cut(),
+        PageCommand::Copy => frame.copy(),
+        PageCommand::Paste => frame.paste(),
+        PageCommand::PasteAsPlainText => frame.paste_and_match_style(),
+        PageCommand::Delete => frame.del(),
+        PageCommand::SelectAll => frame.select_all(),
+        PageCommand::ReplaceMisspelling(word) => {
+            host.replace_misspelling(Some(&cef_text(&word)));
+        }
+        PageCommand::AddToDictionary(word) => {
+            host.add_word_to_dictionary(Some(&cef_text(&word)));
+        }
+        PageCommand::Save(url) => host.start_download(Some(&cef_text(url.as_str()))),
+        PageCommand::CopyImage(url) => {
+            let mut callback = ClipboardImageCallback::new(view.clone());
+            host.download_image(Some(&cef_text(url.as_str())), 0, 0, 0, Some(&mut callback));
+        }
+        PageCommand::SetMediaLoop(on) => set_media_property(&frame, point, "loop", on),
+        PageCommand::SetMediaControls(on) => {
+            set_media_property(&frame, point, "controls", on);
+        }
+        PageCommand::Print => host.print(),
+        PageCommand::ViewSource => {
+            // Chromium renders `view-source:` pages in any browser;
+            // CEF's own `ViewSource` would open a text editor instead.
+            let url = CefString::from(&frame.url()).to_string();
+            match Url::parse(&format!("view-source:{url}")) {
+                Ok(source) => view.delegate.request_tab(tab, source, false),
+                Err(e) => log::warn!("cannot view the source of {url}: {e}"),
+            }
+        }
+        PageCommand::Inspect => devtools::open(&view.delegate, &host, point),
     }
 }
 

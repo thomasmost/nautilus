@@ -258,6 +258,27 @@ has no releases yet; `Unreleased` holds everything on `main`.
 - `windows.create` answers with the real ids of the window's tabs, as
   `tabs.create` does: a tab the table had not yet been told the id of was
   answered with a synthetic one.
+- macOS: the Edit menu's shortcuts, Cmd+Z, Shift+Cmd+Z, Cmd+X, Cmd+C,
+  Cmd+V, Opt+Shift+Cmd+V (Paste and Match Style) and Cmd+A, reach the
+  page as keys again. The menu bar takes these keys before
+  the page sees them, and Nautilus then undid, copied or pasted in the
+  page itself without the page ever getting the key. A page that
+  handles one of them itself, an editor with its own undo history above
+  all (Claude's, Google Docs', Notion's), got Chromium's undo
+  underneath it and never its own, so Cmd+Z did something other than
+  what the page meant. The page now gets the key first, in whichever
+  frame has the focus, and Nautilus carries the command out only when
+  the page leaves the key alone, once. Choosing the entry from the Edit
+  menu with the pointer does the same. Shift+Cmd+V is not one of the
+  menu's shortcuts: it goes to the page as any key does, and pastes as
+  plain text when the page leaves it alone, as before.
+
+- macOS: Undo, Redo, Cut, Copy, Paste and Select All from the menu bar
+  (and so Cmd+Z, Cmd+C, Cmd+V and the rest) work in an extension's side
+  panel when it has the keyboard, the Claude panel's message box for
+  one. They acted on the page behind the panel. And none of them
+  reaches a page that a crash panel, a block page or an open prompt
+  covers (osmena `4db5580`).
 
 - The Claude extension's side panel reaches the extension when you are
   signed in. The panel shows claude.ai in a frame, and that page asks
