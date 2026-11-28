@@ -12,7 +12,7 @@
 // A message from a side panel's page is given without sender.tab (`panels`),
 // and so is an external message from a web page framed in that page, which is
 // held here for the engine's word when this context does not know its
-// sender's tab id (`held`).
+// sender's tab id (`holdFor`).
 (function (root) {
   'use strict';
   var bridge = root.__nautilusBridge;

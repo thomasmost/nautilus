@@ -123,7 +123,7 @@ in the worker only; an extension page has its own transport and namespaces
 
 | Direction | Message | Meaning |
 |-----------|---------|---------|
-| bridge → relay | `{hello: {instance, sessions}}` | Sent first on every port, at once, with `instance` alone; then again with `sessions` once the worker's debugger sessions are probed (2026-11-28: the probes do not hold the identity). `instance` is this worker start's id. `sessions` lists, for each Chromium tab the target list names (`chrome.debugger.getTargets`), the state of this extension's own debugger session there: `{tab, state}` with `state` `attached` (the session answers), `not-attached` (Chromium said so: "Debugger is not attached", or "No tab with id"), or `unknown` (a timeout or any other error). A tab the hello does not name has no evidence. A call waits for the hello, for at most about 2 s (`HELLO_TIMEOUT_MS`), so the engine knows the instance before any call. |
+| bridge → relay | `{hello: {instance, sessions}}` | Sent first on every port, at once, with `instance` alone; then again with `sessions` once the worker's debugger sessions are probed (2026-11-28: the probes do not hold the identity). `instance` is this worker start's id. `sessions` lists, for each Chromium tab the target list names (`chrome.debugger.getTargets`), the state of this extension's own debugger session there: `{tab, state}` with `state` `attached` (the session answers), `not-attached` (Chromium said so: "Debugger is not attached", or "No tab with id"), or `unknown` (a timeout or any other error). A tab the hello does not name has no evidence. A call waits for the identity hello only, which goes at once, so the engine knows the instance before any call. A debugger report (`debugger.attached`, `debugger.detached`) waits for the sessions hello, which settles within about 2 s (`HELLO_TIMEOUT_MS`), so the engine reads the sessions before the report (2026-11-28: `sessionsPosted` in `js/bridge.js`). |
 | bridge → relay | `{call: {id, method, args, instance}}` | A bridged API call; `id` counts up per worker start. |
 | relay → bridge | `{reply: {id, instance, result?, error?}}` | Its answer. An instance other than the bridge's is ignored. Unanswered after 10 s, the bridge rejects. |
 | relay → bridge | `{deliver: {id, event, tabId}}` | An event to dispatch. `id` is the engine's, unique per launch. |
@@ -380,7 +380,12 @@ answered. The engine answers once the tab's state is applied: a tab that
 is hidden is shown while any extension debugs it, and hidden again when
 the last debugger goes (`bridge/debugger.rs`). So a debugger's first
 command meets a visible renderer. A report for a tab the table does not
-know waits for a table refresh first. A detach that Chromium makes
+know waits for a table refresh first. A worker's report also waits for the
+worker's sessions hello (`sessionsPosted`, `js/bridge.js`), so the sessions
+are read before the report, and a tab the extension attached since its last
+sessions hello is not forgotten by a hello that names it not attached
+(`policy::tabs_to_forget`, `debugger::Debuggers::attached_since_hello`). A
+detach that Chromium makes
 without the extension (the tab closed, or the user cancelled the
 infobar) comes through `chrome.debugger.onDetach`, with the source it
 names (`tabId` or `targetId`), and is reported the same way. The bridge
@@ -1229,12 +1234,12 @@ extension's listeners run by it, `installed` has
 gives no tab and a tab's id gives the strip's fields, and one more.
 Nothing can hold this message at the sending end: the sender is a web
 page, where the bridge is not. So the receiving end holds it
-(`held`), in a context that has `chrome.sidePanel`, when the sender's
+(`holdFor`, the `hold` flag of `wrap`), in a context that has `chrome.sidePanel`, when the sender's
 tab id is neither a panel's it was told nor a tab's whose strip it has:
 the wrapper returns true to Chromium, which keeps the channel, asks
 `tabs.stripOf(id)`, and delivers once on the answer (`{panel: true}`:
 without the tab, and the id is remembered; a strip: with its fields;
-`null`: as Chromium gave it) or after `EXTERNAL_WAIT_MS` (1 s). That
+`null`: as Chromium gave it) or after `HOLD_MS` (5 s: the relay's listening wait, `RECEIVER_WAIT_MS` 3 s, and the hello's bound, `HELLO_MS` 2 s). That
 covers a worker the message itself started, whose own question
 (`bridge.panels`) is not answered yet, and a panel that has just
 opened. `stripOf` is not held for the tab ids at a worker's first
