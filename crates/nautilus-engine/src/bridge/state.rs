@@ -35,6 +35,10 @@ pub(crate) enum Hold {
     /// A worker's call that reads or names tabs, made before the tabs
     /// have the ids Chromium knows them by (`BridgeState::worker_call`).
     Ids,
+    /// A worker's `stripOf` for a tab (by its Chromium id) the published strip
+    /// does not hold, while a strip is held back: answered once the strip
+    /// shows it, or the strip is published (`BridgeState::worker_call`).
+    Strip(i64),
     /// The tab the page is in is not in the published strip, and a strip is
     /// still pending.
     Tab(TabId),
@@ -148,10 +152,10 @@ struct Telling {
 }
 
 /// Whether a worker's `call` reads or names tabs, so that its answer
-/// hands out tab ids or it is given one: every `chrome.tabs` function
-/// (not the bridge's own `stripOf`, which answers a strip's fields for an
-/// id the context already has), and a `chrome.windows` read asked for
-/// with its tabs (`populate`). Nothing else is held for the ids.
+/// hands out tab ids or it is given one: every `chrome.tabs` function,
+/// except the bridge's own `stripOf` (`strip_not_yet_published`), and a
+/// `chrome.windows` read asked for with its tabs (`populate`). Nothing else
+/// is held for the ids.
 fn hands_out_tab_ids(call: &BridgeCall) -> bool {
     match call.namespace.as_str() {
         "tabs" => call.method != "stripOf",
@@ -638,7 +642,34 @@ impl BridgeState {
             });
             return Vec::new();
         }
+        if let Some(id) = self.unpublished_strip(&call)
+            && self.held.is_some()
+        {
+            self.held_calls.push(HeldCall {
+                call,
+                hold: Hold::Strip(id),
+                since: now,
+            });
+            return Vec::new();
+        }
         self.call(call)
+    }
+
+    /// The Chromium id of a worker's `stripOf` for a tab the published strip
+    /// does not hold (or whose id the table does not name yet). A web page in
+    /// a tab can send its first message before the strip shows the tab, and
+    /// that answer is held while a strip is held back (`worker_call`), rather
+    /// than given as no place. A tab the strip holds is answered at once.
+    fn unpublished_strip(&self, call: &BridgeCall) -> Option<i64> {
+        if call.namespace != "tabs" || call.method != "stripOf" {
+            return None;
+        }
+        let id = call.args.first().and_then(Value::as_i64)?;
+        let published = self
+            .ids
+            .tab(id)
+            .is_some_and(|tab| self.published.locate(tab).is_some());
+        (!published).then_some(id)
     }
 
     /// Whether a worker's tab call would be answered too early: before the
@@ -749,7 +780,10 @@ impl BridgeState {
         let mut blocked: BTreeSet<(String, bool)> = BTreeSet::new();
         let mut kept = Vec::new();
         for held in std::mem::take(&mut self.held_calls) {
-            let lane = (held.call.extension.clone(), held.hold == Hold::Ids);
+            let lane = (
+                held.call.extension.clone(),
+                matches!(held.hold, Hold::Ids | Hold::Strip(_)),
+            );
             if blocked.contains(&lane) {
                 kept.push(held);
                 continue;
@@ -759,6 +793,12 @@ impl BridgeState {
                 Hold::Served => self.serves(&held.call.extension),
                 Hold::Tab(tab) => self.published.locate(tab).is_some() || self.held.is_none(),
                 Hold::Ids => !self.ids_pending(),
+                Hold::Strip(id) => {
+                    self.ids
+                        .tab(id)
+                        .is_some_and(|tab| self.published.locate(tab).is_some())
+                        || self.held.is_none()
+                }
             };
             let waited = now.saturating_duration_since(held.since);
             if !ready && waited < PUBLISH_WAIT {
@@ -1567,6 +1607,27 @@ mod tests {
             }),
             Some(json!(102))
         );
+    }
+
+    #[test]
+    fn a_workers_strip_answer_for_a_tab_not_yet_published_waits_for_the_publish() {
+        // A web page in a tab sends its first message before the strip shows
+        // the tab: the worker's `stripOf` for it is held until the strip
+        // publishes, so it is answered with the tab's place, not with null.
+        let (mut state, t0) = started(vec![tab(1, "a*")]);
+        state.strip_changed(
+            snapshot(vec![window(1, true, vec![tab(1, "a*"), tab(2, "b")])]),
+            &unknown,
+            t0,
+        );
+        let effects = state.worker_call(call(8, EXT, "tabs", "stripOf", json!([102])), t0);
+        assert!(
+            effects.is_empty(),
+            "a worker's strip answer was given before the strip published"
+        );
+        assert!(state.needs_tick());
+        let effects = state.table_changed(&live, t0);
+        assert_eq!(answered(&effects), vec![8]);
     }
 
     #[test]

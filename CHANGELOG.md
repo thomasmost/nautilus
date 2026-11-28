@@ -267,8 +267,10 @@ has no releases yet; `Unreleased` holds everything on `main`.
   the tab's place in the strip (`index`, `windowId`, `groupId` and the rest)
   when the extension has been told of that tab: a worker is told of the tabs
   open when it starts and of each tab opened after, and an extension page
-  is told of none. A message from a tab not yet known gives Chromium's own
-  `index` and `windowId` of -1, and the place from the tab's next message.
+  is told of none. A worker holds a message from a tab the strip does not
+  show yet until the strip does (two seconds at most), so the place is the
+  tab's from its first message; an extension page gives Chromium's own
+  `index` and `windowId` of -1 for a tab it does not know.
 
 - `chrome.debugger.onDetach.hasListeners()` answers for the
   extension's own listeners. It was always true in an extension with
