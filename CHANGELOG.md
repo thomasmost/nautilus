@@ -246,6 +246,15 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Fixed
 
+- `chrome.sidePanel.onClosed` names the panel's tab (`tabId`) when the
+  tab closes: the notice could be sent after the tab had left the
+  strip, and then had no `tabId`. The panel keeps the id it was last given.
+- `windows.create` answers with the real ids of the window's tabs, as
+  `tabs.create` does: a tab the table had not yet been told the id of was
+  answered with a synthetic one.
+- `tabs.create` answers at once when the tab closes before its id arrives;
+  it waited five seconds and then failed.
+
 - The Claude extension's side panel reaches the extension when you are
   signed in. The panel shows claude.ai in a frame, and that page asks
   the extension about the panel it is in; the extension answered as it

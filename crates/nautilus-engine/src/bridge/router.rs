@@ -848,9 +848,22 @@ pub(crate) fn settle(
     }
     let ready = fresh || waited >= SETTLE_QUIET;
     let last_chance = waited >= SETTLE_LIMIT;
+    // With `populate` the answer names the window's tabs, and a tab the table
+    // has not been told the id of yet has a synthetic one: the answer waits
+    // for it, as `tabs.create` does (`Then::CreatedTab`), up to the limit.
     let window_now =
         |window: WindowId, populate: bool, ready: bool| match view.snapshot.window(window) {
-            Some(found) if ready => Settled::Now(Ok(view.window_json(found, populate))),
+            Some(found)
+                if ready
+                    && (!populate
+                        || last_chance
+                        || found
+                            .tabs
+                            .iter()
+                            .all(|tab| tab.deferred || view.ids.is_live(tab.id))) =>
+            {
+                Settled::Now(Ok(view.window_json(found, populate)))
+            }
             None if last_chance => Settled::Now(Err(no_window(window_id(window)))),
             _ => Settled::Wait,
         };
@@ -873,7 +886,10 @@ pub(crate) fn settle(
                     Settled::Now(Ok(view.tab_json(window, index)))
                 }
                 Some(_) => Settled::Wait,
-                None if last_chance => Settled::Now(Err(
+                // A strip published since the reply does not hold it: it was
+                // closed, and no later strip brings it back, so the answer is
+                // not held for the limit.
+                None if last_chance || fresh => Settled::Now(Err(
                     "The tab was closed before it could be reported.".to_string(),
                 )),
                 None => Settled::Wait,
@@ -2612,6 +2628,96 @@ mod tests {
                     tabs: vec![TabId(4), TabId(5)]
                 },
             }
+        );
+    }
+
+    #[test]
+    fn windows_create_waits_for_its_tabs_ids_as_tabs_create_does() {
+        // The window's tab 6 is in the strip, and the table has not been told
+        // its Chromium id yet: its id is the synthetic one.
+        let mut world = World::new(snapshot(vec![window(6, false, vec![tab(6, "f")])]));
+        world.ids.sync(&[(TabId(6), None)]);
+        let then = Then::Window {
+            window: WindowId(6),
+            populate: true,
+        };
+        let reply = ExtensionReply::Window(WindowId(6));
+        assert_eq!(
+            settle(&then, &reply, &world.view(), true, Duration::ZERO),
+            Settled::Wait,
+            "a window was answered with a synthetic tab id"
+        );
+        assert!(matches!(
+            settle(&then, &reply, &world.view(), true, SETTLE_LIMIT),
+            Settled::Now(Ok(_))
+        ));
+        world.ids.sync(&[(TabId(6), Some(106))]);
+        let Settled::Now(Ok(created)) = settle(&then, &reply, &world.view(), true, Duration::ZERO)
+        else {
+            panic!("the window was not answered once its tab had its id");
+        };
+        assert_eq!(created["tabs"][0]["id"], 106);
+        // Without populate the answer does not wait for the tabs.
+        let bare = Then::Window {
+            window: WindowId(6),
+            populate: false,
+        };
+        world.ids.sync(&[(TabId(6), None)]);
+        assert!(matches!(
+            settle(&bare, &reply, &world.view(), true, Duration::ZERO),
+            Settled::Now(Ok(_))
+        ));
+    }
+
+    #[test]
+    fn a_created_tab_not_yet_live_is_answered_when_it_is_live() {
+        let mut world = World::new(snapshot(vec![window(
+            1,
+            true,
+            vec![tab(1, "a*"), tab(6, "f")],
+        )]));
+        world.ids.sync(&[(TabId(6), None)]);
+        let reply = ExtensionReply::Tab(TabId(6));
+        assert_eq!(
+            settle(
+                &Then::CreatedTab,
+                &reply,
+                &world.view(),
+                true,
+                Duration::ZERO
+            ),
+            Settled::Wait
+        );
+        world.ids.sync(&[(TabId(6), Some(106))]);
+        let Settled::Now(Ok(created)) = settle(
+            &Then::CreatedTab,
+            &reply,
+            &world.view(),
+            true,
+            Duration::ZERO,
+        ) else {
+            panic!("the created tab was not answered once it was live");
+        };
+        assert_eq!(created["id"], 106);
+    }
+
+    #[test]
+    fn a_tab_closed_before_its_id_arrives_is_answered_at_once() {
+        // Tab 9 was created and closed: the strip published since then does
+        // not hold it, and no later strip will. The answer does not wait for
+        // the settle limit.
+        let world = World::new(snapshot(vec![window(1, true, vec![tab(1, "a*")])]));
+        assert_eq!(
+            settle(
+                &Then::CreatedTab,
+                &ExtensionReply::Tab(TabId(9)),
+                &world.view(),
+                true,
+                Duration::ZERO
+            ),
+            Settled::Now(Err(
+                "The tab was closed before it could be reported.".to_string()
+            ))
         );
     }
 }
