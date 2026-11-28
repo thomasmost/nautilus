@@ -146,28 +146,35 @@ fn key_events_for(input: &KeyInput, macos: bool) -> Vec<KeyEventSpec> {
 }
 
 /// The press of the key an editing command of the macOS Edit menu
-/// stands for: Cmd+Z for Undo, and so on. `None` for a command with no
-/// key equivalent (Delete, and everything that is not editing).
+/// stands for, which is the key equivalent osmena's menu bar gives its
+/// entry (`menus::menu_bar`): Cmd+Z for Undo, Shift+Cmd+Z for Redo,
+/// Cmd+X, Cmd+C, Cmd+V, Cmd+A, and Opt+Shift+Cmd+V for Paste and Match
+/// Style. `None` for a command with no key equivalent (Delete, and
+/// everything that is not editing). A plain Shift+Cmd+V is no key
+/// equivalent: the menu bar leaves it, and it reaches the page as the
+/// key it is.
 ///
-/// The key is the unshifted letter with Shift held too: those are
-/// AppKit's `characters` for a Cmd chord, and what a page reads as the
-/// event's `key`. `delegate::edit_command` reads the same command back
-/// off the event Chromium returns for a page that left it alone.
+/// The key is the key's own letter whatever else is held. AppKit's
+/// `characters` for a Cmd chord are the unshifted letter with Shift
+/// held too; with Option held they are what the layout composes (a
+/// lozenge for Opt+Shift+V on the US layout), which the engine cannot
+/// know, having no layout. The letter is the same on every layout that
+/// has the key, and the modifiers and the key code say the rest.
+/// `delegate::edit_command` reads the same command back off the event
+/// Chromium returns for a page that left it alone.
 pub(crate) fn edit_key(command: &PageCommand) -> Option<KeyInput> {
-    let (code, letter, shift) = match command {
-        PageCommand::Undo => (Code::KeyZ, "z", false),
-        PageCommand::Redo => (Code::KeyZ, "z", true),
-        PageCommand::Cut => (Code::KeyX, "x", false),
-        PageCommand::Copy => (Code::KeyC, "c", false),
-        PageCommand::Paste => (Code::KeyV, "v", false),
-        PageCommand::PasteAsPlainText => (Code::KeyV, "v", true),
-        PageCommand::SelectAll => (Code::KeyA, "a", false),
+    let none = Modifiers::empty();
+    let (code, letter, with) = match command {
+        PageCommand::Undo => (Code::KeyZ, "z", none),
+        PageCommand::Redo => (Code::KeyZ, "z", Modifiers::SHIFT),
+        PageCommand::Cut => (Code::KeyX, "x", none),
+        PageCommand::Copy => (Code::KeyC, "c", none),
+        PageCommand::Paste => (Code::KeyV, "v", none),
+        PageCommand::PasteAsPlainText => (Code::KeyV, "v", Modifiers::ALT | Modifiers::SHIFT),
+        PageCommand::SelectAll => (Code::KeyA, "a", none),
         _ => return None,
     };
-    let mut modifiers = Modifiers::META;
-    if shift {
-        modifiers |= Modifiers::SHIFT;
-    }
+    let modifiers = Modifiers::META | with;
     Some(KeyInput {
         state: KeyState::Down,
         key: Key::Character(letter.into()),
@@ -502,30 +509,34 @@ mod tests {
         }
     }
 
-    const EDIT_KEYS: [(PageCommand, Code, &str, bool); 7] = [
-        (PageCommand::Undo, Code::KeyZ, "z", false),
-        (PageCommand::Redo, Code::KeyZ, "z", true),
-        (PageCommand::Cut, Code::KeyX, "x", false),
-        (PageCommand::Copy, Code::KeyC, "c", false),
-        (PageCommand::Paste, Code::KeyV, "v", false),
-        (PageCommand::PasteAsPlainText, Code::KeyV, "v", true),
-        (PageCommand::SelectAll, Code::KeyA, "a", false),
+    /// The Edit menu's key equivalents, as osmena's `menus::menu_bar`
+    /// has them: Paste and Match Style is Opt+Shift+Cmd+V there.
+    const EDIT_KEYS: [(PageCommand, Code, &str, Modifiers); 7] = [
+        (PageCommand::Undo, Code::KeyZ, "z", Modifiers::empty()),
+        (PageCommand::Redo, Code::KeyZ, "z", Modifiers::SHIFT),
+        (PageCommand::Cut, Code::KeyX, "x", Modifiers::empty()),
+        (PageCommand::Copy, Code::KeyC, "c", Modifiers::empty()),
+        (PageCommand::Paste, Code::KeyV, "v", Modifiers::empty()),
+        (
+            PageCommand::PasteAsPlainText,
+            Code::KeyV,
+            "v",
+            Modifiers::ALT.union(Modifiers::SHIFT),
+        ),
+        (PageCommand::SelectAll, Code::KeyA, "a", Modifiers::empty()),
     ];
 
     #[test]
     fn an_editing_command_stands_for_its_chord_of_the_edit_menu() {
-        for (command, code, letter, shift) in EDIT_KEYS {
+        for (command, code, letter, with) in EDIT_KEYS {
             let key = edit_key(&command).unwrap_or_else(|| panic!("{command:?} has a key"));
             assert_eq!(key.state, KeyState::Down, "{command:?}");
             assert_eq!(key.code, code, "{command:?}");
-            // AppKit's characters for a Cmd chord are the unshifted
-            // letter, with Shift held too.
+            // The key's own letter, whatever else is held: what Shift
+            // or Option would make of it depends on a layout the
+            // engine does not know.
             assert_eq!(key.key, Key::Character(letter.into()), "{command:?}");
-            let mut modifiers = Modifiers::META;
-            if shift {
-                modifiers |= Modifiers::SHIFT;
-            }
-            assert_eq!(key.modifiers, modifiers, "{command:?}");
+            assert_eq!(key.modifiers, Modifiers::META | with, "{command:?}");
             assert!(!key.repeat);
         }
     }
@@ -564,6 +575,14 @@ mod tests {
         let redo = key_events_for(&edit_key(&PageCommand::Redo).unwrap(), true);
         assert_eq!(redo.len(), 1);
         assert_eq!(redo[0].modifiers, FLAG_COMMAND | FLAG_SHIFT);
+        // Paste and Match Style is Opt+Shift+Cmd+V in the menu bar; a
+        // plain Shift+Cmd+V is no key equivalent and reaches the page
+        // as the real key.
+        let plain = key_events_for(&edit_key(&PageCommand::PasteAsPlainText).unwrap(), true);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].modifiers, FLAG_COMMAND | FLAG_ALT | FLAG_SHIFT);
+        assert_eq!(plain[0].character, u16::from(b'v'));
+        assert_eq!(plain[0].windows_key_code, 0x56);
     }
 
     #[test]
