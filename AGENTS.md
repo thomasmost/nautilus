@@ -805,7 +805,8 @@ the window lost the keyboard between the control's `view_focus` and its
 in the same turn (`4fd89ee`, `4e27cb5`).
 
 Verified on the Mac (Apple silicon, CEF 156, the bundle with
-`test-hooks`, scratch data directories), at the last commit: the gate
+`test-hooks`, scratch data directories), at `e01a095`, the last commit
+that changes the engine (the one after it changes a test's helper): the gate
 with and without `--all-features`, `node ci/side-panel/bridge_check.mjs`,
 `panel.sh panel` (173 checks), `run.sh zombie`, `stop`, `reload`, `idle`
 and `broken`, `check.py`, each exit 0. At `57ab3a4` (the merge of build

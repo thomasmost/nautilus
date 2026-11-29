@@ -454,16 +454,17 @@ mod tests {
     }
 
     /// A fresh sessions hello of instance `instance`, numbered `seq`, that
-    /// names `tab` not attached, read at `now`.
+    /// names `tab` not attached, read at `now`. `restarted` is what the
+    /// engine works out from the instance it last heard of, not from `last`:
+    /// true only for the first hello it reads of a new instance.
     fn not_attached(
         set: &mut Debuggers,
+        restarted: bool,
         last: Option<(&str, u64)>,
-        instance: &str,
-        seq: u64,
+        (instance, seq): (&str, u64),
         tab: TabId,
         now: Instant,
     ) -> Judged {
-        let restarted = last.is_some_and(|(seen, _)| seen != instance);
         let sessions = [(tab, Session::NotAttached)];
         set.judge(
             A,
@@ -486,7 +487,14 @@ mod tests {
         let soon = start() + Duration::from_millis(400);
         let identity = set.judge(A, true, Some(("old", 3)), "new", None, false, &[], soon);
         assert!(!identity.fresh && identity.forget.is_empty());
-        let sessions = not_attached(&mut set, Some(("old", 3)), "new", 1, TabId(1), soon);
+        let sessions = not_attached(
+            &mut set,
+            false,
+            Some(("old", 3)),
+            ("new", 1),
+            TabId(1),
+            soon,
+        );
         assert!(sessions.fresh);
         assert!(sessions.forget.is_empty());
     }
@@ -496,13 +504,13 @@ mod tests {
         let mut set = Debuggers::default();
         set.attach(A, TabId(1), By::Page(start()));
         let soon = start() + Duration::from_millis(400);
-        let first = not_attached(&mut set, Some(("i", 1)), "i", 2, TabId(1), soon);
-        let second = not_attached(&mut set, Some(("i", 2)), "i", 3, TabId(1), soon);
+        let first = not_attached(&mut set, false, Some(("i", 1)), ("i", 2), TabId(1), soon);
+        let second = not_attached(&mut set, false, Some(("i", 2)), ("i", 3), TabId(1), soon);
         assert!(first.fresh && second.fresh);
         assert!(first.forget.is_empty() && second.forget.is_empty());
         // Settled, the first fresh hello is evidence about it.
         let later = start() + ATTACH_SETTLE;
-        let third = not_attached(&mut set, Some(("i", 3)), "i", 4, TabId(1), later);
+        let third = not_attached(&mut set, false, Some(("i", 3)), ("i", 4), TabId(1), later);
         assert_eq!(third.forget, vec![TabId(1)]);
     }
 
@@ -512,7 +520,14 @@ mod tests {
         // session is gone, and the new instance's hello says so.
         let mut set = Debuggers::default();
         set.attach(A, TabId(1), By::Worker);
-        let hello = not_attached(&mut set, Some(("old", 1)), "new", 1, TabId(1), start());
+        let hello = not_attached(
+            &mut set,
+            true,
+            Some(("old", 1)),
+            ("new", 1),
+            TabId(1),
+            start(),
+        );
         assert_eq!(hello.forget, vec![TabId(1)]);
     }
 
@@ -521,12 +536,12 @@ mod tests {
         let mut set = Debuggers::default();
         set.attach(A, TabId(1), By::Worker);
         // A replay decides nothing and ends no window.
-        let replay = not_attached(&mut set, Some(("i", 1)), "i", 1, TabId(1), start());
+        let replay = not_attached(&mut set, false, Some(("i", 1)), ("i", 1), TabId(1), start());
         assert!(!replay.fresh && replay.forget.is_empty());
-        let next = not_attached(&mut set, Some(("i", 1)), "i", 2, TabId(1), start());
+        let next = not_attached(&mut set, false, Some(("i", 1)), ("i", 2), TabId(1), start());
         assert!(next.fresh && next.forget.is_empty());
         assert_eq!(next.kept, vec![TabId(1)]);
-        let after = not_attached(&mut set, Some(("i", 2)), "i", 3, TabId(1), start());
+        let after = not_attached(&mut set, false, Some(("i", 2)), ("i", 3), TabId(1), start());
         assert_eq!(after.forget, vec![TabId(1)]);
     }
 
@@ -538,7 +553,14 @@ mod tests {
         let mut set = Debuggers::default();
         set.judge(A, true, Some(("old", 1)), "new", None, false, &[], start());
         assert_eq!(set.attach(A, TabId(1), By::OldWorker), Change::Debugged);
-        let hello = not_attached(&mut set, Some(("old", 1)), "new", 1, TabId(1), start());
+        let hello = not_attached(
+            &mut set,
+            false,
+            Some(("old", 1)),
+            ("new", 1),
+            TabId(1),
+            start(),
+        );
         assert_eq!(hello.forget, vec![TabId(1)]);
     }
 
