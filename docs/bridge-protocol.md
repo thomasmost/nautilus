@@ -393,7 +393,9 @@ hello can be on its way: a page's attach is not forgotten by any hello the
 engine reads in its first 10 s (`ATTACH_SETTLE`). A hello is posted within
 2 s of its probe's start (`HELLO_TIMEOUT_MS`); the rest is margin, measured
 on the engine's clock. After those 10 s the first fresh sessions hello that
-names the tab not attached forgets it. Sessions a hello names for a tab the table
+names the tab not attached forgets it. A report of a worker instance that
+has been replaced since, applied late because it waited for the table, is
+kept from no hello. Sessions a hello names for a tab the table
 has no row for yet are judged the same way when the row comes, as of when
 the hello was read. A
 detach that Chromium makes

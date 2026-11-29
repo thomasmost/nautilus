@@ -262,7 +262,7 @@ has no releases yet; `Unreleased` holds everything on `main`.
   reports now wait for its sessions hello, and the engine does not forget a
   tab on the word of a worker's status message that can have been made
   before the attach: the first one after a worker's own attach, and any
-  read in the ten seconds after a side panel's page attached.
+  read in the ten seconds after an extension page attached.
 
 - A side panel's own id answers a worker's question about it as soon as the
   panel reports its id, and no longer waits for the next tab change, so the

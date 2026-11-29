@@ -31,8 +31,8 @@ use super::install::HELPER_ID;
 use super::policy::{
     AfterAsk, Answered, Evidence, Identity, JobKind, JobTurn, MAX_OPENINGS, Next, Opening,
     Overflow, REFRESH_INTERVAL, Session, WorkerTarget, WorkerWatch, after_ask, after_delivery,
-    asks_on, fails_on_loss, forgets, identity, job_kept, job_turn, judge_hello, next_opening,
-    overflow, relay_changes, reply_due, session_evidence,
+    asks_on, fails_on_loss, forgets, identity, job_kept, job_turn, next_opening, overflow,
+    relay_changes, reply_due, session_evidence,
 };
 use super::table::{
     Debuggee, Hello, Report, TabTable, Target, debuggee_of, hello_of, parse_targets, target_id_of,
@@ -298,6 +298,11 @@ struct TabRecord {
     _probe: Option<Registration>,
 }
 
+/// Sessions a fresh hello named for tabs the table had no row for: when the
+/// hello was read, the tabs it could not forget then (`Debuggers::judge`),
+/// and the sessions by Chromium tab id.
+type HeldSessions = (std::time::Instant, Vec<TabId>, Vec<(i64, Session)>);
+
 #[derive(Default)]
 struct Inner {
     table: TabTable,
@@ -321,7 +326,7 @@ struct Inner {
     watches: HashMap<String, WorkerWatch>,
     /// The sessions a hello reported for tabs the table could not yet name, by
     /// extension; applied by the next join that names them (`apply_pending`).
-    pending_sessions: HashMap<String, (std::time::Instant, Vec<(i64, Session)>)>,
+    pending_sessions: HashMap<String, HeldSessions>,
     /// The instance and sequence number of the last fresh sessions hello
     /// applied for each extension (`policy::judge_hello`).
     sessions_seen: HashMap<String, (String, u64)>,
@@ -1242,7 +1247,7 @@ impl Bridge {
         let known = self.inner.borrow().table.resolve(&debuggee);
         match known {
             Some(tab) => {
-                self.set_debugged(extension, tab, attach, By::Worker);
+                self.set_debugged(extension, tab, attach, self.worker_by(extension, instance));
                 self.acknowledge(extension, instance, call);
             }
             // Not in the table yet: the next join decides it (`run`).
@@ -1275,6 +1280,15 @@ impl Bridge {
             None => log::warn!(
                 "bridge: {extension}: {debuggee:?} is no Nautilus tab in the table; its debugger is not tracked"
             ),
+        }
+    }
+
+    /// Who a worker's debugger report is by: the instance that runs now, or
+    /// one replaced since, whose report waited for the table (`By`).
+    fn worker_by(&self, extension: &str, instance: &str) -> By {
+        match self.inner.borrow().identities.get(extension) {
+            Some(current) if current != instance => By::OldWorker,
+            _ => By::Worker,
         }
     }
 
@@ -1379,25 +1393,19 @@ impl Bridge {
                 }
             }
             let now = std::time::Instant::now();
-            // A new worker instance probed after every attach its old one
-            // reported: those are kept from none of its hellos.
-            if identity == Identity::Restarted {
-                inner.debuggers.end_hello_window(extension);
-            }
-            let tracked = inner.debuggers.tabs_of(extension);
-            let attached_since = inner.debuggers.unsettled(extension, now);
             let last = inner.sessions_seen.get(extension).cloned();
-            // Only a fresh sessions hello decides anything (`judge_hello`): a
-            // replay of a cached one, or a hello without a sequence, does not.
-            let verdict = judge_hello(
+            // Only a fresh sessions hello decides anything, and what it may
+            // not forget is the set's to say (`Debuggers::judge`).
+            let verdict = inner.debuggers.judge(
+                extension,
+                identity == Identity::Restarted,
                 last.as_ref()
                     .map(|(instance, seq)| (instance.as_str(), *seq)),
                 &hello.instance,
                 hello.seq,
                 hello.sessions_given,
                 &resolved,
-                &tracked,
-                &attached_since,
+                now,
             );
             let replayed = hello.sessions_given && !verdict.fresh;
             if verdict.fresh {
@@ -1411,19 +1419,16 @@ impl Bridge {
                 } else {
                     inner
                         .pending_sessions
-                        .insert(extension.to_string(), (now, pending));
+                        .insert(extension.to_string(), (now, verdict.kept.clone(), pending));
                 }
             } else if !hello.sessions_given {
                 // An identity-only hello keeps no pending sessions, as before.
                 inner.pending_sessions.remove(extension);
             }
-            if verdict.fresh {
-                inner.debuggers.end_hello_window(extension);
-            }
             let pending_count = inner
                 .pending_sessions
                 .get(extension)
-                .map_or(0, |(_, list)| list.len());
+                .map_or(0, |(_, _, list)| list.len());
             (
                 identity,
                 stale,
@@ -1478,8 +1483,8 @@ impl Bridge {
     /// Apply the sessions a hello named for tabs the table could not name then,
     /// now that a join may name them (`worker_hello`). Only a tab the worker
     /// says is not attached is forgotten, and only if it is still debugged by
-    /// that extension and its attach had settled when the hello was read
-    /// (`policy::tabs_to_forget`, the rule the hello itself was judged by): a
+    /// that extension and the hello could have forgotten it when it was read
+    /// (`Debuggers::judge_held`, the rule the hello itself was judged by): a
     /// tab attached by its target before the table had a row for it would
     /// otherwise be forgotten by a probe older than the attach.
     fn apply_pending(&self) {
@@ -1488,7 +1493,7 @@ impl Bridge {
             let mut inner = self.inner.borrow_mut();
             let extensions: Vec<String> = inner.pending_sessions.keys().cloned().collect();
             for extension in extensions {
-                let Some((read, list)) = inner.pending_sessions.remove(&extension) else {
+                let Some((read, kept, list)) = inner.pending_sessions.remove(&extension) else {
                     continue;
                 };
                 let mut still = Vec::new();
@@ -1499,13 +1504,16 @@ impl Bridge {
                         None => still.push((chromium, state)),
                     }
                 }
-                let tracked = inner.debuggers.tabs_of(&extension);
-                let unsettled = inner.debuggers.unsettled(&extension, read);
-                for tab in super::policy::tabs_to_forget(&resolved, &tracked, &unsettled) {
+                let judged = inner
+                    .debuggers
+                    .judge_held(&extension, &resolved, read, &kept);
+                for tab in judged {
                     forget.push((extension.clone(), tab));
                 }
                 if !still.is_empty() {
-                    inner.pending_sessions.insert(extension, (read, still));
+                    inner
+                        .pending_sessions
+                        .insert(extension, (read, kept, still));
                 }
             }
         }
@@ -1700,7 +1708,10 @@ impl Bridge {
             } => {
                 let tab = self.inner.borrow().table.resolve(&debuggee);
                 match tab {
-                    Some(tab) => self.set_debugged(&extension, tab, attach, By::Worker),
+                    Some(tab) => {
+                        let by = self.worker_by(&extension, &instance);
+                        self.set_debugged(&extension, tab, attach, by);
+                    }
                     None => log::warn!(
                         "bridge: {extension}: {debuggee:?} is no Nautilus tab in the table; its debugger is not tracked"
                     ),
