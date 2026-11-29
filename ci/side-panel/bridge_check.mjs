@@ -1834,7 +1834,9 @@ function loadWorker(runtime) {
   // Without a strip (a tab the published strip did not hold when the click
   // was sent): the worker asks the engine for it before the dispatch.
   relay.postMessage({ deliver: { id: 2, event: 'action.onClicked', tabId: 434 } });
-  await until(() => calls.length === 1);
+  // The dispatch follows the engine's answer, which is a turn after the
+  // call is seen: wait for the click itself, not for the question.
+  await until(() => clicked.length === 2);
   assert.deepEqual(calls, [['tabs.stripOf', [434]]]);
   assert.equal(clicked.length, 2);
   assert.deepEqual([clicked[1].id, clicked[1].windowId, clicked[1].index], [434, 3, 0]);
