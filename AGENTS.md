@@ -487,7 +487,7 @@ Ninja on `PATH`:
   as a zombie, only for the latest change (`policy::asks_on`, `policy::after_ask`).
   A hello that arrives outside an ask decides nothing. A tab the extension attached
   since its last sessions hello is kept by that hello (`debugger::Debuggers::attached_since_hello`,
-  ended by a sessions hello, a new instance, a detach or a close), and a worker's debugger
+  ended by a sessions hello or a new instance once the attach has settled, `debugger::ATTACH_SETTLE`, 10 s, because a page's attach comes over the page lane ahead of the hellos on their way; and by a detach or a close), and a worker's debugger
   report waits for that hello (`sessionsPosted` in `js/bridge.js`): the probes can predate
   the attach. A sessions hello applies only when its `seq` (`sessionsSent` in `js/bridge.js`)
   is newer than the last one applied from its instance (`policy::judge_hello`): a cached copy

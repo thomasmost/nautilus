@@ -1285,7 +1285,9 @@ impl Bridge {
                 // A session reported before this attach may be stale: pending
                 // sessions are dropped (a dropped one only keeps a debugger).
                 inner.pending_sessions.remove(extension);
-                inner.debuggers.attach(extension, tab)
+                inner
+                    .debuggers
+                    .attach(extension, tab, std::time::Instant::now())
             } else {
                 inner.debuggers.detach(extension, tab)
             };
@@ -1346,7 +1348,9 @@ impl Bridge {
     /// A tab the extension attached since its last sessions hello is not
     /// forgotten by that hello (`debugger::Debuggers::attached_since_hello`):
     /// the hello's probe can predate the attach. A new instance starts a new
-    /// window of attaches, and a sessions hello ends the window it judged.
+    /// window of attaches, and a sessions hello ends the window it judged,
+    /// each only for the attaches that have settled (`debugger::ATTACH_SETTLE`):
+    /// a page's attach is applied ahead of the hellos on their way.
     fn worker_hello(&self, extension: &str, hello: &Hello) {
         let (identity, stale, forget, pending, retired, replayed, seq, last) = {
             let mut inner = self.inner.borrow_mut();
@@ -1373,9 +1377,11 @@ impl Bridge {
                 }
             }
             // A new worker instance starts a new window of attaches: those of
-            // the old one protect nothing of its sessions.
+            // the old one protect nothing of its sessions, but for an attach
+            // that has not settled (a page's, applied ahead of this hello).
+            let now = std::time::Instant::now();
             if identity == Identity::Restarted {
-                inner.debuggers.end_hello_window(extension);
+                inner.debuggers.end_hello_window(extension, now);
             }
             let tracked = inner.debuggers.tabs_of(extension);
             let attached_since = inner.debuggers.attached_since_hello(extension);
@@ -1411,7 +1417,7 @@ impl Bridge {
                 inner.pending_sessions.remove(extension);
             }
             if verdict.ends_window {
-                inner.debuggers.end_hello_window(extension);
+                inner.debuggers.end_hello_window(extension, now);
             }
             let pending_count = inner.pending_sessions.get(extension).map_or(0, Vec::len);
             (

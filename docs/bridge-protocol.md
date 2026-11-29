@@ -384,7 +384,10 @@ know waits for a table refresh first. A worker's report also waits for the
 worker's sessions hello (`sessionsPosted`, `js/bridge.js`), so the sessions
 are read before the report, and a tab the extension attached since its last
 sessions hello is not forgotten by a hello that names it not attached
-(`policy::tabs_to_forget`, `debugger::Debuggers::attached_since_hello`). A
+(`policy::tabs_to_forget`, `debugger::Debuggers::attached_since_hello`). An
+attach is kept that way from every hello for its first 10 s
+(`debugger::ATTACH_SETTLE`): a page's report comes over the page lane, ahead
+of the worker's hellos, and more than one hello can be on its way. A
 detach that Chromium makes
 without the extension (the tab closed, or the user cancelled the
 infobar) comes through `chrome.debugger.onDetach`, with the source it
