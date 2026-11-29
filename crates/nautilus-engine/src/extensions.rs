@@ -1338,6 +1338,14 @@ mod native {
                 let outcome = match found {
                     None => Self::no_tab_outcome(self.hub.strip_described()),
                     Some((tab, (browser, view))) => {
+                        // `focused`, when given, is said to the view in
+                        // this same turn: the shell can tell the view the
+                        // window lost the keyboard between two commands of
+                        // the control, and the command would take the
+                        // other path.
+                        if let Some(focused) = command.get("focused").and_then(|v| v.as_bool()) {
+                            crate::host::set_view_focused(&browser, &view, tab, focused);
+                        }
                         crate::host::page_command(&browser, &view, tab, page);
                         "carried out"
                     }

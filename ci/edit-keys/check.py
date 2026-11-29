@@ -198,7 +198,11 @@ class Run:
         view its key (a command with a key, a view with the keyboard)."""
         if keyed:
             self.keyed += 1
-        line = self.command({"page_command": command})
+        # The window can lose the keyboard at any moment of a run (the
+        # person at the machine clicks elsewhere), and the shell then tells
+        # the view so. `focused` is said to the view in the same turn of the
+        # engine as the command, so nothing comes between the two.
+        line = self.command({"page_command": command, "focused": keyed})
         if "carried out" not in line or "not carried out" in line:
             raise RuntimeError("the control did not carry the command out: " + line)
 
