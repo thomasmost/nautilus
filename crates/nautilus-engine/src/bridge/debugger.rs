@@ -26,29 +26,31 @@ pub(crate) enum Change {
 /// How long an attach is kept from every hello, whatever the hello says. A
 /// sessions hello's probe can have started before an attach the engine has
 /// already applied: a page's report comes over the page lane, ahead of the
-/// worker's hellos, and more than one hello can be on its way. No hello is
-/// longer on its way than its probe's bound and the wait for a relay
-/// (`HELLO_MS` and `RECEIVER_WAIT_MS` in `js/bridge.js`, 5 s together); twice
-/// that is the margin. A debugger that did go in that time is kept until the
-/// next fresh hello after it: uncertainty never forgets.
+/// worker's hellos, and more than one hello can be on its way. A hello is
+/// posted within `HELLO_TIMEOUT_MS` of its probe's start (`js/bridge.js`,
+/// 2 s) and the relay hands it on at once; the rest of the 10 s is margin.
+/// Both times are the engine's clock where it applies the attach and where it
+/// reads the hello, so a stall of the engine between the two (or a worker
+/// that is stopped after its probes answered) counts against the margin. A
+/// debugger that did go in that time is kept until the next fresh hello:
+/// uncertainty never forgets.
 pub(crate) const ATTACH_SETTLE: Duration = Duration::from_secs(10);
 
 /// The extensions debugging each tab, by extension id.
 #[derive(Default, Debug)]
 pub(crate) struct Debuggers {
     by_tab: BTreeMap<TabId, BTreeSet<String>>,
-    /// The tabs each extension attached since its worker's last sessions
-    /// hello (`end_hello_window`), each with when. A hello's probe can predate
-    /// such an attach, so the hello may not forget these
-    /// (`policy::tabs_to_forget`). A detach takes the tab out again, and a
-    /// hello only one that has settled (`ATTACH_SETTLE`).
-    since_hello: BTreeMap<String, BTreeMap<TabId, Instant>>,
+    /// When each extension attached each tab it debugs. A hello read less
+    /// than `ATTACH_SETTLE` after an attach may have been probed before it,
+    /// so it may not forget that tab (`unsettled`, `policy::tabs_to_forget`).
+    /// A detach takes the tab out again.
+    attached_at: BTreeMap<String, BTreeMap<TabId, Instant>>,
 }
 
 impl Debuggers {
     /// `extension` attached a debugger to `tab`, at `now`.
     pub(crate) fn attach(&mut self, extension: &str, tab: TabId, now: Instant) -> Change {
-        self.since_hello
+        self.attached_at
             .entry(extension.to_string())
             .or_default()
             .insert(tab, now);
@@ -64,7 +66,7 @@ impl Debuggers {
 
     /// `extension`'s debugger on `tab` went.
     pub(crate) fn detach(&mut self, extension: &str, tab: TabId) -> Change {
-        if let Some(attached) = self.since_hello.get_mut(extension) {
+        if let Some(attached) = self.attached_at.get_mut(extension) {
             attached.remove(&tab);
         }
         let Some(debuggers) = self.by_tab.get_mut(&tab) else {
@@ -84,7 +86,7 @@ impl Debuggers {
     /// `extension` is gone (its relay closed): its debuggers go, and the
     /// tabs left with none are returned.
     pub(crate) fn forget_extension(&mut self, extension: &str) -> Vec<TabId> {
-        self.since_hello.remove(extension);
+        self.attached_at.remove(extension);
         let mut freed = Vec::new();
         self.by_tab.retain(|tab, debuggers| {
             if debuggers.remove(extension) && debuggers.is_empty() {
@@ -100,31 +102,26 @@ impl Debuggers {
     /// `tab` closed: no debugger is left on it.
     pub(crate) fn forget_tab(&mut self, tab: TabId) {
         self.by_tab.remove(&tab);
-        for attached in self.since_hello.values_mut() {
+        for attached in self.attached_at.values_mut() {
             attached.remove(&tab);
         }
     }
 
-    /// The tabs `extension` attached since its last sessions hello, in tab
-    /// order (`since_hello`).
-    pub(crate) fn attached_since_hello(&self, extension: &str) -> Vec<TabId> {
-        self.since_hello
+    /// The tabs of `extension` whose attach had not settled at `at`, in tab
+    /// order: those attached less than `ATTACH_SETTLE` before it, or after
+    /// it. `at` is when the engine read the hello being judged, which for
+    /// sessions held back for the table is earlier than now.
+    pub(crate) fn unsettled(&self, extension: &str, at: Instant) -> Vec<TabId> {
+        self.attached_at
             .get(extension)
-            .map(|attached| attached.keys().copied().collect())
+            .map(|attached| {
+                attached
+                    .iter()
+                    .filter(|(_, attach)| at.saturating_duration_since(**attach) < ATTACH_SETTLE)
+                    .map(|(tab, _)| *tab)
+                    .collect()
+            })
             .unwrap_or_default()
-    }
-
-    /// The window of `extension`'s attaches ends at `now`: its worker sent a
-    /// sessions hello, or a new worker instance said who it is. An attach
-    /// that has not settled (`ATTACH_SETTLE`) stays in the window, for the
-    /// hellos still on their way. It forgets no debugger.
-    pub(crate) fn end_hello_window(&mut self, extension: &str, now: Instant) {
-        if let Some(attached) = self.since_hello.get_mut(extension) {
-            attached.retain(|_, at| now.saturating_duration_since(*at) < ATTACH_SETTLE);
-            if attached.is_empty() {
-                self.since_hello.remove(extension);
-            }
-        }
     }
 
     /// The tabs `extension` debugs, in tab order.
@@ -225,52 +222,63 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_attached_since_the_hello_is_kept_until_the_sessions_hello_ends_the_window() {
-        // The window is the attaches an extension made since its worker's last
-        // sessions hello (`policy::tabs_to_forget` reads it). Ending it keeps the
-        // debugger: only the protection goes.
+    fn an_attach_is_unsettled_for_every_hello_read_in_its_first_ten_seconds() {
+        // A page's attach is applied ahead of the worker's hellos: however
+        // many are read in that time, each finds the tab unsettled.
         let mut set = Debuggers::default();
         set.attach(A, TabId(1), start());
-        assert_eq!(set.attached_since_hello(A), vec![TabId(1)]);
-        assert!(set.attached_since_hello(B).is_empty());
-        set.end_hello_window(A, start() + ATTACH_SETTLE);
-        assert!(set.attached_since_hello(A).is_empty());
-        assert!(set.is_debugged(TabId(1)));
+        for millis in [0, 300, 300, 9_999] {
+            let read = start() + Duration::from_millis(millis);
+            assert_eq!(set.unsettled(A, read), vec![TabId(1)], "{millis} ms");
+        }
+        assert!(set.unsettled(B, start()).is_empty());
+        // Settled, the first hello read is evidence about it.
+        assert!(set.unsettled(A, start() + ATTACH_SETTLE).is_empty());
+        assert!(
+            set.unsettled(A, start() + Duration::from_secs(60))
+                .is_empty()
+        );
     }
 
     #[test]
-    fn a_detach_ends_the_attach_in_the_window_and_a_new_attach_opens_it_again() {
-        // Attach, detach, attach inside one window: the tab is protected by
-        // the second attach, not by the first, and a detach that a sessions
-        // hello then reports as not attached is no evidence for a debugger
-        // nobody holds.
+    fn a_hello_read_before_an_attach_finds_it_unsettled_however_late_it_is_judged() {
+        // Sessions held back for the table are judged as of when their
+        // hello was read: an attach applied after that is never settled
+        // for them.
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
-        assert_eq!(set.detach(A, TabId(1)), Change::Undebugged);
-        assert!(set.attached_since_hello(A).is_empty());
-        assert_eq!(set.attach(A, TabId(1), start()), Change::Debugged);
-        assert_eq!(set.attached_since_hello(A), vec![TabId(1)]);
+        let read = start();
+        set.attach(A, TabId(1), start() + Duration::from_secs(30));
+        assert_eq!(set.unsettled(A, read), vec![TabId(1)]);
     }
 
     #[test]
-    fn another_extensions_detach_does_not_end_this_ones_attach() {
+    fn only_the_unsettled_attaches_are_kept_from_a_hello() {
+        let mut set = Debuggers::default();
+        set.attach(A, TabId(1), start());
+        set.attach(A, TabId(2), start() + ATTACH_SETTLE);
+        let read = start() + ATTACH_SETTLE + Duration::from_secs(1);
+        assert_eq!(set.unsettled(A, read), vec![TabId(2)]);
+    }
+
+    #[test]
+    fn a_detach_a_closed_tab_and_a_gone_extension_leave_nothing_unsettled() {
         let mut set = Debuggers::default();
         set.attach(A, TabId(1), start());
         set.attach(B, TabId(1), start());
         set.detach(B, TabId(1));
-        assert_eq!(set.attached_since_hello(A), vec![TabId(1)]);
-        assert!(set.attached_since_hello(B).is_empty());
-    }
-
-    #[test]
-    fn forgetting_a_tab_or_an_extension_ends_its_window() {
-        let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
+        assert_eq!(set.unsettled(A, start()), vec![TabId(1)]);
+        assert!(set.unsettled(B, start()).is_empty());
         set.attach(A, TabId(2), start());
         set.forget_tab(TabId(1));
-        assert_eq!(set.attached_since_hello(A), vec![TabId(2)]);
+        assert_eq!(set.unsettled(A, start()), vec![TabId(2)]);
         set.forget_extension(A);
-        assert!(set.attached_since_hello(A).is_empty());
+        assert!(set.unsettled(A, start()).is_empty());
+        // A new attach after a detach is unsettled again.
+        set.attach(B, TabId(1), start() + Duration::from_secs(20));
+        assert_eq!(
+            set.unsettled(B, start() + Duration::from_secs(21)),
+            vec![TabId(1)]
+        );
     }
 
     #[test]
@@ -280,31 +288,5 @@ mod tests {
         set.forget_tab(TabId(1));
         assert!(!set.is_debugged(TabId(1)));
         assert_eq!(set.attach(A, TabId(1), start()), Change::Debugged);
-    }
-
-    #[test]
-    fn an_attach_that_has_not_settled_outlasts_every_hello_on_its_way() {
-        // A page's attach is applied ahead of the worker's hellos: a new
-        // instance's identity hello and two sessions hellos, all probed
-        // before it, end the window one after another and it stays.
-        let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
-        let soon = start() + Duration::from_millis(300);
-        set.end_hello_window(A, soon);
-        set.end_hello_window(A, soon);
-        set.end_hello_window(A, start() + ATTACH_SETTLE - Duration::from_millis(1));
-        assert_eq!(set.attached_since_hello(A), vec![TabId(1)]);
-        // Settled, the next hello's end takes it out.
-        set.end_hello_window(A, start() + ATTACH_SETTLE);
-        assert!(set.attached_since_hello(A).is_empty());
-    }
-
-    #[test]
-    fn a_hello_ends_the_window_of_the_settled_attaches_only() {
-        let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
-        set.attach(A, TabId(2), start() + ATTACH_SETTLE);
-        set.end_hello_window(A, start() + ATTACH_SETTLE + Duration::from_secs(1));
-        assert_eq!(set.attached_since_hello(A), vec![TabId(2)]);
     }
 }

@@ -321,7 +321,7 @@ struct Inner {
     watches: HashMap<String, WorkerWatch>,
     /// The sessions a hello reported for tabs the table could not yet name, by
     /// extension; applied by the next join that names them (`apply_pending`).
-    pending_sessions: HashMap<String, Vec<(i64, Session)>>,
+    pending_sessions: HashMap<String, (std::time::Instant, Vec<(i64, Session)>)>,
     /// The instance and sequence number of the last fresh sessions hello
     /// applied for each extension (`policy::judge_hello`).
     sessions_seen: HashMap<String, (String, u64)>,
@@ -1345,12 +1345,11 @@ impl Bridge {
     /// (`reply_due`). A session for a tab the table cannot name yet is kept
     /// pending (`apply_pending`).
     ///
-    /// A tab the extension attached since its last sessions hello is not
-    /// forgotten by that hello (`debugger::Debuggers::attached_since_hello`):
-    /// the hello's probe can predate the attach. A new instance starts a new
-    /// window of attaches, and a sessions hello ends the window it judged,
-    /// each only for the attaches that have settled (`debugger::ATTACH_SETTLE`):
-    /// a page's attach is applied ahead of the hellos on their way.
+    /// A tab whose attach has not settled when the hello is read is not
+    /// forgotten by it (`debugger::Debuggers::unsettled`, `ATTACH_SETTLE`):
+    /// the hello's probe can predate the attach, a page's attach being
+    /// applied ahead of the hellos on their way. Sessions held back for the
+    /// table keep the time their hello was read (`apply_pending`).
     fn worker_hello(&self, extension: &str, hello: &Hello) {
         let (identity, stale, forget, pending, retired, replayed, seq, last) = {
             let mut inner = self.inner.borrow_mut();
@@ -1376,15 +1375,9 @@ impl Bridge {
                     None => pending.push((*chromium, *state)),
                 }
             }
-            // A new worker instance starts a new window of attaches: those of
-            // the old one protect nothing of its sessions, but for an attach
-            // that has not settled (a page's, applied ahead of this hello).
             let now = std::time::Instant::now();
-            if identity == Identity::Restarted {
-                inner.debuggers.end_hello_window(extension, now);
-            }
             let tracked = inner.debuggers.tabs_of(extension);
-            let attached_since = inner.debuggers.attached_since_hello(extension);
+            let attached_since = inner.debuggers.unsettled(extension, now);
             let last = inner.sessions_seen.get(extension).cloned();
             // Only a fresh sessions hello decides anything (`judge_hello`): a
             // replay of a cached one, or a hello without a sequence, does not.
@@ -1410,16 +1403,16 @@ impl Bridge {
                 } else {
                     inner
                         .pending_sessions
-                        .insert(extension.to_string(), pending);
+                        .insert(extension.to_string(), (now, pending));
                 }
             } else if !hello.sessions_given {
                 // An identity-only hello keeps no pending sessions, as before.
                 inner.pending_sessions.remove(extension);
             }
-            if verdict.ends_window {
-                inner.debuggers.end_hello_window(extension, now);
-            }
-            let pending_count = inner.pending_sessions.get(extension).map_or(0, Vec::len);
+            let pending_count = inner
+                .pending_sessions
+                .get(extension)
+                .map_or(0, |(_, list)| list.len());
             (
                 identity,
                 stale,
@@ -1474,34 +1467,39 @@ impl Bridge {
     /// Apply the sessions a hello named for tabs the table could not name then,
     /// now that a join may name them (`worker_hello`). Only a tab the worker
     /// says is not attached is forgotten, and only if it is still debugged by
-    /// that extension.
+    /// that extension and its attach had settled when the hello was read
+    /// (`policy::tabs_to_forget`, the rule the hello itself was judged by): a
+    /// tab attached by its target before the table had a row for it would
+    /// otherwise be forgotten by a probe older than the attach.
     fn apply_pending(&self) {
         let mut forget = Vec::new();
         {
             let mut inner = self.inner.borrow_mut();
             let extensions: Vec<String> = inner.pending_sessions.keys().cloned().collect();
             for extension in extensions {
-                let Some(list) = inner.pending_sessions.remove(&extension) else {
+                let Some((read, list)) = inner.pending_sessions.remove(&extension) else {
                     continue;
                 };
                 let mut still = Vec::new();
+                let mut resolved = Vec::new();
                 for (chromium, state) in list {
                     match inner.table.tab(chromium) {
-                        Some(tab) => {
-                            if inner.debuggers.tabs_of(&extension).contains(&tab) {
-                                forget.push((extension.clone(), tab, session_evidence(state)));
-                            }
-                        }
+                        Some(tab) => resolved.push((tab, state)),
                         None => still.push((chromium, state)),
                     }
                 }
+                let tracked = inner.debuggers.tabs_of(&extension);
+                let unsettled = inner.debuggers.unsettled(&extension, read);
+                for tab in super::policy::tabs_to_forget(&resolved, &tracked, &unsettled) {
+                    forget.push((extension.clone(), tab));
+                }
                 if !still.is_empty() {
-                    inner.pending_sessions.insert(extension, still);
+                    inner.pending_sessions.insert(extension, (read, still));
                 }
             }
         }
-        for (extension, tab, evidence) in forget {
-            self.undebug(&extension, tab, evidence);
+        for (extension, tab) in forget {
+            self.undebug(&extension, tab, session_evidence(Session::NotAttached));
         }
     }
 

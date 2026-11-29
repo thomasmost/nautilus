@@ -162,8 +162,8 @@ pub(crate) fn session_evidence(state: Session) -> Evidence {
 /// hello. `sessions` are the hello's tabs resolved to Nautilus tabs; a tab
 /// the hello does not name, or names as `Attached` or `Unknown`, keeps its
 /// debugger. `tracked` are the tabs the engine shows for the extension.
-/// `attached_since` are the tabs the extension attached since its last
-/// sessions hello (`debugger::Debuggers`): the hello's probe may predate
+/// `attached_since` are the tabs whose attach had not settled when the hello
+/// was read (`debugger::Debuggers::unsettled`): the hello's probe may predate
 /// that attach, so a not-attached answer about one of them is no evidence.
 pub(crate) fn tabs_to_forget(
     sessions: &[(TabId, Session)],
@@ -190,15 +190,13 @@ pub(crate) struct HelloVerdict {
     /// Whether the hello is a fresh sessions hello, which the engine records
     /// as the last one applied for its instance.
     pub(crate) fresh: bool,
-    /// Whether a fresh sessions hello ends the window of attaches it judged.
-    pub(crate) ends_window: bool,
 }
 
 /// What a hello decides for the debuggers of an extension. Only a sessions
 /// hello with a `seq` newer than the last one applied from the same instance
 /// is fresh evidence. A replay (identify answers with a cached sessions
 /// hello, js/relay.js `known`), a hello with no `seq`, and an identity-only
-/// hello forget nothing and end no window: uncertainty never forgets. `last`
+/// hello forget nothing: uncertainty never forgets. `last`
 /// is the instance and seq of the last fresh hello applied for the extension.
 pub(crate) fn judge_hello(
     last: Option<(&str, u64)>,
@@ -220,13 +218,11 @@ pub(crate) fn judge_hello(
         return HelloVerdict {
             forget: Vec::new(),
             fresh: false,
-            ends_window: false,
         };
     }
     HelloVerdict {
         forget: tabs_to_forget(sessions, tracked, attached_since),
         fresh: true,
-        ends_window: true,
     }
 }
 
@@ -649,7 +645,7 @@ mod tests {
             &[TabId(1)],
         );
         assert_eq!(replay.forget, Vec::<TabId>::new());
-        assert!(!replay.fresh && !replay.ends_window);
+        assert!(!replay.fresh);
         // And the window it would have ended is still there for the next hello.
         let again = judge_hello(
             Some(("i", 1)),
@@ -677,7 +673,7 @@ mod tests {
             &[],
         );
         assert_eq!(genuine.forget, vec![TabId(2)]);
-        assert!(genuine.fresh && genuine.ends_window);
+        assert!(genuine.fresh);
     }
 
     #[test]
@@ -694,10 +690,10 @@ mod tests {
             &[],
         );
         assert_eq!(unnumbered.forget, Vec::<TabId>::new());
-        assert!(!unnumbered.fresh && !unnumbered.ends_window);
+        assert!(!unnumbered.fresh);
         let identity = judge_hello(None, "i", None, false, &[], &[TabId(2)], &[]);
         assert_eq!(identity.forget, Vec::<TabId>::new());
-        assert!(!identity.ends_window);
+        assert!(!identity.fresh);
     }
 
     #[test]
