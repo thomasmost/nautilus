@@ -75,9 +75,10 @@ this repository holds only what is Chromium's.
   control, from the extension itself, its toolbar button or its
   keyboard shortcut; a toolbar button without a popup clicks through
   to the extension; a shortcut an extension declares works unless a
-  Nautilus shortcut has the keys, and Settings lists them. Extensions
-  see Nautilus's own tabs and windows, and a tab group an extension
-  makes is a tab folder in the strip. The panel, the folders, the
+  Nautilus shortcut has the keys, and Settings lists them, each with
+  a checkbox that switches it off and leaves its keys to the page.
+  Extensions see Nautilus's own tabs and windows, and a tab group an
+  extension makes is a tab folder in the strip. The panel, the folders, the
   keymap and the Settings list are osmena's (its README has that
   behaviour); here the panel's page is one more off-screen Chromium
   browser and `chrome.tabs`, `windows`, `tabGroups`, `sidePanel` and
@@ -1015,8 +1016,9 @@ Upstream causes and the features they block are tracked in
     where Chrome moves the tabs to the group's window.
   - `commands.getAll` reports the shortcut a command declares even
     when a Nautilus shortcut has the keys and the command can never
-    fire (Settings shows which are not active). An extension's
-    shortcut cannot be assigned or changed. A command declared
+    fire, or the shortcut is switched off in Settings (Settings shows
+    which are not active or off). An extension's shortcut can be
+    switched off but not assigned or changed. A command declared
     `"global"` is an ordinary shortcut of the window, with whatever
     keys it suggests (Chrome gives a global command only Ctrl+Shift
     and a digit, Command+Shift on macOS, and none to a toolbar
