@@ -193,7 +193,7 @@ class Run:
             STEPS.ask("page", do="focus_frame", frame=owner)
         STEPS.ask(owner, do="setup", field=field, select=select)
 
-    def send(self, command, keyed=True):
+    def send(self, command, keyed=True, focused=True):
         """Send a page command; `keyed` when the engine is to send the
         view its key (a command with a key, a view with the keyboard)."""
         if keyed:
@@ -202,7 +202,7 @@ class Run:
         # person at the machine clicks elsewhere), and the shell then tells
         # the view so. `focused` is said to the view in the same turn of the
         # engine as the command, so nothing comes between the two.
-        line = self.command({"page_command": command, "focused": keyed})
+        line = self.command({"page_command": command, "focused": focused})
         if "carried out" not in line or "not carried out" in line:
             raise RuntimeError("the control did not carry the command out: " + line)
 
@@ -294,7 +294,7 @@ class Run:
         for field, where in [("plain", "the page"), ("cross-field", "the other site's frame")]:
             self.setup(field)
             print("NOTE " + self.command({"view_focus": False}), flush=True)
-            self.send("undo", keyed=False)
+            self.send("undo", keyed=False, focused=False)
             time.sleep(SETTLE + AGAIN)
             self.expect("unfocused, undo in %s: one step is undone, once, with no key" % where,
                         self.read(field), value="one two", undos=1, keydowns=[], keyups=[])
