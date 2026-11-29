@@ -23,7 +23,7 @@ use osmena_core::TabId;
 use serde_json::{Value, json};
 
 use super::call_ids::CallIds;
-use super::debugger::{Change, Debuggers};
+use super::debugger::{By, Change, Debuggers};
 use super::evaluation;
 use super::hidden_page::HiddenPage;
 use super::hub::{CAPTURE_IDS, Lane};
@@ -1242,7 +1242,7 @@ impl Bridge {
         let known = self.inner.borrow().table.resolve(&debuggee);
         match known {
             Some(tab) => {
-                self.set_debugged(extension, tab, attach);
+                self.set_debugged(extension, tab, attach, By::Worker);
                 self.acknowledge(extension, instance, call);
             }
             // Not in the table yet: the next join decides it (`run`).
@@ -1269,7 +1269,9 @@ impl Bridge {
     pub(crate) fn page_debugger(&self, extension: &str, debuggee: Debuggee, attach: bool) {
         let known = self.inner.borrow().table.resolve(&debuggee);
         match known {
-            Some(tab) => self.set_debugged(extension, tab, attach),
+            Some(tab) => {
+                self.set_debugged(extension, tab, attach, By::Page(std::time::Instant::now()));
+            }
             None => log::warn!(
                 "bridge: {extension}: {debuggee:?} is no Nautilus tab in the table; its debugger is not tracked"
             ),
@@ -1278,16 +1280,14 @@ impl Bridge {
 
     /// Apply one attach or detach to the set of debuggers, and show or
     /// hide the tab when its debugged state changed.
-    fn set_debugged(&self, extension: &str, tab: TabId, attach: bool) {
+    fn set_debugged(&self, extension: &str, tab: TabId, attach: bool, by: By) {
         let (change, handles, chromium) = {
             let mut inner = self.inner.borrow_mut();
             let change = if attach {
                 // A session reported before this attach may be stale: pending
                 // sessions are dropped (a dropped one only keeps a debugger).
                 inner.pending_sessions.remove(extension);
-                inner
-                    .debuggers
-                    .attach(extension, tab, std::time::Instant::now())
+                inner.debuggers.attach(extension, tab, by)
             } else {
                 inner.debuggers.detach(extension, tab)
             };
@@ -1345,11 +1345,14 @@ impl Bridge {
     /// (`reply_due`). A session for a tab the table cannot name yet is kept
     /// pending (`apply_pending`).
     ///
-    /// A tab whose attach has not settled when the hello is read is not
-    /// forgotten by it (`debugger::Debuggers::unsettled`, `ATTACH_SETTLE`):
-    /// the hello's probe can predate the attach, a page's attach being
-    /// applied ahead of the hellos on their way. Sessions held back for the
-    /// table keep the time their hello was read (`apply_pending`).
+    /// A hello forgets no tab its probe can predate the attach of
+    /// (`debugger::Debuggers::unsettled`). A worker's attach is in order with
+    /// its hellos: it is kept from the next fresh sessions hello, which ends
+    /// its window, and a new instance ends the window at once. A page's
+    /// attach is applied ahead of the hellos on their way, in no order with
+    /// them: it is kept from every hello read in its first `ATTACH_SETTLE`.
+    /// Sessions held back for the table keep the time their hello was read
+    /// (`apply_pending`).
     fn worker_hello(&self, extension: &str, hello: &Hello) {
         let (identity, stale, forget, pending, retired, replayed, seq, last) = {
             let mut inner = self.inner.borrow_mut();
@@ -1376,6 +1379,11 @@ impl Bridge {
                 }
             }
             let now = std::time::Instant::now();
+            // A new worker instance probed after every attach its old one
+            // reported: those are kept from none of its hellos.
+            if identity == Identity::Restarted {
+                inner.debuggers.end_hello_window(extension);
+            }
             let tracked = inner.debuggers.tabs_of(extension);
             let attached_since = inner.debuggers.unsettled(extension, now);
             let last = inner.sessions_seen.get(extension).cloned();
@@ -1408,6 +1416,9 @@ impl Bridge {
             } else if !hello.sessions_given {
                 // An identity-only hello keeps no pending sessions, as before.
                 inner.pending_sessions.remove(extension);
+            }
+            if verdict.fresh {
+                inner.debuggers.end_hello_window(extension);
             }
             let pending_count = inner
                 .pending_sessions
@@ -1689,7 +1700,7 @@ impl Bridge {
             } => {
                 let tab = self.inner.borrow().table.resolve(&debuggee);
                 match tab {
-                    Some(tab) => self.set_debugged(&extension, tab, attach),
+                    Some(tab) => self.set_debugged(&extension, tab, attach, By::Worker),
                     None => log::warn!(
                         "bridge: {extension}: {debuggee:?} is no Nautilus tab in the table; its debugger is not tracked"
                     ),

@@ -23,37 +23,65 @@ pub(crate) enum Change {
     Unchanged,
 }
 
-/// How long an attach is kept from every hello, whatever the hello says. A
-/// sessions hello's probe can have started before an attach the engine has
-/// already applied: a page's report comes over the page lane, ahead of the
-/// worker's hellos, and more than one hello can be on its way. A hello is
-/// posted within `HELLO_TIMEOUT_MS` of its probe's start (`js/bridge.js`,
-/// 2 s) and the relay hands it on at once; the rest of the 10 s is margin.
-/// Both times are the engine's clock where it applies the attach and where it
-/// reads the hello, so a stall of the engine between the two (or a worker
-/// that is stopped after its probes answered) counts against the margin. A
-/// debugger that did go in that time is kept until the next fresh hello:
-/// uncertainty never forgets.
+/// How long a page's attach is kept from every hello, whatever the hello
+/// says. A page's report comes over the page lane, ahead of the worker's
+/// hellos, so a sessions hello's probe can have started before an attach the
+/// engine has already applied, and more than one such hello can be on its
+/// way. A hello is posted within `HELLO_TIMEOUT_MS` of its probe's start
+/// (`js/bridge.js`, 2 s) and the relay hands it on at once; the rest of the
+/// 10 s is margin. Both times are the engine's clock, where it applies the
+/// attach and where it reads the hello, so a stall of the engine between the
+/// two (or a worker that is stopped after its probes answered) counts against
+/// the margin. A debugger that did go in that time is kept until the next
+/// fresh hello, or until its extension's relay closes: uncertainty never
+/// forgets.
 pub(crate) const ATTACH_SETTLE: Duration = Duration::from_secs(10);
+
+/// Who reported an attach, which decides what keeps it from a hello.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    /// The worker, over its relay. Its report waits for its sessions hello
+    /// (`sessionsPosted`, `js/bridge.js`), so it is in order with its
+    /// hellos: the attach is kept from the next fresh sessions hello only,
+    /// and a new worker instance's probes are all later than it.
+    Worker,
+    /// A page, over the page lane, read by the engine at this time. It is
+    /// in no order with the worker's hellos (`ATTACH_SETTLE`).
+    Page(Instant),
+}
+
+/// What keeps one attach from a hello (`By`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Kept {
+    /// A worker's attach, until its window ends (`end_hello_window`).
+    until_hello: bool,
+    /// A page's attach, when it was read.
+    page_at: Option<Instant>,
+}
 
 /// The extensions debugging each tab, by extension id.
 #[derive(Default, Debug)]
 pub(crate) struct Debuggers {
     by_tab: BTreeMap<TabId, BTreeSet<String>>,
-    /// When each extension attached each tab it debugs. A hello read less
-    /// than `ATTACH_SETTLE` after an attach may have been probed before it,
-    /// so it may not forget that tab (`unsettled`, `policy::tabs_to_forget`).
-    /// A detach takes the tab out again.
-    attached_at: BTreeMap<String, BTreeMap<TabId, Instant>>,
+    /// What keeps each attach of each extension from a hello that names its
+    /// tab not attached (`unsettled`, `policy::tabs_to_forget`). A detach
+    /// takes the tab out again.
+    kept: BTreeMap<String, BTreeMap<TabId, Kept>>,
 }
 
 impl Debuggers {
-    /// `extension` attached a debugger to `tab`, at `now`.
-    pub(crate) fn attach(&mut self, extension: &str, tab: TabId, now: Instant) -> Change {
-        self.attached_at
+    /// `extension` attached a debugger to `tab`, as `by` reported.
+    pub(crate) fn attach(&mut self, extension: &str, tab: TabId, by: By) -> Change {
+        let kept = self
+            .kept
             .entry(extension.to_string())
             .or_default()
-            .insert(tab, now);
+            .entry(tab)
+            .or_default();
+        match by {
+            By::Worker => kept.until_hello = true,
+            By::Page(at) => kept.page_at = Some(at),
+        }
         let debuggers = self.by_tab.entry(tab).or_default();
         let was_debugged = !debuggers.is_empty();
         debuggers.insert(extension.to_string());
@@ -66,7 +94,7 @@ impl Debuggers {
 
     /// `extension`'s debugger on `tab` went.
     pub(crate) fn detach(&mut self, extension: &str, tab: TabId) -> Change {
-        if let Some(attached) = self.attached_at.get_mut(extension) {
+        if let Some(attached) = self.kept.get_mut(extension) {
             attached.remove(&tab);
         }
         let Some(debuggers) = self.by_tab.get_mut(&tab) else {
@@ -86,7 +114,7 @@ impl Debuggers {
     /// `extension` is gone (its relay closed): its debuggers go, and the
     /// tabs left with none are returned.
     pub(crate) fn forget_extension(&mut self, extension: &str) -> Vec<TabId> {
-        self.attached_at.remove(extension);
+        self.kept.remove(extension);
         let mut freed = Vec::new();
         self.by_tab.retain(|tab, debuggers| {
             if debuggers.remove(extension) && debuggers.is_empty() {
@@ -102,26 +130,40 @@ impl Debuggers {
     /// `tab` closed: no debugger is left on it.
     pub(crate) fn forget_tab(&mut self, tab: TabId) {
         self.by_tab.remove(&tab);
-        for attached in self.attached_at.values_mut() {
+        for attached in self.kept.values_mut() {
             attached.remove(&tab);
         }
     }
 
-    /// The tabs of `extension` whose attach had not settled at `at`, in tab
-    /// order: those attached less than `ATTACH_SETTLE` before it, or after
-    /// it. `at` is when the engine read the hello being judged, which for
-    /// sessions held back for the table is earlier than now.
+    /// The tabs of `extension` a hello read at `at` may not forget, in tab
+    /// order: a worker's attach since its window last ended, and a page's
+    /// attach read less than `ATTACH_SETTLE` before `at`, or after it. `at`
+    /// is when the engine read the hello being judged, which for sessions
+    /// held back for the table is earlier than now.
     pub(crate) fn unsettled(&self, extension: &str, at: Instant) -> Vec<TabId> {
-        self.attached_at
+        let young = |attach: Instant| at.saturating_duration_since(attach) < ATTACH_SETTLE;
+        self.kept
             .get(extension)
             .map(|attached| {
                 attached
                     .iter()
-                    .filter(|(_, attach)| at.saturating_duration_since(**attach) < ATTACH_SETTLE)
+                    .filter(|(_, kept)| kept.until_hello || kept.page_at.is_some_and(young))
                     .map(|(tab, _)| *tab)
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The window of `extension`'s worker attaches ends: its worker sent a
+    /// fresh sessions hello, or a new worker instance said who it is. A
+    /// page's attach is not in that order and stays for its time. It forgets
+    /// no debugger.
+    pub(crate) fn end_hello_window(&mut self, extension: &str) {
+        if let Some(attached) = self.kept.get_mut(extension) {
+            for kept in attached.values_mut() {
+                kept.until_hello = false;
+            }
+        }
     }
 
     /// The tabs `extension` debugs, in tab order.
@@ -157,9 +199,12 @@ mod tests {
     #[test]
     fn a_tab_is_debugged_from_its_first_debugger_until_its_last() {
         let mut set = Debuggers::default();
-        assert_eq!(set.attach(A, TabId(1), start()), Change::Debugged);
+        assert_eq!(set.attach(A, TabId(1), By::Page(start())), Change::Debugged);
         assert!(set.is_debugged(TabId(1)));
-        assert_eq!(set.attach(B, TabId(1), start()), Change::Unchanged);
+        assert_eq!(
+            set.attach(B, TabId(1), By::Page(start())),
+            Change::Unchanged
+        );
         assert_eq!(
             set.detach(A, TabId(1)),
             Change::Unchanged,
@@ -173,8 +218,11 @@ mod tests {
     #[test]
     fn one_extension_attaching_twice_is_one_debugger() {
         let mut set = Debuggers::default();
-        assert_eq!(set.attach(A, TabId(1), start()), Change::Debugged);
-        assert_eq!(set.attach(A, TabId(1), start()), Change::Unchanged);
+        assert_eq!(set.attach(A, TabId(1), By::Page(start())), Change::Debugged);
+        assert_eq!(
+            set.attach(A, TabId(1), By::Page(start())),
+            Change::Unchanged
+        );
         assert_eq!(set.detach(A, TabId(1)), Change::Undebugged);
     }
 
@@ -182,7 +230,7 @@ mod tests {
     fn a_detach_that_matches_no_attach_changes_nothing() {
         let mut set = Debuggers::default();
         assert_eq!(set.detach(A, TabId(1)), Change::Unchanged);
-        set.attach(A, TabId(1), start());
+        set.attach(A, TabId(1), By::Page(start()));
         assert_eq!(set.detach(B, TabId(1)), Change::Unchanged);
         assert!(set.is_debugged(TabId(1)));
     }
@@ -190,16 +238,16 @@ mod tests {
     #[test]
     fn tabs_are_independent() {
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
+        set.attach(A, TabId(1), By::Page(start()));
         assert!(!set.is_debugged(TabId(2)));
     }
 
     #[test]
     fn forgetting_an_extension_returns_only_the_tabs_left_with_no_debugger() {
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
-        set.attach(B, TabId(1), start());
-        set.attach(A, TabId(2), start());
+        set.attach(A, TabId(1), By::Page(start()));
+        set.attach(B, TabId(1), By::Page(start()));
+        set.attach(A, TabId(2), By::Page(start()));
         assert_eq!(set.forget_extension(A), vec![TabId(2)]);
         assert!(set.is_debugged(TabId(1)), "B still debugs tab 1");
         assert!(!set.is_debugged(TabId(2)));
@@ -213,9 +261,9 @@ mod tests {
     #[test]
     fn an_extension_lists_only_the_tabs_it_debugs_in_tab_order() {
         let mut set = Debuggers::default();
-        set.attach(A, TabId(2), start());
-        set.attach(B, TabId(1), start());
-        set.attach(A, TabId(1), start());
+        set.attach(A, TabId(2), By::Page(start()));
+        set.attach(B, TabId(1), By::Page(start()));
+        set.attach(A, TabId(1), By::Page(start()));
         assert_eq!(set.tabs_of(A), vec![TabId(1), TabId(2)]);
         assert_eq!(set.tabs_of(B), vec![TabId(1)]);
         assert!(set.tabs_of("nobody").is_empty());
@@ -226,7 +274,7 @@ mod tests {
         // A page's attach is applied ahead of the worker's hellos: however
         // many are read in that time, each finds the tab unsettled.
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
+        set.attach(A, TabId(1), By::Page(start()));
         for millis in [0, 300, 300, 9_999] {
             let read = start() + Duration::from_millis(millis);
             assert_eq!(set.unsettled(A, read), vec![TabId(1)], "{millis} ms");
@@ -247,15 +295,15 @@ mod tests {
         // for them.
         let mut set = Debuggers::default();
         let read = start();
-        set.attach(A, TabId(1), start() + Duration::from_secs(30));
+        set.attach(A, TabId(1), By::Page(start() + Duration::from_secs(30)));
         assert_eq!(set.unsettled(A, read), vec![TabId(1)]);
     }
 
     #[test]
     fn only_the_unsettled_attaches_are_kept_from_a_hello() {
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
-        set.attach(A, TabId(2), start() + ATTACH_SETTLE);
+        set.attach(A, TabId(1), By::Page(start()));
+        set.attach(A, TabId(2), By::Page(start() + ATTACH_SETTLE));
         let read = start() + ATTACH_SETTLE + Duration::from_secs(1);
         assert_eq!(set.unsettled(A, read), vec![TabId(2)]);
     }
@@ -263,18 +311,18 @@ mod tests {
     #[test]
     fn a_detach_a_closed_tab_and_a_gone_extension_leave_nothing_unsettled() {
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
-        set.attach(B, TabId(1), start());
+        set.attach(A, TabId(1), By::Page(start()));
+        set.attach(B, TabId(1), By::Page(start()));
         set.detach(B, TabId(1));
         assert_eq!(set.unsettled(A, start()), vec![TabId(1)]);
         assert!(set.unsettled(B, start()).is_empty());
-        set.attach(A, TabId(2), start());
+        set.attach(A, TabId(2), By::Page(start()));
         set.forget_tab(TabId(1));
         assert_eq!(set.unsettled(A, start()), vec![TabId(2)]);
         set.forget_extension(A);
         assert!(set.unsettled(A, start()).is_empty());
         // A new attach after a detach is unsettled again.
-        set.attach(B, TabId(1), start() + Duration::from_secs(20));
+        set.attach(B, TabId(1), By::Page(start() + Duration::from_secs(20)));
         assert_eq!(
             set.unsettled(B, start() + Duration::from_secs(21)),
             vec![TabId(1)]
@@ -284,9 +332,43 @@ mod tests {
     #[test]
     fn a_closed_tab_has_no_debugger_and_a_new_attach_starts_again() {
         let mut set = Debuggers::default();
-        set.attach(A, TabId(1), start());
+        set.attach(A, TabId(1), By::Page(start()));
         set.forget_tab(TabId(1));
         assert!(!set.is_debugged(TabId(1)));
-        assert_eq!(set.attach(A, TabId(1), start()), Change::Debugged);
+        assert_eq!(set.attach(A, TabId(1), By::Page(start())), Change::Debugged);
+    }
+
+    #[test]
+    fn a_workers_attach_is_kept_from_one_hello_and_from_none_of_a_new_instance() {
+        // The worker's report is in order with its hellos: the hello read
+        // next may predate it, and the window ends with that hello. A new
+        // instance ends it at once, however soon after the attach (a reload
+        // straight after an attach ends the session, and its hello says so).
+        let mut set = Debuggers::default();
+        set.attach(A, TabId(1), By::Worker);
+        assert_eq!(set.unsettled(A, start()), vec![TabId(1)]);
+        assert_eq!(
+            set.unsettled(A, start() + Duration::from_secs(60)),
+            vec![TabId(1)]
+        );
+        set.end_hello_window(A);
+        assert!(set.unsettled(A, start()).is_empty());
+        // Ending a window forgets no debugger.
+        assert!(set.is_debugged(TabId(1)));
+    }
+
+    #[test]
+    fn the_end_of_the_workers_window_leaves_a_pages_attach_its_time() {
+        let mut set = Debuggers::default();
+        set.attach(A, TabId(1), By::Page(start()));
+        set.attach(A, TabId(1), By::Worker);
+        set.attach(A, TabId(2), By::Worker);
+        set.end_hello_window(A);
+        set.end_hello_window(A);
+        assert_eq!(
+            set.unsettled(A, start() + Duration::from_secs(1)),
+            vec![TabId(1)]
+        );
+        assert!(set.unsettled(A, start() + ATTACH_SETTLE).is_empty());
     }
 }

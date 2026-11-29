@@ -260,10 +260,9 @@ has no releases yet; `Unreleased` holds everything on `main`.
 - A tab an extension is debugging is no longer hidden while the debugger is
   on it when the worker's start raced the attach. The worker's debugger
   reports now wait for its sessions hello, and the engine does not forget a
-  tab on the word of a worker's status message read in the first ten
-  seconds after the tab was attached, since that message can have been
-  made before the attach (a side panel's page attaching while the worker
-  restarts).
+  tab on the word of a worker's status message that can have been made
+  before the attach: the first one after a worker's own attach, and any
+  read in the ten seconds after a side panel's page attached.
 
 - A side panel's own id answers a worker's question about it as soon as the
   panel reports its id, and no longer waits for the next tab change, so the

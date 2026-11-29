@@ -23,8 +23,8 @@ pub(crate) struct Hello {
     pub instance: String,
     pub sessions: Vec<(i64, Session)>,
     /// Whether the hello carries a `sessions` list at all: the identity hello
-    /// does not, the sessions hello does (bridge.js). Only the latter ends the
-    /// window of attaches a sessions hello may not forget (`debugger.rs`).
+    /// does not, the sessions hello does (bridge.js). Only the latter is
+    /// evidence about a debugger (`policy::judge_hello`).
     pub sessions_given: bool,
     /// The sessions hello's sequence number within its worker instance
     /// (bridge.js `sessionsSent`); `None` when the hello names none.

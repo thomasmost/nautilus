@@ -382,14 +382,18 @@ the last debugger goes (`bridge/debugger.rs`). So a debugger's first
 command meets a visible renderer. A report for a tab the table does not
 know waits for a table refresh first. A worker's report also waits for the
 worker's sessions hello (`sessionsPosted`, `js/bridge.js`), so the sessions
-are read before the report. A tab is not forgotten by any hello the engine
-reads in the first 10 s after its attach, whatever the hello says
-(`policy::tabs_to_forget`, `debugger::Debuggers::unsettled`, `ATTACH_SETTLE`):
-a page's report comes over the page lane, ahead of the worker's hellos, and
-more than one hello can be on its way. A hello is posted within 2 s of its
-probe's start (`HELLO_TIMEOUT_MS`); the rest is margin, measured on the
-engine's clock. After those 10 s the first fresh sessions hello that names
-the tab not attached forgets it. Sessions a hello names for a tab the table
+are read before the report. A hello forgets no tab whose attach its probe
+can predate (`policy::tabs_to_forget`, `debugger::Debuggers::unsettled`). A
+worker's attach is in order with its hellos: the next fresh sessions hello
+does not forget it and ends that protection, and a new worker instance's
+hellos are evidence about it at once (an extension reloaded straight after
+an attach has lost the session). A page's report comes over the page lane,
+ahead of the worker's hellos and in no order with them, and more than one
+hello can be on its way: a page's attach is not forgotten by any hello the
+engine reads in its first 10 s (`ATTACH_SETTLE`). A hello is posted within
+2 s of its probe's start (`HELLO_TIMEOUT_MS`); the rest is margin, measured
+on the engine's clock. After those 10 s the first fresh sessions hello that
+names the tab not attached forgets it. Sessions a hello names for a tab the table
 has no row for yet are judged the same way when the row comes, as of when
 the hello was read. A
 detach that Chromium makes
