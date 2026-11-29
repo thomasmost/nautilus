@@ -138,6 +138,17 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Added
 
+- An extension's keyboard shortcut can be switched off. Settings,
+  under Extensions, lists each shortcut an extension suggests with a
+  checkbox, keys first ("Shift+Cmd+X: Activate the extension"); clear
+  the box and the keys are left to the page, so a password manager's
+  Cmd+Shift+X no longer takes strikethrough away from a document
+  editor. The toolbar button still works by click, the choice is kept
+  per profile and across updates of the extension, and the extension
+  itself is still told the shortcut is its own
+  (`chrome.commands.getAll`). Changing the keys is not offered
+  (osmena `2614aad`).
+
 - Extension side panels. An extension that uses `chrome.sidePanel`
   shows its page in a panel docked at the right of the window, beside
   the page, under a header with the extension's icon and name and a
