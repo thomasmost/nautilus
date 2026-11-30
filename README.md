@@ -132,7 +132,10 @@ this repository holds only what is Chromium's.
 - **Keyboard first.** Every control is a command with Chromium's shortcut
   (Cmd for Ctrl on macOS), chords work even while the address bar has
   focus, and Settings remaps them the way a game's controls screen does:
-  a primary and a secondary slot per action, click and press.
+  a primary and a secondary slot per action, click and press. A page's
+  own shortcut comes first (Cmd+F in a document editor is the editor's
+  find), except for the keys that open, close and switch tabs and
+  windows or quit; osmena's README has the rule.
 - **Engine-agnostic design.** Only one crate imports CEF, and it implements
   osmena's `Engine` trait; the model and the UI are osmena's, shared with
   Paladin and unit-tested without an engine.
@@ -720,6 +723,13 @@ engine glue. Each item must pass.
     a popup (item 12) while a panel is open: the popup opens and
     closes as before. Quit with a panel open: a clean exit (item 24),
     and after a restart no panel is open.
+
+26. **A page's shortcuts.** On a page that ignores Cmd+F, Cmd+F opens
+    the find bar. In a Google Docs document, Cmd+F opens the document's
+    own find and not the find bar; a second Cmd+F opens the find bar.
+    Cmd+T, Cmd+W and Cmd+Q there still do what they do everywhere. With
+    the address bar focused over the document, Cmd+F opens the find
+    bar at once.
 
 ## Packaging
 

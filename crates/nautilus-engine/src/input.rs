@@ -145,6 +145,47 @@ fn key_events_for(input: &KeyInput, macos: bool) -> Vec<KeyEventSpec> {
     events
 }
 
+/// The keys a view has been sent, to read a key's own name back off the
+/// event Chromium returns for a press the page left alone
+/// (`delegate::unhandled_key`): that event carries the platform's codes
+/// and no `Code`, and the shell asks which key it was
+/// (`EngineEvent::KeyUnhandled`).
+///
+/// A key is found by its native code first, which is the physical key
+/// on both platforms (the macOS virtual key code; the scan code on
+/// Windows) and which Chromium is given and hands back; failing that by
+/// the Windows virtual-key code, which Chromium derives itself on macOS
+/// and can differ there from the one sent, on a layout that moves a
+/// letter. A key is kept after its release: the answer for a tap comes
+/// after it. One entry per key, so the table is as long as a keyboard.
+#[derive(Debug, Default)]
+pub(crate) struct SentKeys {
+    keys: Vec<(Code, i32, i32)>,
+}
+
+impl SentKeys {
+    /// The view was sent a press of `key`.
+    pub(crate) fn sent(&mut self, key: &KeyInput) {
+        let native = keycodes::native_key_code(key.code);
+        let windows = keycodes::windows_key_code(key.code, &key.key);
+        self.keys.retain(|(code, _, _)| *code != key.code);
+        self.keys.push((key.code, native, windows));
+    }
+
+    /// The key whose press came back as an event with these codes, if
+    /// the view was sent it.
+    pub(crate) fn code_of(&self, native_key_code: i32, windows_key_code: i32) -> Option<Code> {
+        let by = |pick: fn(&(Code, i32, i32)) -> i32, wanted: i32| {
+            self.keys
+                .iter()
+                .rev()
+                .find(|key| wanted != 0 && pick(key) == wanted)
+                .map(|(code, _, _)| *code)
+        };
+        by(|key| key.1, native_key_code).or_else(|| by(|key| key.2, windows_key_code))
+    }
+}
+
 /// The press of the key an editing command of the macOS Edit menu
 /// stands for, which is the key equivalent osmena's menu bar gives its
 /// entry (`menus::menu_bar`): Cmd+Z for Undo, Shift+Cmd+Z for Redo,
@@ -304,6 +345,78 @@ fn typed_text(key: &Key) -> Option<u16> {
         Key::Named(NamedKey::Enter) => Some(u16::from(b'\r')),
         Key::Named(NamedKey::Tab) => Some(u16::from(b'\t')),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod sent_keys_tests {
+    use super::*;
+
+    fn press(code: Code, letter: &str, modifiers: Modifiers) -> KeyInput {
+        KeyInput {
+            state: KeyState::Down,
+            key: Key::Character(letter.into()),
+            code,
+            location: Location::Standard,
+            modifiers,
+            repeat: false,
+        }
+    }
+
+    /// The event Chromium returns for Cmd+F carries the codes the press
+    /// was sent with, and is read back as the F key.
+    #[test]
+    fn a_returned_press_is_read_back_as_the_key_that_was_sent() {
+        let mut sent = SentKeys::default();
+        let cmd_f = press(Code::KeyF, "f", Modifiers::META);
+        sent.sent(&cmd_f);
+        sent.sent(&press(Code::KeyG, "g", Modifiers::META));
+        let spec = &key_events(&cmd_f)[0];
+        assert_eq!(
+            sent.code_of(spec.native_key_code, spec.windows_key_code),
+            Some(Code::KeyF)
+        );
+    }
+
+    /// The native code names the physical key. Where Chromium derives
+    /// another virtual-key code than the one sent, the native one still
+    /// finds the key; with no native code the virtual-key code does.
+    #[test]
+    fn the_native_code_comes_first_and_the_virtual_key_code_second() {
+        let mut sent = SentKeys::default();
+        let f = press(Code::KeyF, "f", Modifiers::META);
+        let g = press(Code::KeyG, "g", Modifiers::META);
+        sent.sent(&f);
+        sent.sent(&g);
+        let (f_spec, g_spec) = (&key_events(&f)[0], &key_events(&g)[0]);
+        assert_eq!(
+            sent.code_of(f_spec.native_key_code, g_spec.windows_key_code),
+            Some(Code::KeyF)
+        );
+        assert_eq!(sent.code_of(0, 0x47), Some(Code::KeyG));
+    }
+
+    /// A key the view was never sent is nobody's: an event of Chromium's
+    /// own making names no key of the shell's.
+    #[test]
+    fn a_key_that_was_never_sent_is_not_read_back() {
+        let mut sent = SentKeys::default();
+        assert_eq!(sent.code_of(3, 0x46), None);
+        sent.sent(&press(Code::KeyG, "g", Modifiers::META));
+        assert_eq!(sent.code_of(i32::MAX, 0x46), None);
+        assert_eq!(sent.code_of(0, 0), None);
+    }
+
+    /// A key pressed again keeps one entry, with what it was last sent
+    /// as (the letter under it can change with the layout).
+    #[test]
+    fn a_key_sent_again_has_one_entry() {
+        let mut sent = SentKeys::default();
+        sent.sent(&press(Code::KeyF, "f", Modifiers::META));
+        sent.sent(&press(Code::KeyF, "u", Modifiers::META));
+        assert_eq!(sent.keys.len(), 1);
+        assert_eq!(sent.code_of(0, 0x55), Some(Code::KeyF));
+        assert_eq!(sent.code_of(0, 0x46), None);
     }
 }
 

@@ -72,6 +72,9 @@ pub static INFO: EngineInfo = EngineInfo {
     // One Chromium runs every profile, each in a request context of its
     // own (`Runtime`).
     profiles_in_process: true,
+    // CEF calls the keyboard handler for a key the page did not handle
+    // (`delegate::unhandled_key`), which reports it.
+    unhandled_keys: true,
 };
 
 /// Run this process as one of Chromium's helper processes if it is one.

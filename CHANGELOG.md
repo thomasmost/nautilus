@@ -8,6 +8,15 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Changed
 
+- A page's own keyboard shortcuts come before Nautilus's. Cmd+F in
+  Google Docs opens the document's find, where Nautilus's find bar
+  opened over it; the same goes for every shortcut a web application
+  handles itself, and Nautilus's command runs when the page does
+  nothing with the key (in Docs, a second Cmd+F). The shortcuts that
+  open, close and switch tabs and windows, reopen a closed tab, and
+  quit are always Nautilus's. Nothing changes while the address bar
+  has the keyboard.
+
 - Chromium 156 (CEF 156.0.31, Chromium 156.0.8078.100; it was 154),
   with two milestones of Chromium's security fixes. A start no longer
   asks `accounts.google.com` for the profile's Google accounts.

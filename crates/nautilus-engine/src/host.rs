@@ -788,7 +788,14 @@ impl TabHostApi for TabHost {
                 }
                 host.send_mouse_wheel_event(Some(&mouse(x, y, flags)), steps_x, steps_y);
             }
-            EngineInput::Key(key) => send_key(&host, &key),
+            EngineInput::Key(key) => {
+                // What `delegate::unhandled_key` reads the key back from,
+                // should the page leave the press alone.
+                if key.state == KeyState::Down {
+                    entry.view.sent_keys.borrow_mut().sent(&key);
+                }
+                send_key(&host, &key);
+            }
             EngineInput::ImeStart => {}
             EngineInput::ImePreedit(text) => {
                 host.ime_set_composition(Some(&CefString::from(text.as_str())), None, None, None);

@@ -209,7 +209,9 @@ impl<E: Retires> Views<E> {
 /// Whether a panel's view tells the model `event`. A panel is no tab:
 /// its address, title, load state, history, status text, favicon, find
 /// results, blocked navigations, media requests, media capture and context
-/// menu are nobody's. Its pixels and cursor are the shell's, and its end
+/// menu are nobody's. Its pixels and cursor are the shell's, as is a key
+/// its page left alone (the shell sent it the key ahead of a command of
+/// the browser's, and runs the command on that word), and its end
 /// (the page closed itself, the renderer died) is how the model learns the
 /// panel is gone.
 pub(crate) fn panel_reports(event: &EngineEvent) -> bool {
@@ -217,6 +219,7 @@ pub(crate) fn panel_reports(event: &EngineEvent) -> bool {
         event,
         EngineEvent::FrameReady(_)
             | EngineEvent::CursorChanged { .. }
+            | EngineEvent::KeyUnhandled { .. }
             | EngineEvent::TabClosed(_)
             | EngineEvent::TabCrashed { .. }
     )

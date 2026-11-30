@@ -651,6 +651,9 @@ pub(crate) struct ViewState {
     /// callback and the permissions it asked for, which an allowing
     /// answer must repeat exactly.
     pub media_requests: RefCell<HashMap<u64, (MediaAccessCallback, u32)>>,
+    /// The keys the shell has sent this view, by which a press the page
+    /// left alone is named to the shell (`unhandled_key`).
+    pub sent_keys: RefCell<input::SentKeys>,
     /// For a side panel's view: the tab the window shows, shared with
     /// the host, which stands as the opener of what the panel opens.
     /// `None` for a tab.
@@ -735,6 +738,7 @@ impl ViewState {
             last_pointer: Cell::new((0, 0)),
             cursor: Cell::new(Cursor::Default),
             media_requests: RefCell::new(HashMap::new()),
+            sent_keys: RefCell::new(input::SentKeys::default()),
             panel: None,
             gone: Cell::new(false),
         }
@@ -882,7 +886,7 @@ pub(crate) fn client_for(view: Rc<ViewState>) -> Client {
         download: TabDownloadHandler::new(view.clone()),
         find: TabFindHandler::new(view.clone()),
         permission: TabPermissionHandler::new(view.clone()),
-        keyboard: TabKeyboardHandler::new(),
+        keyboard: TabKeyboardHandler::new(view.clone()),
         dialog,
         view,
     }))
@@ -1977,7 +1981,9 @@ fn text(s: CefStringUserfree) -> String {
 // the work is in `unhandled_key`.
 #[cfg(not(target_os = "macos"))]
 wrap_keyboard_handler! {
-    struct TabKeyboardHandler;
+    struct TabKeyboardHandler {
+        view: Rc<ViewState>,
+    }
 
     impl KeyboardHandler {
         fn on_key_event(
@@ -1986,14 +1992,16 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: Option<&mut cef::sys::MSG>,
         ) -> ::std::os::raw::c_int {
-            unhandled_key(browser, event)
+            unhandled_key(&self.view, browser, event)
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 wrap_keyboard_handler! {
-    struct TabKeyboardHandler;
+    struct TabKeyboardHandler {
+        view: Rc<ViewState>,
+    }
 
     impl KeyboardHandler {
         fn on_key_event(
@@ -2002,7 +2010,7 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: *mut u8,
         ) -> ::std::os::raw::c_int {
-            mac_unhandled_key(browser, event)
+            mac_unhandled_key(&self.view, browser, event)
         }
     }
 }
@@ -2022,10 +2030,11 @@ wrap_keyboard_handler! {
 /// Ctrl+Cmd+Space still opens the palette).
 #[cfg(target_os = "macos")]
 fn mac_unhandled_key(
+    view: &ViewState,
     browser: Option<&mut Browser>,
     event: Option<&KeyEvent>,
 ) -> ::std::os::raw::c_int {
-    unhandled_key(browser, event);
+    unhandled_key(view, browser, event);
     1
 }
 
@@ -2039,11 +2048,25 @@ fn mac_unhandled_key(
 /// page had its chance (a page that handles the key itself is not
 /// second-guessed). Windows and Linux renderers handle these chords
 /// themselves, so nothing happens there.
-fn unhandled_key(browser: Option<&mut Browser>, event: Option<&KeyEvent>) -> ::std::os::raw::c_int {
+///
+/// Every other press the page left alone is told to the shell
+/// (`EngineEvent::KeyUnhandled`, `INFO.unhandled_keys`), named by the
+/// key the shell sent (`input::SentKeys`): osmena gives a page the key
+/// of a browser command that is not reserved before it runs the command
+/// (Cmd+F, which a document editor answers with its own find), and runs
+/// it on this word. A press the page cancelled never comes here, so
+/// nothing is said and nothing runs. An editing chord carried out above
+/// is not reported: it was used.
+fn unhandled_key(
+    view: &ViewState,
+    browser: Option<&mut Browser>,
+    event: Option<&KeyEvent>,
+) -> ::std::os::raw::c_int {
     let Some(event) = event else {
         return 0;
     };
     let Some(command) = mac_edit_command(event) else {
+        report_unhandled(view, event);
         return 0;
     };
     let Some(frame) = browser.and_then(|b| b.focused_frame()) else {
@@ -2059,6 +2082,23 @@ fn unhandled_key(browser: Option<&mut Browser>, event: Option<&KeyEvent>) -> ::s
         EditCommand::SelectAll => frame.select_all(),
     }
     1
+}
+
+/// Tell the shell that the page left `event` alone, if it is a key-down
+/// of a key the shell sent this view.
+fn report_unhandled(view: &ViewState, event: &KeyEvent) {
+    if event.type_ != KeyEventType::RAWKEYDOWN && event.type_ != KeyEventType::KEYDOWN {
+        return;
+    }
+    let code = view
+        .sent_keys
+        .borrow()
+        .code_of(event.native_key_code, event.windows_key_code);
+    let Some(code) = code else {
+        return;
+    };
+    log::debug!("tab {}: the page left {code} alone", view.label());
+    view.report(move |tab| EngineEvent::KeyUnhandled { tab, code });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
