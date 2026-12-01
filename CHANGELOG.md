@@ -266,6 +266,16 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Fixed
 
+- Nautilus no longer freezes on a click beside the bookmark popover.
+  With the popover open, a click on the page, on the star again, or on
+  a row of the group list below the popover's edge hung the window for
+  good; Done, Remove, Enter and Escape worked. A click outside now
+  closes the popover and keeps the bookmark (osmena c867d9c).
+
+- A bookmark on the bookmarks bar is no longer moved by a later click
+  after a drag of it was cut short (the window lost the keyboard,
+  Escape, the bar hidden under the drag).
+
 - A tab an extension is debugging is no longer hidden while the debugger is
   on it when the worker's start raced the attach. The worker's debugger
   reports now wait for its sessions hello, and the engine does not forget a
