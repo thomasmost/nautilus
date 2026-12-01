@@ -346,6 +346,47 @@ impl TabHost {
     }
 }
 
+/// What a page may do with files dragged in from another application:
+/// take a copy, or a link to them. Never a move: the files are not the
+/// browser's to remove.
+fn files_allowed() -> DragOperationsMask {
+    use cef::sys::cef_drag_operations_mask_t as Mask;
+    DragOperationsMask::from(Mask(
+        Mask::DRAG_OPERATION_COPY.0 | Mask::DRAG_OPERATION_LINK.0,
+    ))
+}
+
+/// Tell Chromium's drop target that `paths` came over the view at
+/// `event`, unless it has been told already. The drag data names each
+/// file by its path, with the file's own name to show.
+fn enter_files(
+    entry: &TabEntry,
+    host: &cef::BrowserHost,
+    paths: &[std::path::PathBuf],
+    event: &MouseEvent,
+) {
+    if entry.view.files_over.get() {
+        return;
+    }
+    use cef::ImplDragData;
+    let Some(mut data) = cef::drag_data_create() else {
+        log::warn!("tab {}: no drag data for dropped files", entry.view.label());
+        return;
+    };
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        data.add_file(
+            Some(&CefString::from(path.to_string_lossy().as_ref())),
+            Some(&CefString::from(name.as_str())),
+        );
+    }
+    host.drag_target_drag_enter(Some(&mut data), Some(event), files_allowed());
+    entry.view.files_over.set(true);
+}
+
 impl TabHostApi for TabHost {
     /// Create a tab loading `url`.
     fn create_tab(&mut self, tab: TabId, url: Url) {
@@ -719,6 +760,54 @@ impl TabHostApi for TabHost {
         };
         let buttons = self.button_flags.get();
         match input {
+            // Files dragged in from another application: Chromium's
+            // drop-target side is fed as for a drag of the page's own
+            // (`drag_input`), with drag data made of the files, and no
+            // drag source to tell at the end.
+            EngineInput::FilesHovered {
+                paths,
+                x,
+                y,
+                modifiers,
+            } => {
+                let event = mouse(x, y, input::modifier_flags(modifiers));
+                enter_files(entry, &host, &paths, &event);
+                host.drag_target_drag_over(Some(&event), files_allowed());
+            }
+            EngineInput::FilesLeft => {
+                if entry.view.files_over.replace(false) {
+                    host.drag_target_drag_leave();
+                    let cursor = entry.view.cursor.get();
+                    entry
+                        .view
+                        .report(move |tab| EngineEvent::CursorChanged { tab, cursor });
+                }
+            }
+            EngineInput::FilesDropped {
+                paths,
+                x,
+                y,
+                modifiers,
+            } => {
+                let event = mouse(x, y, input::modifier_flags(modifiers));
+                // A drop the page never saw coming (let go of at once):
+                // the target is entered first, as Chromium expects.
+                enter_files(entry, &host, &paths, &event);
+                host.drag_target_drag_over(Some(&event), files_allowed());
+                host.drag_target_drop(Some(&event));
+                entry.view.files_over.set(false);
+                log::debug!(
+                    "tab {}: {} file(s) dropped at ({}, {})",
+                    entry.view.label(),
+                    paths.len(),
+                    event.x,
+                    event.y
+                );
+                let cursor = entry.view.cursor.get();
+                entry
+                    .view
+                    .report(move |tab| EngineEvent::CursorChanged { tab, cursor });
+            }
             EngineInput::MouseMove { x, y, modifiers } => {
                 entry.view.last_pointer.set((to_dip(x), to_dip(y)));
                 let flags = input::modifier_flags(modifiers) | buttons;

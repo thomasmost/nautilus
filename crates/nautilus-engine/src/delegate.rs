@@ -638,6 +638,10 @@ pub(crate) struct ViewState {
     pub paused: Cell<bool>,
     /// The drag the page is carrying out, while it is.
     pub drag: RefCell<Option<DragSession>>,
+    /// Files dragged in from another application are over the view:
+    /// Chromium's drop target was told they entered and not yet that
+    /// they left or were dropped (`EngineInput::FilesHovered`).
+    pub files_over: Cell<bool>,
     /// The pointer's last place in the view, in logical pixels: what a
     /// drag's end or a button's release is at, when the pointer is not
     /// over the view any more.
@@ -735,6 +739,7 @@ impl ViewState {
             debugged: Cell::new(false),
             paused: Cell::new(false),
             drag: RefCell::new(None),
+            files_over: Cell::new(false),
             last_pointer: Cell::new((0, 0)),
             cursor: Cell::new(Cursor::Default),
             media_requests: RefCell::new(HashMap::new()),

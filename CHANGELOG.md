@@ -8,6 +8,14 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Changed
 
+- The address bar of an open tab completes what you type to the page
+  you visit most, as the Launch Panel's field does: `gi` becomes
+  `github.com` with the rest selected, and Enter opens it in the tab
+  (osmena 69ae02a).
+
+- Closing a tab with Cmd+W (Ctrl+W) while the Launch Panel is open
+  closes the panel too.
+
 - A page's own keyboard shortcuts come before Nautilus's. Cmd+F in
   Google Docs opens the document's find, where Nautilus's find bar
   opened over it; the same goes for every shortcut a web application
@@ -146,6 +154,11 @@ has no releases yet; `Unreleased` holds everything on `main`.
   message.
 
 ### Added
+
+- Files can be dragged from the Finder (or any application) onto a
+  page: a drop zone sees the drag enter, move and drop, and reads the
+  files. Dragging out of a page to another application is still not
+  possible.
 
 - An extension's keyboard shortcut can be switched off. Settings,
   under Extensions, lists each shortcut an extension suggests with a

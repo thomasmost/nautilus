@@ -897,10 +897,13 @@ Upstream causes and the features they block are tracked in
   macOS 26 may show inside its own tile.
 - A download in progress is cancelled when the browser exits (the list
   marks it interrupted, with Retry).
-- Drag and drop stays within a page: no system drag starts, so nothing
-  can be dragged out of a page (to another tab, window, or
-  application), and files from the desktop cannot be dropped in. A
-  drag released anywhere but over its own page is cancelled.
+- A drag that starts in a page stays within it: no system drag
+  starts, so nothing can be dragged out of a page (to another tab,
+  window, or application), and such a drag released anywhere but over
+  its own page is cancelled. Files dragged in from another application
+  are dropped on the page; text, links and images dragged in from
+  another application are not. The pointer during such a drag is
+  followed on macOS only.
 - Without the system title bar, Windows 11's snap-layouts flyout on the
   maximize control is not available (snap by dragging still is), and the
   frameless window has not been tried on macOS.
