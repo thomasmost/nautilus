@@ -18,7 +18,7 @@ updates section says how); this file keeps everything made on `main` under
   Shift+Opt+Cmd+D (Ctrl+Shift+Alt+D on Windows) opens a Diagnostics
   panel that works without the pointer: it shows what the window holds
   and why, runs a pointer test, saves or copies a report, and resets
-  input (osmena edf283b).
+  input (osmena 15ed64a).
 - A page that has stopped answering says so: when Chromium reports that
   a tab's page is not responding, a "not responding" bar shows over the
   tab, with Wait and Stop.
@@ -300,7 +300,7 @@ updates section says how); this file keeps everything made on `main` under
   right-click, and build 109 wrote a report for it (one a minute at most,
   fifty kept), which could push out the report of a real stuck pointer.
   It is now one line of the run log; a button released with no menu or
-  dialog during its hold is an incident as before (osmena edf283b).
+  dialog during its hold is an incident as before (osmena 15ed64a).
 - A page's console messages go to stderr at info under the target
   `web_page_text`. A page's warning or error is printed as `INFO
   web_page_text` with "warning: " or "error: " before it, so `RUST_LOG=warn`

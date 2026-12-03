@@ -1101,7 +1101,7 @@ The review's fixes, after `bd9960f` (each commit says why):
   which a page composed, so the engine reduces it further here (osmena is
   not changed; see Known and left).
 
-After build 109, the same day: the osmena pins move to `edf283b`
+After build 109, the same day: the osmena pins move to `15ed64a`
 (`Cargo.toml` and the five osmena `source` lines of `Cargo.lock`, edited by
 hand as before; osmena's manifests are unchanged since `a98be7b`). What it
 brings: a button's release that a native menu or a dialog took is a line of
@@ -1110,7 +1110,7 @@ the run log (`release Right for the page was taken by a menu or a dialog
 incident. In build 109 every right-click on a page was such an incident,
 since Chromium's context menu opens on the press and takes the release;
 with one report a minute and fifty kept, those could push out the report of
-a real stuck pointer. Run on a `test-hooks` bundle built against `edf283b`:
+a real stuck pointer. Run on a `test-hooks` bundle built against `15ed64a`:
 `ci/diagnostics/run.sh` whole, exit 0, `RESULT PASS`, 91 PASS lines, no FAIL;
 its induced wedge, which no menu is part of, is still an `input-wedge`
 incident with its report. Not seen: a real right-click (no pointer can be
