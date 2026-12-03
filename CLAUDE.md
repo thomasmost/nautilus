@@ -902,7 +902,8 @@ What was built: the diagnostics, in osmena first and then here. osmena's
 side is `ce967e7` (pushed; its own handoff and README have the recorder,
 the Diagnostics panel, the watchdog, the exit watcher and the pointer's
 holds). This repository's side is seven commits on `main`, `5c624aa` to
-`bd9960f`, and this commit, which only changes the documents:
+`bd9960f`, the review's fixes after them (`2acc52d` to `5a56d76`, listed
+after `bd9960f`), and then this commit, which only changes the documents:
 
 - `5c624aa` the osmena pins move to `ce967e7` (`Cargo.toml`, and the five
   osmena `source` lines of `Cargo.lock`, edited by hand: osmena's
@@ -941,18 +942,43 @@ holds). This repository's side is seven commits on `main`, `5c624aa` to
 - `bd9960f` `ci/diagnostics/run.py` and `run.sh` (new): the five launches
   and `--self-test`; `.gitignore` ignores `ci/diagnostics/out/`.
 
+The review's fixes, after `bd9960f` (each commit says why):
+
+- `2acc52d` a page's console text is logged under `web_page_text`
+  (`PAGE_TEXT_TARGET`, `lib.rs`), not the engine's target, which osmena's
+  recorder keeps at debug level; the bridge page's and the manager page's
+  messages and the test control's script answers use it too. `ci/smoke.html`
+  logs a marker, and `run.py` checks it on stderr and in no run log or report
+  of each clean launch. `RUST_LOG` names `web_page_text` in `run.py`,
+  `ci/side-panel/run.sh` (two places) and `phase5.py`.
+- `ab97da5` the contained panic's status text promises no saved report.
+- `b0ef43a` `start_dragging` stores its session last; the media request's
+  callback is kept after its report; the unresponsive callback is kept before
+  the tab is marked (`accepts_unresponsive`, `mark_unresponsive`).
+- `f3cdab2` the source rule takes a method as guarded only when the guard is
+  its whole body, and finds a `wrap_*!` with white space before its `!`.
+- `5a56d76` the documents' corrections, and the watcher's comment in `main.rs`.
+
 **Verified** on 2026-12-03, on the Mac (Apple silicon, macOS 15.5, CEF 156
-at `~/.local/share/cef-156`), the bundle built with
+at `~/.local/share/cef-156`). The gate below is on the tree at `5a56d76`,
+which is the last commit that changes code (its change is a comment in
+`crates/nautilus/src/main.rs`). The scripted runs were run at `bd9960f`'s
+code, before the review's fixes, and are not re-run since (see Not verified
+since the last code change). The bundle is built with
 `cargo xtask bundle-mac --features test-hooks`, every launch on a scratch
 `--data-dir`:
 
 - The gate, on this tree: `cargo fmt --all --check` 0;
   `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
-  `--all-features` 0; `cargo test --workspace` 0 (nautilus-engine 427 passed,
-  xtask 3 passed), and `--all-features` 0 (441 and 3); `cargo build
-  --workspace` 0; `cargo xtask icons` left `assets/icons` unchanged; the
-  lock file was restored with `git checkout -- Cargo.lock`.
-- `python3 -I ci/diagnostics/run.py --self-test`: exit 0, 42 PASS, RESULT PASS.
+  `--all-features` 0; `cargo test --workspace` 0 (nautilus-engine 431 passed,
+  xtask 3 passed), and `--all-features` 0 (445 and 3); nautilus-engine five
+  runs in a row, 431 passed each; `cargo build --workspace` 0; `cargo xtask
+  icons` left `assets/icons` unchanged; `node ci/side-panel/bridge_check.mjs`
+  0; the lock file was restored with `git checkout -- Cargo.lock` after each
+  cargo command.
+- `python3 -I ci/diagnostics/run.py --self-test`: exit 0, 46 PASS, RESULT PASS.
+- The bundle runs that follow were made at `bd9960f`'s code, before the
+  review's fixes above; none of them has been run on `5a56d76`.
 - A plain bundle (no test hooks), smoke launch with `RUST_LOG=warn
   --exit-after 8` on `ci/smoke.html`: exit 0. `<data dir>/Nautilus/diagnostics/`
   held `README.md` and one `run-<stamp>-<pid>.log`; the run log had 36
@@ -1000,6 +1026,14 @@ at `~/.local/share/cef-156`), the bundle built with
 - `ci/side-panel/run.sh pump` exit 0; `HOLD=5 ci/side-panel/panel.sh panel`
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
+
+**Not verified since the last code change** (`5a56d76`): every scripted run
+below was made at `bd9960f`'s code, so none of them has seen the fixes above.
+In particular, the `run.py` launches have not run the page-console marker
+check, and `RUST_LOG` names `web_page_text` in four scripts that were not
+run since. Not re-run: `ci/diagnostics/run.sh` (all five launches), `python3 -I
+ci/edit-keys/check.py`, `ci/side-panel/panel.sh panel`, and `ci/side-panel/run.sh
+pump`, `phase5.py` and the other side-panel runs.
 
 **Not verified**:
 
