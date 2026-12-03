@@ -161,7 +161,17 @@ has no releases yet; `Unreleased` holds everything on `main`.
   alone no longer shows the page's console. The run log and the reports
   hold none of a page's console text, no value a page or an extension sent,
   and no address beyond its location without its query or fragment; a
-  `data:` or `mailto:` address is kept by its scheme alone.
+  `data:` or `mailto:` address is kept by its scheme alone. A tab's title
+  is not in the engine's lines (their length is), and osmena's snapshot
+  records a title under osmena's rule; that holds once the osmena pin
+  includes `recorded_title` (at the pin `ce967e7` a title that is its
+  page's address is still recorded as written).
+
+### Fixed
+
+- The engine's log lines no longer print a tab's title or a DevTools
+  target's JSON: the title goes under `web_page_text` at debug, and the
+  recorded line gives its length. The source rule names `title`.
 
 ### Added
 

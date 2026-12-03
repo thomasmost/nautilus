@@ -908,7 +908,12 @@ disabled in it. A rerun of a workflow run replaces that run's release.
 
 - **What the run log holds.** The run log and the reports hold no text a page
   or an extension wrote, no request or event of theirs, and no address beyond
-  its location without query or fragment. A source rule
+  its location without query or fragment. A tab's title is a page's text: the
+  engine's lines hold only its length, and the text goes under `web_page_text`
+  at debug. osmena's snapshot records a title under its own rule (a title that
+  is its page's address is `(untitled)`), which holds only at an osmena revision
+  with `recorded_title`; at the pin `ce967e7` a title that is an address is
+  still recorded as written. A source rule
   (`crates/nautilus-engine/src/log_rule.rs`) checks the engine's log lines
   when the tests run. It cannot see a value named to hide what it holds, a
   value bound before its log line unless its name says what it is, or a

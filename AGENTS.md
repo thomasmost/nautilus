@@ -90,7 +90,8 @@ Ninja on `PATH`:
   change to a CEF handler, to `guard.rs`, or to the osmena revision.
 - Scripted runs: `RUST_LOG=nautilus_engine=debug` logs a tab's browser
   creation, load start (the address without its query or fragment), loading
-  state and title; a page's console messages (and the extension manager's
+  state and the length of its title (the title's text is under `web_page_text`
+  at debug); a page's console messages (and the extension manager's
   page's) are logged under `web_page_text` at info, so the binary's default
   filter (`info`) shows them on stderr, `RUST_LOG=warn` hides them, and
   `RUST_LOG=web_page_text=debug` adds the debug lines (see the convention
@@ -882,6 +883,14 @@ Ninja on `PATH`:
     gives the variant's name and nothing it carries. A bridge call names its
     function only when `router::logged_function` serves it, and a worker's
     instance token only when `logged_instance` allows it (`bridge/`).
+  - a page's title. The engine's lines hold its length only; the text goes
+    under `web_page_text` at debug (`on_title_change`, the bridge's targetInfo
+    line). osmena's snapshot records a tab's title under its own rule, which
+    is in osmena's CLAUDE.md, convention "The recorder is the shell's": a
+    title that is its page's address is `(untitled)`, one that looks like an
+    address is `(an address)`, any other is recorded as written. That rule
+    holds only at an osmena revision with `recorded_title` (the pin is moved
+    with the release, not here).
   - a download's suggested name or its `Content-Disposition`. The run log
     names the download's address (`logged_address`) and its MIME type when
     `mime_token` takes it as a plain `type/subtype`, else `(unknown type)`.
@@ -910,8 +919,8 @@ Ninja on `PATH`:
   and with its reason: a file path the user chose (an extension's folder, a
   profile's data directory); a tab, call, page or view id; a DevTools target
   id that Chromium reported; an `Asker`, which prints its variant and a tab
-  id; an extension's id, name and command name; a tab's title, which the
-  browser shows in its strip; Chromium's own error strings about an extension, and
+  id; an extension's id, name and command name; a title's character count (the
+  title's text is under `web_page_text`); Chromium's own error strings about an extension, and
   a renderer's termination text (an extension manager error also goes to an
   incident report, as an engine error does); a worker instance's token; a
   profile's name; a switch the user gave in the environment. Two more are
@@ -1137,6 +1146,32 @@ test-hooks`, every launch on a scratch `--data-dir`:
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
 
+**The title fix** (after `c7e132b`, the same day, from the owner's scripted
+run: a `data:` page's whole content reached every run log and report through
+the engine's title line, and osmena's snapshot and quit line). The commits:
+`7bbc21d` (the engine's title line prints the title's length; the title goes
+under `web_page_text` at debug; the DevTools targetInfo JSON of "gave no target
+id" goes under `web_page_text` at debug; `log_rule.rs` names `title` and
+`_title`, the length is allow-listed by its expression, and a mutation of the
+title line was named at `delegate.rs` and restored) and `b051bbc` (the judge:
+the wedge launch's saved report must record the data: tab as `(untitled)` or
+`(an address)` with address `data:`; `--self-test` covers the line). No script
+read the engine's title line; the CI smoke step reads osmena's quit line, whose
+ordinary title is unchanged. Nothing here calls osmena's `recorded_title`; the
+pins are still `ce967e7`. The tree builds here against the local osmena
+checkout (`~/.cargo/config.toml`), which has the title fix, so the snapshot
+here already shows `(untitled)`, while `Cargo.toml` still pins `ce967e7`, whose
+snapshot records an address-shaped title as written: the pins must move before
+any push. Gate at `b051bbc`: `cargo fmt --all --check` 0; `cargo clippy
+--workspace --all-targets -- -D warnings` 0, and with `--all-features` 0;
+`cargo test --workspace` (nautilus-engine 459 passed, xtask 3), and
+`--all-features` (473 and 3); `cargo test -p nautilus-engine` five runs, 459
+each; `cargo build --workspace` 0; `python3 -I ci/diagnostics/run.py
+--self-test` exit 0 with `RESULT PASS`; `py_compile` of `run.py` 0;
+`bridge_check.mjs` 0; no `allow(` added; `TEST HOOK` lines 18. The scripted
+runs have NOT been re-run since this change: the orchestrator runs
+`ci/diagnostics/run.sh` after the pins move and corrects this paragraph.
+
 **Not run since** `c7e132b`: none of the scripted runs has run on this code.
 The ones above were made at `059a901`; the orchestrator runs them again after
 this round and corrects this paragraph. They are `ci/diagnostics/run.sh`, whole
@@ -1175,6 +1210,13 @@ reads only the title.
 
 **Known and left**:
 
+- Titles. osmena's `recorded_title` (osmena, 2026-12-03) closes the address
+  hole in the snapshot only: a title that is, or looks like, its page's
+  address is not recorded as written. It cannot catch a title that
+  paraphrases an address or embeds one in prose. Whether titles are recorded
+  at all is the owner's decision, unchanged. This repository's pin is still
+  `ce967e7`, which records such a title as written, so the osmena pin must
+  move before any push.
 - A page's `console.warn` and `console.error` are logged at info, with the
   page's level as a word ("warning: ", "error: "), because osmena's recorder
   takes every record at warn and error level whatever its target (`records`,
@@ -1232,8 +1274,7 @@ reads only the title.
   reading the call, which the `ALLOWED` reasons record for each entry.
 - Left recorded on purpose, each judged by hand: file paths (an extension's
   folder and its `source.display()` in `bridge/install.rs` and
-  `extensions.rs`, the test hook's `dir.display()`); a tab's title (`delegate.rs`,
-  `tab {}: title {title:?}`, debug); an extension's name and id in
+  `extensions.rs`, the test hook's `dir.display()`); an extension's name and id in
   `extensions installed`; a command's name (`extensions.rs`, `command {:?}`); a
   profile's name (`engine.rs`, `profile {:?}`); a switch the user gave in the
   environment (`engine.rs`, `Chromium switch from the environment`); the
