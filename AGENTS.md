@@ -905,8 +905,8 @@ What was built: the diagnostics, in osmena first and then here. osmena's
 side is `ce967e7` (pushed; its own handoff and README have the recorder,
 the Diagnostics panel, the watchdog, the exit watcher and the pointer's
 holds). This repository's side is seven commits on `main`, `5c624aa` to
-`bd9960f`, the review's fixes after them (`2acc52d` to `5a56d76`, listed
-after `bd9960f`), and then this commit, which only changes the documents:
+`bd9960f`, the review's fixes after them (`2acc52d` to `059a901`, listed
+after `bd9960f`), and commits that only change the documents:
 
 - `5c624aa` the osmena pins move to `ce967e7` (`Cargo.toml`, and the five
   osmena `source` lines of `Cargo.lock`, edited by hand: osmena's
@@ -964,27 +964,40 @@ The review's fixes, after `bd9960f` (each commit says why):
 - `f3cdab2` the source rule takes a method as guarded only when the guard is
   its whole body, and finds a `wrap_*!` with white space before its `!`.
 - `5a56d76` the documents' corrections, and the watcher's comment in `main.rs`.
+- `059a901` a page's `console.warn` and `console.error` are logged at info
+  with the page's level as a word (`page_text_level`, `PageSaid`, `lib.rs`),
+  so the recorder, which keeps every warning and error, takes none of a
+  page's console text; `ci/smoke.html` and `run.py` check all three calls.
 
 **Verified** on 2026-12-03, on the Mac (Apple silicon, macOS 15.5, CEF 156
-at `~/.local/share/cef-156`). The gate below is on the tree at `5a56d76`,
-which is the last commit that changes code (its change is a comment in
-`crates/nautilus/src/main.rs`). The scripted runs were run at `bd9960f`'s
-code, before the review's fixes, and are not re-run since (see Not verified
-since the last code change). The bundle is built with
-`cargo xtask bundle-mac --features test-hooks`, every launch on a scratch
-`--data-dir`:
+at `~/.local/share/cef-156`). The last commit that changes code is
+`059a901` (a page's warnings and errors logged at info). The bundle is built
+with `cargo xtask bundle-mac --features test-hooks`, every launch on a
+scratch `--data-dir`:
 
-- The gate, on this tree: `cargo fmt --all --check` 0;
+- The gate, at `059a901`: `cargo fmt --all --check` 0;
   `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
-  `--all-features` 0; `cargo test --workspace` 0 (nautilus-engine 431 passed,
-  xtask 3 passed), and `--all-features` 0 (445 and 3); nautilus-engine five
-  runs in a row, 431 passed each; `cargo build --workspace` 0; `cargo xtask
-  icons` left `assets/icons` unchanged; `node ci/side-panel/bridge_check.mjs`
-  0; the lock file was restored with `git checkout -- Cargo.lock` after each
-  cargo command.
-- `python3 -I ci/diagnostics/run.py --self-test`: exit 0, 46 PASS, RESULT PASS.
-- The bundle runs that follow were made at `bd9960f`'s code, before the
-  review's fixes above; none of them has been run on `5a56d76`.
+  `--all-features` 0; `cargo test --workspace` (nautilus-engine 432 passed,
+  xtask 3 passed), and `--all-features` (446 and 3). At `5a56d76`, before
+  that commit: nautilus-engine five runs in a row, 431 passed each;
+  `cargo build --workspace` 0; `cargo xtask icons` left `assets/icons`
+  unchanged; `node ci/side-panel/bridge_check.mjs` 0. The lock file was
+  restored with `git checkout -- Cargo.lock` after each cargo command.
+- `python3 -I ci/diagnostics/run.py --self-test`: exit 0, 48 PASS, RESULT PASS.
+- At `059a901`, on a bundle built from it: `ci/diagnostics/run.sh` whole,
+  exit 0 with 81 PASS lines and no FAIL. Each of the four launches that end
+  cleanly had the three lines `ci/smoke.html` writes with `console.log`,
+  `console.warn` and `console.error` on stderr, as `INFO  web_page_text`
+  (the last two with "warning: " and "error: " before them), and a search of
+  every file under each launch's `diagnostics/` found the marker in none.
+  The profile was reopened at 4300 ms; the post-mortem appeared 10.3 s after
+  the kill. Then `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
+  `ci/side-panel/run.sh pump` exit 0; `HOLD=5 ci/side-panel/panel.sh panel`
+  exit 0, 173 checks, ALL PASSED; `python3 ci/side-panel/phase5.py` exit 0,
+  76 checks, all passed.
+- The runs that follow, to the end of this list, were made earlier the same
+  day at `bd9960f`'s code, before the fixes above; their timings are that
+  run's.
 - A plain bundle (no test hooks), smoke launch with `RUST_LOG=warn
   --exit-after 8` on `ci/smoke.html`: exit 0. `<data dir>/Nautilus/diagnostics/`
   held `README.md` and one `run-<stamp>-<pid>.log`; the run log had 36
@@ -1033,13 +1046,9 @@ since the last code change). The bundle is built with
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
 
-**Not verified since the last code change** (`5a56d76`): every scripted run
-below was made at `bd9960f`'s code, so none of them has seen the fixes above.
-In particular, the `run.py` launches have not run the page-console marker
-check, and `RUST_LOG` names `web_page_text` in four scripts that were not
-run since. Not re-run: `ci/diagnostics/run.sh` (all five launches), `python3 -I
-ci/edit-keys/check.py`, `ci/side-panel/panel.sh panel`, and `ci/side-panel/run.sh
-pump`, `phase5.py` and the other side-panel runs.
+**Not run since the fixes** (`059a901`): the plain bundle's smoke launch, and
+the five launches of `ci/diagnostics/run.sh` each alone with their files read
+by hand (the whole run was made, above).
 
 **Not verified**:
 
