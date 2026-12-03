@@ -1082,7 +1082,10 @@ The review's fixes, after `bd9960f` (each commit says why):
 **Verified** on 2026-12-03, on the Mac (Apple silicon, macOS 15.5, CEF 156
 at `~/.local/share/cef-156`). The last commit that changes code is `5bbc00a`
 (the paragraphs on the title fix and on the title decision, below, have
-their own gates). The bundle is built with `cargo xtask bundle-mac
+their own gates). Osmena has two code changes after the `bfcf26e` these runs
+used, the quit lines as one pure function (`quit_lines`) and the recorder's
+refusal of the page-text target below warn (`records`); osmena's unit tests
+hold them, and no scripted run has been made since. The bundle is built with `cargo xtask bundle-mac
 --features test-hooks`, every launch on a scratch `--data-dir`:
 
 - At `5bbc00a`'s code, on a bundle built from it against the local osmena
@@ -1235,7 +1238,9 @@ id" goes under `web_page_text` at debug; `log_rule.rs` names `title` and
 title line was named at `delegate.rs` and restored) and `b051bbc` (the judge of
 the wedge launch's saved report, and `--self-test` for it). No script read the
 engine's title line; the CI smoke step reads osmena's quit line, whose ordinary
-title is unchanged. Gate at `b051bbc`: `cargo fmt --all --check` 0; `cargo clippy
+title was unchanged at `b051bbc`, and since the title decision below it finds
+the quoted title on osmena's titles line, the second quit line, in the same
+stderr (see the paragraph on the title decision). Gate at `b051bbc`: `cargo fmt --all --check` 0; `cargo clippy
 --workspace --all-targets -- -D warnings` 0, and with `--all-features` 0;
 `cargo test --workspace` (nautilus-engine 459 passed, xtask 3), and
 `--all-features` (473 and 3); `cargo test -p nautilus-engine` five runs, 459
@@ -1364,11 +1369,13 @@ title text.
   helper, which the source rule and `logged_url`'s tests cover, not a run.
 - osmena findings, reported and not changed: (1) `page_address` keeps the path
   of an address, so a `mailto:` recipient or a `tel:` number a page wrote is
-  kept; the engine reduces those itself (`logged_url`). (2) `diagnostics::scrub`
-  acts only on `://`, so a `data:`, `javascript:` or `mailto:` text in a
-  summary passes whole into the incident report (`osmena-shell` `app.rs`,
-  `trouble`); the engine's messages carry no such address today, but osmena's
-  report does not guard one.
+  kept; the engine reduces those itself (`logged_url`). (2) At the pin
+  `ce967e7`, `diagnostics::scrub` acts only on `://`, so a `data:`,
+  `javascript:`, `mailto:` or `tel:` text in a summary passes whole into the
+  incident report (`osmena-shell` `app.rs`, `trouble`). From the osmena
+  revision past `ce967e7`, `scrub` cuts `data:` and `javascript:` text to their
+  scheme; a `mailto:` or `tel:` text in a summary still passes. The engine's
+  messages carry no such address today.
 
 When the owner reports a freeze or a dead mouse, read the newest file in
 `~/Library/Application Support/Nautilus/diagnostics/` first (a browser run with

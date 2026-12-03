@@ -917,8 +917,10 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   its location without query or fragment. No title text is recorded anywhere
   in the diagnostics files: the engine's lines and osmena's snapshot, run log
   and reports hold a tab's title as its length in characters (`tab <id>
-  <address> (title: <n> characters)`), and the text goes under `web_page_text`
-  at debug. That holds at the osmena revision that records lengths; the pin
+  <address> (title: <n> characters)`). The text goes under `web_page_text`: in
+  the engine's own title line at debug, and in osmena's quit titles line at
+  info, which stderr shows and the recorder never takes. That holds at the
+  osmena revision that records lengths; the pin
   `ce967e7` still records a title as written, so the osmena pin must move
   before any push. A source rule
   (`crates/nautilus-engine/src/log_rule.rs`) checks the engine's log lines
