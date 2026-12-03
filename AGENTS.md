@@ -890,9 +890,8 @@ Ninja on `PATH`:
     only, and the text goes under `web_page_text` at debug (`on_title_change`,
     the bridge's targetInfo line). osmena's snapshot, run log and reports hold
     a tab's title as its length, in osmena's convention "The recorder is the
-    shell's", from the osmena revision that has the change. The pins are still
-    `ce967e7`, which records a title as written: the osmena pins move before
-    any push.
+    shell's", from the osmena revision the pins name, `a98be7b`, which has
+    the change.
   - a download's suggested name or its `Content-Disposition`. The run log
     names the download's address (`logged_address`) and its MIME type when
     `mime_token` takes it as a plain `type/subtype`, else `(unknown type)`.
@@ -986,15 +985,20 @@ The owner's report: the mouse stops working in a window, and only a
 relaunch cures it; other freezes leave no trace of what happened.
 
 What was built: the diagnostics, in osmena first and then here. osmena's
-side is `ce967e7` (pushed; its own handoff and README have the recorder,
-the Diagnostics panel, the watchdog, the exit watcher and the pointer's
-holds). This repository's side is seven commits on `main`, `5c624aa` to
-`bd9960f`, the review's fixes after them (`2acc52d` to `059a901`, listed
-after `bd9960f`), and commits that only change the documents:
+side is `a98be7b` (pushed, CI green on macos-15 and windows-2025; its own
+handoff and README have the recorder, the Diagnostics panel, the watchdog,
+the exit watcher, the pointer's holds and the title rule). This
+repository's side is seven commits on `main`, `5c624aa` to `bd9960f`, the
+review's fixes after them (`2acc52d` to `059a901`, listed after `bd9960f`),
+`06fba4f` (below), and commits that only change the documents:
 
 - `5c624aa` the osmena pins move to `ce967e7` (`Cargo.toml`, and the five
   osmena `source` lines of `Cargo.lock`, edited by hand: osmena's
   dependency lists did not change between the two revisions).
+- `06fba4f` the osmena pins move to `a98be7b` (`Cargo.toml`, and the five
+  osmena `source` lines of `Cargo.lock`, edited by hand, the same way: the
+  manifests did not change between the two revisions). The pins name the
+  revision that records no title text.
 - `944001f` `crates/nautilus/src/main.rs` and `crates/nautilus/Cargo.toml`
   (the `test-hooks` feature forwards to `osmena-shell/test-hooks`):
   `watch_if_asked` first, then
@@ -1094,8 +1098,8 @@ with `cargo xtask bundle-mac --features test-hooks`, every launch on a
 scratch `--data-dir`:
 
 - At `5bbc00a`'s code, on a bundle built from it against the local osmena
-  checkout at `bfcf26e` (seven commits past the pinned `ce967e7`; it records
-  no title text): `ci/diagnostics/run.sh` whole, exit 0 with 91 PASS lines
+  checkout at `bfcf26e` (seven commits past `ce967e7`, the pin at the time;
+  it records no title text): `ci/diagnostics/run.sh` whole, exit 0 with 91 PASS lines
   and no FAIL. The snapshot and the wedge launch's saved report have `tab 1
   file:///…/ci/smoke.html (title: 19 characters)` and `tab 2 data: (title: 47
   characters)`; the report's list of the system's windows shows the browser
@@ -1113,8 +1117,8 @@ scratch `--data-dir`:
   ci/side-panel/panel.sh panel` exit 0, 173 checks, ALL PASSED; `python3
   ci/side-panel/phase5.py` exit 0, 76 checks, all passed.
 - Earlier the same day, at `b051bbc`'s code, on a bundle built from it against the local osmena
-  checkout at `c8d09ef` (three commits past the pinned `ce967e7`: the title
-  rule and the `scrub` cut): `ci/diagnostics/run.sh` whole, exit 0 with 87
+  checkout at `c8d09ef` (three commits past `ce967e7`, the pin at the time:
+  the title rule and the `scrub` cut): `ci/diagnostics/run.sh` whole, exit 0 with 87
   PASS lines and no FAIL. Every launch started with two tabs,
   `ci/smoke.html` with a marker in its query and a `data:` page holding a
   second marker. The run log has `load started at file:///…/ci/smoke.html`
@@ -1207,6 +1211,16 @@ scratch `--data-dir`:
 - `ci/side-panel/run.sh pump` exit 0; `HOLD=5 ci/side-panel/panel.sh panel`
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
+- The gate at `06fba4f`, which moved the pins to `a98be7b`: the local osmena
+  checkout is that same commit (its tree clean but for an untracked plan
+  directory), so this is a build of the pinned code. `cargo fmt --all --check`
+  0; `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
+  `--all-features` 0; `cargo test --workspace` (nautilus-engine 462 passed,
+  xtask 3), and `--all-features` (476 and 3); `cargo build --workspace` 0;
+  `cargo xtask icons` 0, with `assets/icons` unchanged; `python3 -I
+  ci/diagnostics/run.py --self-test` exit 0 with `RESULT PASS`;
+  `node ci/side-panel/bridge_check.mjs` 0. No browser or bundle was launched
+  for it, and no scripted run was made.
 
 **No title text, by the owner's decision** (2026-12-03, after `b051bbc`):
 no title text is recorded in any diagnostics file. osmena's snapshot, run
@@ -1216,16 +1230,15 @@ is not a browser's as its title's length; osmena's quit line names each tab by
 id, address and title length, and its titles go on a second line under
 `web_page_text`, which stderr shows and the recorder never takes. That change
 is osmena's: `TabFacts::title_length`, `WindowTitle`, `PAGE_TEXT_TARGET`, and
-the address rule removed, committed on osmena's `main` above `5eb26ae` and not
-pushed. Here, `ci/diagnostics/run.py` now judges the saved report's data: tab
+the address rule removed, committed on osmena's `main` above `5eb26ae` and
+pushed with the rest at `a98be7b`. Here, `ci/diagnostics/run.py` now judges the saved report's data: tab
 by its title's length, with no quoted title on any tab line; each clean launch
 needs the titles line on stderr, naming the smoke page's title; and that title
 is a fourth marker, in no file of any launch's diagnostics folder. `log_rule.rs`
 names the convention, not a heading that does not exist. The CI smoke step
 needs no change: it reads the captured stderr at the default filter, and
-`ci.yml` sets no `RUST_LOG`, so the titles line serves it. The pins are still
-`ce967e7`, which records a title as written: the osmena pins move, to the
-osmena revision that has the change, before any push. Gate: `cargo fmt --all
+`ci.yml` sets no `RUST_LOG`, so the titles line serves it. The pins moved to
+`a98be7b`, the osmena revision that has the change, in `06fba4f`. Gate: `cargo fmt --all
 --check` 0; `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
 `--all-features` 0; `cargo test --workspace` (nautilus-engine 462 passed, xtask
 3), and `--all-features` (476 and 3); `cargo build --workspace` 0;
@@ -1257,10 +1270,15 @@ runs on this code are the first item under Verified.
 **Not run since** `5bbc00a`: the plain bundle's smoke launch (`RUST_LOG=warn
 --exit-after 8` on `ci/smoke.html`); the five launches of
 `ci/diagnostics/run.sh` each alone; and the packaged smoke test in CI, which
-reads the smoke page's title from the captured stderr. No scripted run has
-been made against an osmena that this repository pins: the pins are
-`ce967e7`, and the runs above used the local checkout, which records no
-title text.
+reads the smoke page's title from the captured stderr. The last
+`ci/diagnostics/run.sh` (against `8294c24`) was of the code the pins name:
+`a98be7b` differs from `8294c24` only in the documents (its `CLAUDE.md` and
+`AGENTS.md`). No scripted run has been made since the pin commit `06fba4f`
+itself, which builds the same code. The other four scripted runs (`edit-keys`,
+`side-panel` pump, `panel.sh panel`, `phase5.py`) were last made against
+`bfcf26e`, which lacks the two osmena code commits after it: `3dbf47b`, the
+quit lines as one tested function, and `a219247`, the recorder's refusal of
+the page-text target below warn.
 
 **Not verified**:
 
@@ -1280,7 +1298,8 @@ title text.
 - The other scripted runs: `ci/side-panel/panel.sh groups` and `behavior`,
   `phase5.py`, `run.sh spike`, `reload`, `zombie`, `stop`, `idle` and `broken`.
 - The lock file's consistency: `cargo metadata --locked` outside the local
-  patch table was not run; this repository's CI, on a push, is the first check.
+  patch table was not run, for the pin move at `06fba4f` or the one at
+  `5c624aa`; this repository's CI, on a push, is the first check.
 - Windows: nothing of the diagnostics was built or run there, and osmena has no hang
   stacks, system buttons or system windows there.
 - Whether an engine that opens a page's context menu on mouse-down (Chromium
@@ -1290,10 +1309,6 @@ title text.
 
 **Known and left**:
 
-- The pins. Until osmena's change is pushed and the pins move, `ce967e7`
-  records a tab's title as written in the snapshot, the run log and the
-  reports. The scripted runs before the title decision used the local osmena
-  checkout, not the pins. The osmena pins move before any push.
 - A page's `console.warn` and `console.error` are logged at info, with the
   page's level as a word ("warning: ", "error: "), because osmena's recorder
   takes every record at warn and error level whatever its target (`records`,
@@ -1342,8 +1357,8 @@ title text.
   post-mortem's "When" is the time of the run log's last line (310 ms after
   start), not of the death.
 - `reset_input` does not touch media requests or the unresponsive callback.
-- The lock file: `Cargo.lock` was moved to `ce967e7` by editing its five osmena
-  `source` lines by hand, as above; see Not verified.
+- The lock file: `Cargo.lock` was moved to `a98be7b` by editing its five osmena
+  `source` lines by hand, as above (`06fba4f`); see Not verified.
 - The source rule (`log_rule.rs`) cannot see what the convention "What a page
   wrote is never recorded" lists as blind: a value named to hide what it holds,
   a `let` before the call, a format built by a macro, a helper that logs
@@ -1375,12 +1390,10 @@ title text.
 - osmena findings, reported and not changed: (1) `page_address` keeps the path
   of an address, so a `mailto:` recipient or a `tel:` number a page wrote is
   kept; the engine reduces those itself (`logged_url`). (2) At the pin
-  `ce967e7`, `diagnostics::scrub` acts only on `://`, so a `data:`,
-  `javascript:`, `mailto:` or `tel:` text in a summary passes whole into the
-  incident report (`osmena-shell` `app.rs`, `trouble`). From the osmena
-  revision past `ce967e7`, `scrub` cuts `data:` and `javascript:` text to their
-  scheme; a `mailto:` or `tel:` text in a summary still passes. The engine's
-  messages carry no such address today.
+  `a98be7b`, `diagnostics::scrub` cuts `data:` and `javascript:` text to its
+  scheme (`osmena-shell` `app.rs`, `trouble`), and it does so in linear time;
+  a `mailto:` or `tel:` text in a summary still passes whole into the incident
+  report. The engine's messages carry no such address today.
 
 When the owner reports a freeze or a dead mouse, read the newest file in
 `~/Library/Application Support/Nautilus/diagnostics/` first (a browser run with

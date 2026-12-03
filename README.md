@@ -920,9 +920,7 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   <address> (title: <n> characters)`). The text goes under `web_page_text`: in
   the engine's own title line at debug, and in osmena's quit titles line at
   info, which stderr shows and the recorder never takes. That holds at the
-  osmena revision that records lengths; the pin
-  `ce967e7` still records a title as written, so the osmena pin must move
-  before any push. A source rule
+  pinned osmena revision, `a98be7b`, which records lengths. A source rule
   (`crates/nautilus-engine/src/log_rule.rs`) checks the engine's log lines
   when the tests run. It cannot see a value named to hide what it holds, a
   value bound before its log line unless its name says what it is, or a

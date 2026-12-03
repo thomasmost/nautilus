@@ -163,9 +163,8 @@ has no releases yet; `Unreleased` holds everything on `main`.
   and no address beyond its location without its query or fragment; a
   `data:` or `mailto:` address is kept by its scheme alone. No title text is
   recorded: the engine's lines hold a tab's title's length, and osmena's
-  snapshot, run log and reports hold the length too, from the osmena revision
-  that records lengths (the pin `ce967e7` still records a title as written,
-  so the pin moves before this is released).
+  snapshot, run log and reports hold the length too, at the osmena revision
+  the pins name, `a98be7b`, which records lengths.
 
 ### Fixed
 
@@ -183,7 +182,7 @@ has no releases yet; `Unreleased` holds everything on `main`.
   Shift+Opt+Cmd+D (Ctrl+Shift+Alt+D on Windows) opens a Diagnostics
   panel that works without the pointer: it shows what the window holds
   and why, runs a pointer test, saves or copies a report, and resets
-  input (osmena ce967e7).
+  input (osmena a98be7b).
 - A page that has stopped answering says so: when Chromium reports that
   a tab's page is not responding, a "not responding" bar shows over the
   tab, with Wait and Stop.
