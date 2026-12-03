@@ -179,7 +179,7 @@ Ninja on `PATH`:
   tee in front of it; it is never `init`ed. On macOS the helper processes
   run `nautilus-helper` instead, from the app bundle.
 - **A handler runs under the guard.** Every method of every `wrap_*!`
-  invocation begins with `crate::guard::run("<Struct>::<method>", || { … })`,
+  invocation has as its whole body one call, `crate::guard::run("<Struct>::<method>", || { … })`,
   or with `crate::guard::run_or` and its own safe answer where the default
   is wrong: `ManagerWindowDelegate::can_close` and `::is_frameless` (1), the
   macOS `TabKeyboardHandler::on_key_event` (1, so the menu bar is not

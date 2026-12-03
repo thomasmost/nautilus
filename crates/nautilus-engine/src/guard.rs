@@ -13,8 +13,8 @@
 //! rebuilds a view's state from Chromium.
 //!
 //! The rule is held by a test below that reads the crate's sources:
-//! every method inside a `wrap_*!` invocation begins with
-//! `crate::guard::run(` or `crate::guard::run_or(`.
+//! every method inside a `wrap_*!` invocation has, as its whole body, one
+//! call of `crate::guard::run(` or `crate::guard::run_or(`.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -329,10 +329,16 @@ mod source_rule {
                 continue;
             }
             let name_end = start + code[start..].iter().take_while(|b| is_ident(**b)).count();
-            if code.get(name_end) != Some(&b'!') {
+            // White space may stand between the name and the `!`.
+            let bang = name_end
+                + code[name_end..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_whitespace())
+                    .count();
+            if code.get(bang) != Some(&b'!') {
                 continue;
             }
-            let Some(open) = text[name_end..].find('{').map(|n| name_end + n) else {
+            let Some(open) = text[bang..].find('{').map(|n| bang + n) else {
                 continue;
             };
             let close = closing(code, open);
@@ -357,9 +363,7 @@ mod source_rule {
                     let params_end = closing(code, params);
                     let fn_open = params_end + text[params_end..].find('{').expect("a body");
                     let fn_close = closing(code, fn_open);
-                    let guarded = text[fn_open + 1..fn_close]
-                        .trim_start()
-                        .starts_with("crate::guard::run");
+                    let guarded = is_guarded(code, fn_open, fn_close);
                     methods.push(Method { name, guarded });
                     method_from = fn_close + 1;
                 }
@@ -368,6 +372,30 @@ mod source_rule {
             at = close;
         }
         methods
+    }
+
+    /// Whether the body of a method, between the braces at `open` and
+    /// `close` (`code` as `code_only` blanked it), is one guard call: it
+    /// begins with `crate::guard::run(` or `crate::guard::run_or(` after
+    /// white space, and from that call's matching `)` to the closing brace
+    /// there is only white space. A statement after the call (a `;` and
+    /// anything more) and a longer name (`crate::guard::running(`) do not
+    /// make it guarded.
+    fn is_guarded(code: &[u8], open: usize, close: usize) -> bool {
+        const RUN: &[u8] = b"crate::guard::run(";
+        const RUN_OR: &[u8] = b"crate::guard::run_or(";
+        let body = &code[open + 1..close];
+        let start = body.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let call = &body[start..];
+        let paren = if call.starts_with(RUN) {
+            RUN.len() - 1
+        } else if call.starts_with(RUN_OR) {
+            RUN_OR.len() - 1
+        } else {
+            return false;
+        };
+        let end = closing(code, open + 1 + start + paren);
+        code[end + 1..close].iter().all(|b| b.is_ascii_whitespace())
     }
 
     fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
@@ -432,6 +460,39 @@ mod source_rule {
     }
 
     #[test]
+    fn a_method_is_guarded_only_when_the_guard_is_its_whole_body() {
+        let source = r##"
+            wrap_window_delegate ! {
+                struct Spaced;
+                impl WindowDelegate {
+                    fn only(&self) { crate::guard::run("Spaced::only", || {}) }
+                    fn after(&self) { crate::guard::run("Spaced::after", || {}); risky(); }
+                    fn prefix(&self) { crate::guard::running() }
+                    fn spaced(&self) -> i32 { crate::guard::run_or("Spaced::spaced", 1, || 1) }
+                    fn semicolon(&self) { crate::guard::run("Spaced::semicolon", || {}); }
+                    fn leading(&self) { risky(); crate::guard::run("Spaced::leading", || {}) }
+                }
+            }
+        "##;
+        let methods = handler_methods(source);
+        let seen: Vec<(&str, bool)> = methods
+            .iter()
+            .map(|m| (m.name.as_str(), m.guarded))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("only", true),
+                ("after", false),
+                ("prefix", false),
+                ("spaced", true),
+                ("semicolon", false),
+                ("leading", false),
+            ]
+        );
+    }
+
+    #[test]
     fn every_handler_method_runs_under_the_guard() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
@@ -469,8 +530,10 @@ mod source_rule {
             with_handlers, expected,
             "the files with `wrap_*!` handlers changed: guard the new one's methods and list it in HANDLER_FILES"
         );
+        // A floor: the sources have 117 handler methods. A new handler method
+        // raises it, so the count cannot fall by a handler's silent loss.
         assert!(
-            total >= 115,
+            total >= 117,
             "only {total} handler methods found: the reader has lost its way"
         );
         assert!(
