@@ -37,13 +37,18 @@
 
 use std::path::{Path, PathBuf};
 
-/// The words of a value's name that say it is an address.
-const ADDRESS_WORDS: [&str; 10] = [
+/// The words of a value's name that say it is an address. A page's title
+/// is here too: it is text the page wrote, and osmena's snapshot records
+/// one only under its own rule, so the engine's lines do not print it.
+const ADDRESS_WORDS: [&str; 11] = [
     "url", "uri", "href", "address", "origin", "link", "location", "source", "target", "page",
+    "title",
 ];
 
-/// The endings of a name that say it is an address.
-const ADDRESS_SUFFIXES: [&str; 6] = ["_url", "_uri", "_href", "_address", "_origin", "_link"];
+/// The endings of a name that say it is an address (or a page's title).
+const ADDRESS_SUFFIXES: [&str; 7] = [
+    "_url", "_uri", "_href", "_address", "_origin", "_link", "_title",
+];
 
 /// The names of values of a page or an extension, which `{:?}` would print
 /// with the addresses, titles and free text they carry.
@@ -142,6 +147,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "nautilus-engine/src/extensions.rs",
         "source.display()",
         "a file path: the extension folder the user chose to load",
+    ),
+    (
+        "nautilus-engine/src/delegate.rs",
+        "title.chars().count()",
+        "a count of the characters of a page's title, which is no text: the title itself goes under `web_page_text`",
     ),
     (
         "nautilus-engine/src/extensions.rs",
@@ -508,6 +518,27 @@ mod tests {
         assert_eq!(
             reasons(r#"log::error!("x {}", request.url());"#),
             ["address"]
+        );
+    }
+
+    #[test]
+    fn a_title_printed_unchecked_is_caught_at_every_level() {
+        assert_eq!(
+            reasons(r#"log::debug!("tab {}: title {title:?}", id);"#),
+            ["address"]
+        );
+        assert_eq!(reasons(r#"log::info!("title {}", title);"#), ["address"]);
+        assert_eq!(
+            reasons(r#"log::warn!("{:?}", self.tab_title);"#),
+            ["address"]
+        );
+    }
+
+    #[test]
+    fn a_title_under_the_page_text_target_is_not_checked() {
+        assert!(
+            reasons(r#"log::debug!(target: PAGE_TEXT_TARGET, "tab {}: title {title:?}", id);"#)
+                .is_empty()
         );
     }
 

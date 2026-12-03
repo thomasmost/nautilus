@@ -485,7 +485,9 @@ impl Bridge {
             }
             None => {
                 log::warn!("bridge: {tab:?} gave no target id");
-                log::info!(
+                // The answer is the tab's title and address as Chromium
+                // reports them: page text, under its own target.
+                log::debug!(
                     target: crate::PAGE_TEXT_TARGET,
                     "bridge: {tab:?} gave no target id: {parsed}"
                 );

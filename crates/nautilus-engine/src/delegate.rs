@@ -1826,7 +1826,18 @@ wrap_display_handler! {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             crate::guard::run("TabDisplayHandler::on_title_change", || {
                 let title = title.map(CefString::to_string).unwrap_or_default();
-                log::debug!("tab {}: title {title:?}", self.view.label());
+                // The title's text is a page's: it goes under `web_page_text`,
+                // and the recorded line only says how long it is.
+                log::debug!(
+                    "tab {}: title changed ({} characters)",
+                    self.view.label(),
+                    title.chars().count()
+                );
+                log::debug!(
+                    target: crate::PAGE_TEXT_TARGET,
+                    "tab {}: title {title:?}",
+                    self.view.label()
+                );
                 self.view.report(move |tab| EngineEvent::TitleChanged {
                     tab,
                     title,
