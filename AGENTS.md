@@ -1084,9 +1084,14 @@ at `~/.local/share/cef-156`). The last commit that changes code is `5bbc00a`
 (the paragraphs on the title fix and on the title decision, below, have
 their own gates). Osmena has two code changes after the `bfcf26e` these runs
 used, the quit lines as one pure function (`quit_lines`) and the recorder's
-refusal of the page-text target below warn (`records`); osmena's unit tests
-hold them, and no scripted run has been made since. The bundle is built with `cargo xtask bundle-mac
---features test-hooks`, every launch on a scratch `--data-dir`:
+refusal of the page-text target below warn (`records`). After them
+`ci/diagnostics/run.sh` was run whole once more, on a bundle built against
+the local osmena checkout at `8294c24`: exit 0, 91 PASS lines and no FAIL,
+both quit lines on stderr in their forms, none of the four markers in any
+file under any launch's `diagnostics/`, and no `web_page_text` line in any
+run log; the other four scripted runs were not repeated. The bundle is built
+with `cargo xtask bundle-mac --features test-hooks`, every launch on a
+scratch `--data-dir`:
 
 - At `5bbc00a`'s code, on a bundle built from it against the local osmena
   checkout at `bfcf26e` (seven commits past the pinned `ce967e7`; it records
