@@ -192,6 +192,42 @@ impl Runtime {
     }
 }
 
+/// The process is inside `do_message_loop_work` for as long as this
+/// lives. The flag is the process's, so a spin that unwinds (a panic
+/// the shell contains at the profile's boundary) must put it back, or
+/// no profile would ever pump again.
+struct Spinning<'a> {
+    flag: &'a Cell<bool>,
+    restore: bool,
+}
+
+impl<'a> Spinning<'a> {
+    /// Begin a spin, unless one is running (its callbacks may ask for
+    /// another; that request is served on the next call).
+    fn begin(flag: &'a Cell<bool>) -> Option<Spinning<'a>> {
+        if flag.replace(true) {
+            return None;
+        }
+        Some(Spinning {
+            flag,
+            restore: false,
+        })
+    }
+
+    /// Pump from wherever this is called, inside a spin or not, and
+    /// leave the flag as it was found (`Shared::context_at`).
+    fn nested(flag: &'a Cell<bool>) -> Spinning<'a> {
+        let restore = flag.replace(true);
+        Spinning { flag, restore }
+    }
+}
+
+impl Drop for Spinning<'_> {
+    fn drop(&mut self) {
+        self.flag.set(self.restore);
+    }
+}
+
 /// What every engine of the process shares: CEF itself, its message
 /// pump, and the list of open profiles. Dropping the last reference
 /// shuts CEF down.
@@ -284,13 +320,14 @@ impl Shared {
             })?;
         // Chromium loads the profile on its message loop, and a browser
         // cannot be created in it before that.
-        let was_spinning = self.spinning.replace(true);
-        let deadline = Instant::now() + CONTEXT_PATIENCE;
-        while !ready.get() && Instant::now() < deadline {
-            cef::do_message_loop_work();
-            std::thread::sleep(Duration::from_millis(2));
+        {
+            let _spinning = Spinning::nested(&self.spinning);
+            let deadline = Instant::now() + CONTEXT_PATIENCE;
+            while !ready.get() && Instant::now() < deadline {
+                cef::do_message_loop_work();
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
-        self.spinning.set(was_spinning);
         if !ready.get() {
             return Err(EngineError(format!(
                 "Chromium did not load the profile at {} in {} s",
@@ -505,9 +542,9 @@ impl osmena_engine::Engine for Engine {
     /// Run the work CEF has queued for the main thread: it delivers the
     /// handler callbacks (which become [`EngineEvent`]s) and paints.
     fn spin(&self) {
-        if self.shared.spinning.replace(true) {
+        let Some(_spinning) = Spinning::begin(&self.shared.spinning) else {
             return;
-        }
+        };
         // Store downloads unpacked on worker threads are loaded here, on
         // the UI thread.
         self.extensions.poll_unpacked();
@@ -523,7 +560,6 @@ impl osmena_engine::Engine for Engine {
         // Strips held for a tab's id, and answers held for a strip.
         self.extensions.tick_bridge();
         self.shared.pump.after_spin(started.elapsed());
-        self.shared.spinning.set(false);
     }
 
     fn drain_events(&self) -> Vec<EngineEvent> {
@@ -714,6 +750,10 @@ struct PumpScheduler {
     started: AtomicBool,
     interval: Option<Duration>,
     stats: PumpStats,
+    /// When the last spin ended, in every build (the counters of
+    /// `PumpStats` exist only for scripted runs): what the engine says
+    /// of itself when the shell takes a snapshot.
+    last_spin: Mutex<Option<Instant>>,
 }
 
 /// The longest the pump goes without running CEF's work, when the
@@ -897,6 +937,7 @@ impl PumpScheduler {
             started: AtomicBool::new(false),
             interval,
             stats: PumpStats::new(),
+            last_spin: Mutex::new(None),
         }
     }
 
@@ -905,11 +946,33 @@ impl PumpScheduler {
         self.waker.wake();
     }
 
+    /// How long ago the last spin ended; `None` before the first.
+    #[allow(dead_code)]
+    fn since_spin(&self) -> Option<Duration> {
+        self.last_spin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .map(|at| at.elapsed())
+    }
+
+    /// Whether a wake of the event loop is scheduled.
+    #[allow(dead_code)]
+    fn pending(&self) -> bool {
+        self.deadline
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
     /// A spin ended after `took`. With the fallback on, the timer is
     /// armed at the interval when nothing else is pending: CEF does not
     /// promise to ask for every piece of work.
     fn after_spin(&self, took: Duration) {
         self.stats.spin_ended(took);
+        *self
+            .last_spin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
         let mut deadline = self
             .deadline
             .lock()
@@ -1343,13 +1406,82 @@ wrap_display_handler! {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    use osmena_engine::Waker;
 
     #[cfg(feature = "test-hooks")]
     use super::pump_interval;
-    use super::{armed_after_spin, data_to_adopt, merged_list, next_deadline};
+    use super::{
+        PumpScheduler, Spinning, armed_after_spin, data_to_adopt, merged_list, next_deadline,
+    };
 
     const TICK: Option<Duration> = Some(Duration::from_millis(33));
+
+    #[test]
+    fn a_panic_inside_a_spin_leaves_the_next_spin_free_to_pump() {
+        let spinning = Cell::new(false);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _spin = Spinning::begin(&spinning).expect("no spin is running");
+            assert!(spinning.get());
+            panic!("a poll failed");
+        }));
+        assert!(outcome.is_err());
+        assert!(
+            !spinning.get(),
+            "the flag is put back when the spin unwinds"
+        );
+        assert!(Spinning::begin(&spinning).is_some(), "the next spin pumps");
+    }
+
+    #[test]
+    fn a_spin_asked_for_inside_a_spin_is_refused_and_changes_nothing() {
+        let spinning = Cell::new(false);
+        let outer = Spinning::begin(&spinning).expect("no spin is running");
+        assert!(Spinning::begin(&spinning).is_none());
+        assert!(
+            spinning.get(),
+            "the refused spin left the flag to its owner"
+        );
+        drop(outer);
+        assert!(!spinning.get());
+    }
+
+    #[test]
+    fn a_pump_inside_a_spin_hands_the_flag_back_as_it_found_it() {
+        let spinning = Cell::new(true);
+        {
+            let _nested = Spinning::nested(&spinning);
+            assert!(spinning.get());
+        }
+        assert!(
+            spinning.get(),
+            "context_at inside a spin leaves the spin's flag set"
+        );
+        spinning.set(false);
+        {
+            let _nested = Spinning::nested(&spinning);
+            assert!(spinning.get());
+        }
+        assert!(!spinning.get());
+    }
+
+    struct NoWake;
+
+    impl Waker for NoWake {
+        fn wake(&self) {}
+    }
+
+    #[test]
+    fn the_pump_remembers_when_its_last_spin_ended() {
+        let pump = PumpScheduler::new(Arc::new(NoWake));
+        assert!(pump.since_spin().is_none(), "no spin has ended yet");
+        pump.after_spin(Duration::from_millis(1));
+        let age = pump.since_spin().expect("a spin has ended");
+        assert!(age < Duration::from_secs(5), "the spin that ended just now");
+    }
 
     #[test]
     fn a_feature_list_is_added_to_and_what_is_there_stays() {
