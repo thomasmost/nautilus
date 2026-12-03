@@ -489,6 +489,20 @@ class Launch:
               "; ".join(command for _, command in left))
 
 
+# The snapshot's line for the data: tab (`tab <id> <title> <address>`, the
+# title as osmena's `recorded_title` gives it, the address as `page_address`
+# reduces it, which for a data: address is its scheme alone).
+DATA_TAB_LINE = re.compile(r'^\s*tab \d+ "\((?:untitled|an address)\)" data:\s*$', re.MULTILINE)
+
+
+def data_tab_problems(report):
+    """What is wrong with a report's line for the data: tab, or nothing: the
+    title is a placeholder, never the page's text, and the address is data:."""
+    if DATA_TAB_LINE.search(report):
+        return []
+    return ["no tab is recorded as a data: page with the title (untitled) or (an address)"]
+
+
 def wedge(work):
     launch = Launch(work, "wedge", "wedge@4,show@8,save@10", 18)
     status = launch.wait()
@@ -512,6 +526,10 @@ def wedge(work):
               "no bullet of 'Earlier in this run' names input-wedge")
         check("wedge: the listed incident has its button, side and view",
               any(names_the_wedge(line) for line in listed), "\n".join(listed))
+        report = read(saved[0])
+        problems = data_tab_problems(report)
+        check("wedge: the saved report records the data: tab with a placeholder title and address data:",
+              not problems, "; ".join(problems))
 
 
 def panic(work):
@@ -718,6 +736,14 @@ def self_test():
            len(page_text_problems(sample_log, marked.replace(PAGE_MARKER + " error", "x"), [])), 1)
     expect("a page's error line in the run log is a problem",
            len(page_text_problems(sample_log + PAGE_MARKER + " error\n", marked, [])), 1)
+    expect("a data: tab recorded as untitled with address data: is clean",
+           data_tab_problems('  tab 2 "(untitled)" data:\n'), [])
+    expect("a data: tab recorded as an address-like title is clean",
+           data_tab_problems('tab 3 "(an address)" data:\n'), [])
+    expect("a data: tab whose title is its content is a problem",
+           len(data_tab_problems('tab 2 "data:text/html,<p>x</p>" data:\n')), 1)
+    expect("a report with no data: tab is a problem",
+           len(data_tab_problems('tab 1 "Smoke" file:///x/smoke.html\n')), 1)
     expect("the page's marker on stderr only is clean",
            page_text_problems(sample_log, marked, [("run-x.log", sample_log)]), [])
     expect("a page's marker in the run log is a problem",
