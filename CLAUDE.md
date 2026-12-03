@@ -1065,12 +1065,31 @@ The review's fixes, after `bd9960f` (each commit says why):
   not changed; see Known and left).
 
 **Verified** on 2026-12-03, on the Mac (Apple silicon, macOS 15.5, CEF 156
-at `~/.local/share/cef-156`). The gate below was run at `c7e132b`, the last
-commit that changes code. The scripted runs below were made at `059a901`,
-before the commits above: they are not runs of this code (see "Not run
-since"). The bundle is built with `cargo xtask bundle-mac --features
-test-hooks`, every launch on a scratch `--data-dir`:
+at `~/.local/share/cef-156`). The last commit that changes code is `b051bbc`
+(the title fix, below, has its own gate). The bundle is built with `cargo
+xtask bundle-mac --features test-hooks`, every launch on a scratch
+`--data-dir`:
 
+- At `b051bbc`'s code, on a bundle built from it against the local osmena
+  checkout at `c8d09ef` (three commits past the pinned `ce967e7`: the title
+  rule and the `scrub` cut): `ci/diagnostics/run.sh` whole, exit 0 with 87
+  PASS lines and no FAIL. Every launch started with two tabs,
+  `ci/smoke.html` with a marker in its query and a `data:` page holding a
+  second marker. The run log has `load started at file:///…/ci/smoke.html`
+  and `load started at data:`; the engine's title lines read `title changed
+  (19 characters)` and `(47 characters)`; the snapshot and the wedge launch's
+  saved report have `tab 2 "(untitled)" data:`; the quit line reads
+  `"Nautilus smoke test" at file:///…/ci/smoke.html, "(untitled)" at data:`;
+  and a search of every file under each launch's `diagnostics/`, the killed
+  launch's post-mortem included, found none of the three markers (the
+  query's, the `data:` page's, the console's). The same run at `5aa92bf`
+  against osmena `ce967e7`, before the title fix, exited 1: the `data:`
+  page's marker was in every run log and report through its title. The
+  profile was reopened at 4325 ms; the post-mortem appeared 10.3 s after the
+  kill. Then `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
+  `ci/side-panel/run.sh pump` exit 0, all checks passed; `HOLD=5
+  ci/side-panel/panel.sh panel` exit 0, 173 checks, ALL PASSED; `python3
+  ci/side-panel/phase5.py` exit 0, 76 checks, all passed.
 - The gate, at `c7e132b`: `cargo fmt --all --check` 0;
   `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
   `--all-features` 0; `cargo test --workspace` (nautilus-engine 457 passed,
@@ -1146,8 +1165,8 @@ test-hooks`, every launch on a scratch `--data-dir`:
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
 
-**The title fix** (after `c7e132b`, the same day, from the owner's scripted
-run: a `data:` page's whole content reached every run log and report through
+**The title fix** (after `c7e132b`, the same day, from a scripted run of
+`ci/diagnostics/run.sh`: a `data:` page's whole content reached every run log and report through
 the engine's title line, and osmena's snapshot and quit line). The commits:
 `7bbc21d` (the engine's title line prints the title's length; the title goes
 under `web_page_text` at debug; the DevTools targetInfo JSON of "gave no target
@@ -1169,18 +1188,14 @@ any push. Gate at `b051bbc`: `cargo fmt --all --check` 0; `cargo clippy
 each; `cargo build --workspace` 0; `python3 -I ci/diagnostics/run.py
 --self-test` exit 0 with `RESULT PASS`; `py_compile` of `run.py` 0;
 `bridge_check.mjs` 0; no `allow(` added; `TEST HOOK` lines 18. The scripted
-runs have NOT been re-run since this change: the orchestrator runs
-`ci/diagnostics/run.sh` after the pins move and corrects this paragraph.
+runs on this code are the first item under Verified.
 
-**Not run since** `c7e132b`: none of the scripted runs has run on this code.
-The ones above were made at `059a901`; the orchestrator runs them again after
-this round and corrects this paragraph. They are `ci/diagnostics/run.sh`, whole
-and each of its five launches alone (the address check is new), with the
-judging read by hand; the plain bundle's smoke launch (`RUST_LOG=warn
---exit-after 8` on `ci/smoke.html`); `python3 ci/side-panel/phase5.py`;
-`ci/side-panel/run.sh pump`; `HOLD=5 ci/side-panel/panel.sh panel`;
-`python3 -I ci/edit-keys/check.py`; and the packaged smoke test in CI, which
-reads only the title.
+**Not run since** `b051bbc`: the plain bundle's smoke launch (`RUST_LOG=warn
+--exit-after 8` on `ci/smoke.html`); the five launches of
+`ci/diagnostics/run.sh` each alone; and the packaged smoke test in CI, which
+reads only the title. No scripted run has been made against an osmena that
+this repository pins: the pins are `ce967e7`, and the runs above used the
+local checkout with the title fix.
 
 **Not verified**:
 
