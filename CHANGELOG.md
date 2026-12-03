@@ -298,7 +298,7 @@ updates section says how); this file keeps everything made on `main` under
   camera" buttons did nothing. They are the page's own permission
   control, the `<usermedia>` element, whose click asks through Chromium's
   permission prompt, which this engine does not handle and which
-  Alloy-style CEF then ignores, so the request was ignored. That element
+  Alloy-style CEF then ignores, so the click did nothing. That element
   and its sibling `<geolocation>` are now switched off; with them off, a
   site that checks for them is left with `getUserMedia`, which asks with
   the system's "Allow <site> to use your microphone?" dialog as before.

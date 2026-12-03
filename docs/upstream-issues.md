@@ -360,7 +360,7 @@ for it.
 
 Chromium 156 has the `<usermedia>` and `<geolocation>` elements
 (`HTMLUserMediaElement`, `HTMLGeolocationElement`). A click on one does
-not call `getUserMedia` or `navigator.geolocation`: it asks through
+not call `getUserMedia`: it asks through
 Chromium's permission prompt (`on_show_permission_prompt`), which
 reaches the embedder as `CefPermissionHandler::OnShowPermissionPrompt`,
 not as `OnRequestMediaAccessPermission`. This engine does not handle
@@ -375,8 +375,8 @@ reported the request to the model, and the user's Allow called the
 prompt callback with `CEF_PERMISSION_RESULT_ACCEPT`. Chromium opened a
 second prompt at once, and the process ended with a trap (exit 133, no
 crash file of the system's) when the model's grant for the run accepted
-that one too. On a locally built, ad hoc signed bundle; the cause was
-not found (not investigated further). So the elements are switched off
+that one too. This was on a locally built, ad hoc signed bundle; the cause
+was not investigated further. So the elements are switched off
 instead: `disable-blink-features=UserMediaElement,GeolocationElement`
 (`DISABLED_BLINK_FEATURES` in `engine.rs`). With the elements off, a
 site that checks for them is left with `getUserMedia`, which asks with
