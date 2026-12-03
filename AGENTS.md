@@ -240,6 +240,20 @@ Ninja on `PATH`:
   (hovering files, the menu point and the unresponsive mark; a drag and a
   media request hold CEF objects, so the method's body is what covers them)
   and `delegate::tests::only_a_tab_says_its_page_stopped_answering`.
+- **A page that stops answering is the user's to wait for or stop.**
+  Chromium's `on_render_process_unresponsive` (after 15 s) is answered
+  only for a tab: a side panel's view returns 0
+  (`ViewState::accepts_unresponsive`), and Chromium goes on waiting. For
+  a tab the handler keeps the `UnresponsiveProcessCallback` in
+  `ViewState::unresponsive_callback` first, then marks the tab
+  (`mark_unresponsive`: `unresponsive_since`,
+  `EngineEvent::TabUnresponsive { unresponsive: true }`), so osmena's bar
+  never shows without a callback behind it. `TabHost::end_unresponsive`
+  takes the callback: with `stop` it calls `terminate` (Chromium then
+  reports the crash, `TabCrashed`); otherwise it calls `wait` and clears
+  the view's mark. `on_render_process_responsive` (`answers_again`) drops
+  the callback and reports `unresponsive: false`. `renderer_ended` takes
+  the callback with the view's other holds.
 - **The `spinning` flag is put back by a guard.** `Spinning::begin` in
   `Engine::spin` and `Spinning::nested` in `Shared::context_at` hold the
   process's flag and restore it on drop. Never set or clear the flag by hand:
