@@ -18,7 +18,7 @@ updates section says how); this file keeps everything made on `main` under
   Shift+Opt+Cmd+D (Ctrl+Shift+Alt+D on Windows) opens a Diagnostics
   panel that works without the pointer: it shows what the window holds
   and why, runs a pointer test, saves or copies a report, and resets
-  input (osmena a98be7b).
+  input (osmena edf283b).
 - A page that has stopped answering says so: when Chromium reports that
   a tab's page is not responding, a "not responding" bar shows over the
   tab, with Wait and Stop.
@@ -294,6 +294,13 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
+- A right-click on a page is no longer recorded as an `input-wedge`
+  incident. Chromium's context menu opens on the press and takes the
+  button's release, so the window released the button itself after every
+  right-click, and build 109 wrote a report for it (one a minute at most,
+  fifty kept), which could push out the report of a real stuck pointer.
+  It is now one line of the run log; a button released with no menu or
+  dialog during its hold is an incident as before (osmena edf283b).
 - A page's console messages go to stderr at info under the target
   `web_page_text`. A page's warning or error is printed as `INFO
   web_page_text` with "warning: " or "error: " before it, so `RUST_LOG=warn`
@@ -302,8 +309,8 @@ updates section says how); this file keeps everything made on `main` under
   and no address beyond its location without its query or fragment; a
   `data:` or `mailto:` address is kept by its scheme alone. No title text is
   recorded: the engine's lines hold a tab's title's length, and osmena's
-  snapshot, run log and reports hold the length too, at the osmena revision
-  the pins name, `a98be7b`, which records lengths.
+  snapshot, run log and reports hold the length too, from osmena `a98be7b` on
+  (the pins are past it).
 
 - The engine's log lines no longer print a tab's title or a DevTools
   target's JSON: the title goes under `web_page_text` at debug, and the

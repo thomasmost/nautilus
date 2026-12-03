@@ -904,8 +904,7 @@ Ninja on `PATH`:
     only, and the text goes under `web_page_text` at debug (`on_title_change`,
     the bridge's targetInfo line). osmena's snapshot, run log and reports hold
     a tab's title as its length, in osmena's convention "The recorder is the
-    shell's", from the osmena revision the pins name, `a98be7b`, which has
-    the change.
+    shell's", from osmena `a98be7b` on; the pins are past it.
   - a download's suggested name or its `Content-Disposition`. The run log
     names the download's address (`logged_address`) and its MIME type when
     `mime_token` takes it as a plain `type/subtype`, else `(unknown type)`.
@@ -1101,6 +1100,25 @@ The review's fixes, after `bd9960f` (each commit says why):
   osmena's `page_address` keeps the path of a `mailto:` or `tel:` address,
   which a page composed, so the engine reduces it further here (osmena is
   not changed; see Known and left).
+
+After build 109, the same day: the osmena pins move to `edf283b`
+(`Cargo.toml` and the five osmena `source` lines of `Cargo.lock`, edited by
+hand as before; osmena's manifests are unchanged since `a98be7b`). What it
+brings: a button's release that a native menu or a dialog took is a line of
+the run log (`release Right for the page was taken by a menu or a dialog
+(after the page's menu): released in view <n>`) and no `input-wedge`
+incident. In build 109 every right-click on a page was such an incident,
+since Chromium's context menu opens on the press and takes the release;
+with one report a minute and fifty kept, those could push out the report of
+a real stuck pointer. Run on a `test-hooks` bundle built against `edf283b`:
+`ci/diagnostics/run.sh` whole, exit 0, `RESULT PASS`, 91 PASS lines, no FAIL;
+its induced wedge, which no menu is part of, is still an `input-wedge`
+incident with its report. Not seen: a real right-click (no pointer can be
+scripted here); osmena's four unit tests hold the rule
+(`window::taken_tests`). Also in this push: `ci/diagnostics/run.py` tells a
+`test-hooks` bundle by the text `TEST HOOK`, which only such a build holds
+(the variable's name is in every build), and the engine's `PAGE_TEXT_TARGET`
+is osmena's constant, re-exported.
 
 Released as build 109 on 2026-12-03 (CI run 47155479140, green on macos-15,
 macos-15-intel and windows-2025); the first push, of `f970354`, failed on

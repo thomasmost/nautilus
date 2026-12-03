@@ -920,8 +920,8 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   and reports hold a tab's title as its length in characters (`tab <id>
   <address> (title: <n> characters)`). The text goes under `web_page_text`: in
   the engine's own title line at debug, and in osmena's quit titles line at
-  info, which stderr shows and the recorder never takes. That holds at the
-  pinned osmena revision, `a98be7b`, which records lengths. A source rule
+  info, which stderr shows and the recorder never takes. That holds from osmena
+  `a98be7b` on; the pins are past it. A source rule
   (`crates/nautilus-engine/src/log_rule.rs`) checks the engine's log lines
   when the tests run. It cannot see a value named to hide what it holds, a
   value bound before its log line unless its name says what it is, or a
