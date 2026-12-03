@@ -1145,15 +1145,18 @@ const DISABLED_FEATURES: &[&str] = &[
 /// Blink features turned off: the page's own permission controls, the
 /// `<usermedia>` and `<geolocation>` elements. A click on one asks
 /// through Chromium's permission prompt (`on_show_permission_prompt`),
-/// not through `getUserMedia` or `navigator.geolocation`. A windowless
-/// browser has no such prompt, so CEF ignores the request and the click
-/// does nothing; and answering the prompt from the handler ourselves
-/// (tried 2026-12-03, for the microphone and the camera) had Chromium
-/// open a second prompt and trap when that one was accepted. With the
-/// elements off, a site that looks for them falls back to the calls,
-/// which the model asks about (`on_request_media_access_permission`).
-/// Google Meet's "Use microphone and camera" buttons are `<usermedia>`
-/// elements, and did nothing before this.
+/// not through `getUserMedia` or `navigator.geolocation`. This engine
+/// does not handle that prompt, and Alloy-style CEF then ignores it, so
+/// the click does nothing; and answering the prompt from the handler
+/// ourselves (tried 2026-12-03, for the microphone and the camera) had
+/// Chromium open a second prompt and trap when that one was accepted.
+/// With the elements off, a site that checks for them is left with
+/// `getUserMedia`, which the model asks about
+/// (`on_request_media_access_permission`), as before; not yet seen on
+/// Google Meet itself. `navigator.geolocation` goes through the prompt
+/// path, which this engine does not handle, so a location request is
+/// ignored, as it was before. Google Meet's "Use microphone and camera"
+/// buttons are `<usermedia>` elements, and did nothing before this.
 const DISABLED_BLINK_FEATURES: &[&str] = &["UserMediaElement", "GeolocationElement"];
 
 /// The switches whose value is a comma-separated list of features.
@@ -1188,6 +1191,15 @@ fn add_to_list_switch(command_line: &mut CommandLine, name: &str, names: &[&str]
     if merged != existing {
         command_line.append_switch_with_value(Some(&switch), Some(&merged.as_str().into()));
     }
+}
+
+/// The list switches the browser process adds Nautilus's defaults to,
+/// each with its names, through `add_to_list_switch`.
+fn browser_list_switches() -> [(&'static str, &'static [&'static str]); 2] {
+    [
+        ("disable-features", DISABLED_FEATURES),
+        ("disable-blink-features", DISABLED_BLINK_FEATURES),
+    ]
 }
 
 // The application handler: the same type serves `execute_process` (every
@@ -1263,12 +1275,9 @@ wrap_app! {
                 // crashes Chromium at startup (C18 in
                 // `docs/upstream-issues.md`).
                 if browser_process {
-                    add_to_list_switch(command_line, "disable-features", DISABLED_FEATURES);
-                    add_to_list_switch(
-                        command_line,
-                        "disable-blink-features",
-                        DISABLED_BLINK_FEATURES,
-                    );
+                    for (name, names) in browser_list_switches() {
+                        add_to_list_switch(command_line, name, names);
+                    }
                 }
                 // Chromium switches for a scripted run (CI's smoke test on a
                 // runner without a GPU, a verbose Chromium log): a
@@ -1457,7 +1466,7 @@ mod tests {
 
     #[cfg(feature = "test-hooks")]
     use super::pump_interval;
-    use super::{DISABLED_BLINK_FEATURES, LIST_SWITCHES};
+    use super::{DISABLED_BLINK_FEATURES, LIST_SWITCHES, browser_list_switches};
     use super::{
         PumpScheduler, Spinning, armed_after_spin, data_to_adopt, merged_list, next_deadline,
     };
@@ -1537,14 +1546,28 @@ mod tests {
         assert_eq!(merged_list("X", &["", " "]), "X");
     }
 
-    /// The page's own permission controls ask through a prompt that a
-    /// windowless browser cannot show: both are off, added to whatever
-    /// the switch already lists.
+    /// The page's own permission controls ask through a prompt that this
+    /// engine does not handle: both are off, added to whatever the switch
+    /// already lists. The callback adds the defaults by looping over
+    /// `browser_list_switches`, so the test reads that list: it pins that
+    /// the blink list is one the callback adds to, and that it holds both
+    /// names. What it does not pin is the callback's own call of
+    /// `add_to_list_switch` for each entry, which needs a CEF `CommandLine`.
     #[test]
     fn the_permission_elements_are_turned_off_beside_what_the_switch_holds() {
         assert!(DISABLED_BLINK_FEATURES.contains(&"UserMediaElement"));
         assert!(DISABLED_BLINK_FEATURES.contains(&"GeolocationElement"));
-        assert!(LIST_SWITCHES.contains(&"disable-blink-features"));
+        let switches = browser_list_switches();
+        assert!(
+            switches
+                .iter()
+                .all(|(name, _)| LIST_SWITCHES.contains(name))
+        );
+        let blink = switches
+            .iter()
+            .find(|(name, _)| *name == "disable-blink-features")
+            .expect("the browser process adds to disable-blink-features");
+        assert_eq!(blink.1, DISABLED_BLINK_FEATURES);
         assert_eq!(
             merged_list("", DISABLED_BLINK_FEATURES),
             "UserMediaElement,GeolocationElement"
