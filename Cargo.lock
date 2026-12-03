@@ -2247,7 +2247,7 @@ dependencies = [
 [[package]]
 name = "osmena-chrome"
 version = "0.1.0"
-source = "git+https://github.com/thomasmost/osmena?rev=ce967e79461a80eb99c4401b1f5ba8c2250dabcc#ce967e79461a80eb99c4401b1f5ba8c2250dabcc"
+source = "git+https://github.com/thomasmost/osmena?rev=a98be7b132671e5f42f401bb8a1d35dbbfe3c003#a98be7b132671e5f42f401bb8a1d35dbbfe3c003"
 dependencies = [
  "dpi",
  "egui",
@@ -2267,7 +2267,7 @@ dependencies = [
 [[package]]
 name = "osmena-core"
 version = "0.1.0"
-source = "git+https://github.com/thomasmost/osmena?rev=ce967e79461a80eb99c4401b1f5ba8c2250dabcc#ce967e79461a80eb99c4401b1f5ba8c2250dabcc"
+source = "git+https://github.com/thomasmost/osmena?rev=a98be7b132671e5f42f401bb8a1d35dbbfe3c003#a98be7b132671e5f42f401bb8a1d35dbbfe3c003"
 dependencies = [
  "directories",
  "keyboard-types",
@@ -2280,7 +2280,7 @@ dependencies = [
 [[package]]
 name = "osmena-engine"
 version = "0.1.0"
-source = "git+https://github.com/thomasmost/osmena?rev=ce967e79461a80eb99c4401b1f5ba8c2250dabcc#ce967e79461a80eb99c4401b1f5ba8c2250dabcc"
+source = "git+https://github.com/thomasmost/osmena?rev=a98be7b132671e5f42f401bb8a1d35dbbfe3c003#a98be7b132671e5f42f401bb8a1d35dbbfe3c003"
 dependencies = [
  "dpi",
  "glow",
@@ -2295,7 +2295,7 @@ dependencies = [
 [[package]]
 name = "osmena-shell"
 version = "0.1.0"
-source = "git+https://github.com/thomasmost/osmena?rev=ce967e79461a80eb99c4401b1f5ba8c2250dabcc#ce967e79461a80eb99c4401b1f5ba8c2250dabcc"
+source = "git+https://github.com/thomasmost/osmena?rev=a98be7b132671e5f42f401bb8a1d35dbbfe3c003#a98be7b132671e5f42f401bb8a1d35dbbfe3c003"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -2331,7 +2331,7 @@ dependencies = [
 [[package]]
 name = "osmena-xtask"
 version = "0.1.0"
-source = "git+https://github.com/thomasmost/osmena?rev=ce967e79461a80eb99c4401b1f5ba8c2250dabcc#ce967e79461a80eb99c4401b1f5ba8c2250dabcc"
+source = "git+https://github.com/thomasmost/osmena?rev=a98be7b132671e5f42f401bb8a1d35dbbfe3c003#a98be7b132671e5f42f401bb8a1d35dbbfe3c003"
 dependencies = [
  "icns",
  "ico",
