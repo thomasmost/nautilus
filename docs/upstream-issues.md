@@ -360,15 +360,15 @@ for it.
 
 Chromium 156 has the `<usermedia>` and `<geolocation>` elements
 (`HTMLUserMediaElement`, `HTMLGeolocationElement`). A click on one does
-not call `getUserMedia`: it asks through
-Chromium's permission prompt (`on_show_permission_prompt`), which
-reaches the embedder as `CefPermissionHandler::OnShowPermissionPrompt`,
-not as `OnRequestMediaAccessPermission`. This engine does not handle
-that prompt, and Alloy-style CEF then ignores it, so the click did
-nothing and, as far as was seen, the page is not told: Google Meet's
-"Use microphone and camera" buttons, which are `<usermedia>` elements,
-did nothing at all (seen 2026-12-03; the run log has the presses
-reaching the page and no media request after them).
+not call `getUserMedia`: it asks through Chromium's permission prompt
+(`on_show_permission_prompt`), which reaches the embedder as
+`CefPermissionHandler::OnShowPermissionPrompt`, not as
+`OnRequestMediaAccessPermission`. This engine does not handle that
+prompt, and Alloy-style CEF then ignores it, so the click did nothing
+and, as far as was seen, the page is not told: Google Meet's "Use
+microphone and camera" buttons, which are `<usermedia>` elements, did
+nothing at all (seen 2026-12-03; the run log has the presses reaching
+the page and no media request after them).
 
 Handling the prompt was tried the same day: `on_show_permission_prompt`
 reported the request to the model, and the user's Allow called the

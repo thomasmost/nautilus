@@ -1143,15 +1143,14 @@ const DISABLED_FEATURES: &[&str] = &[
 ];
 
 /// Blink features turned off: the page's own permission controls, the
-/// `<usermedia>` and `<geolocation>` elements. A click on one asks
-/// through Chromium's permission prompt (`on_show_permission_prompt`),
-/// not through `getUserMedia`. This engine
-/// does not handle that prompt, and Alloy-style CEF then ignores it, so
-/// the click does nothing; and answering the prompt from the handler
-/// ourselves (tried 2026-12-03, for the microphone and the camera) had
-/// Chromium open a second prompt and trap when that one was accepted.
-/// With the elements off, a site that checks for them is left with
-/// `getUserMedia`, which the model asks about
+/// `<usermedia>` and `<geolocation>` elements. A click on one asks through
+/// Chromium's permission prompt (`on_show_permission_prompt`), not through
+/// `getUserMedia`. This engine does not handle that prompt, and Alloy-style
+/// CEF then ignores it, so the click does nothing; and answering the prompt
+/// from the handler ourselves (tried 2026-12-03, for the microphone and the
+/// camera) had Chromium open a second prompt and trap when that one was
+/// accepted. With the elements off, a site that checks for them is left
+/// with `getUserMedia`, which the model asks about
 /// (`on_request_media_access_permission`), as before; not yet seen on
 /// Google Meet itself. `navigator.geolocation` goes through the prompt
 /// path, which this engine does not handle, so a location request is
