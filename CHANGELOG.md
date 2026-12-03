@@ -153,6 +153,16 @@ has no releases yet; `Unreleased` holds everything on `main`.
   page shown as a tab among them) carries its strip fields from its first
   message.
 
+### Fixed
+
+- A page's console messages go to stderr at info under the target
+  `web_page_text`. A page's warning or error is printed as `INFO
+  web_page_text` with "warning: " or "error: " before it, so `RUST_LOG=warn`
+  alone no longer shows the page's console. The run log and the reports
+  hold none of a page's console text, no value a page or an extension sent,
+  and no address beyond its location without its query or fragment; a
+  `data:` or `mailto:` address is kept by its scheme alone.
+
 ### Added
 
 - Diagnostics. Nautilus keeps a run log and writes a report when the

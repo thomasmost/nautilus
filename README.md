@@ -401,15 +401,21 @@ under `<dir>` instead, for a second Nautilus beside the first.
   --self-test` checks the run's own judging on sample text, with no launch
   and no bundle. Run it after any change to a CEF handler, to `guard.rs`,
   or to the osmena revision. A page's console messages are logged under
-  the target `web_page_text`, not the engine's own, so they reach stderr
-  only under a filter that names it (`RUST_LOG=info,web_page_text=debug`
-  shows them all). A page's warnings and errors are logged at info with
-  "warning: " or "error: " before them, because osmena's recorder keeps
-  every warning and error whatever its target: the run log
-  (`diagnostics/run-*.log`) and the reports hold no page console message.
-  Each clean launch checks that the three lines `ci/smoke.html` writes with
-  `console.log`, `console.warn` and `console.error` are on stderr and that
-  their marker is in no run log or report.
+  the target `web_page_text`, not the engine's own. They show on stderr
+  under the default filter (`info`); `RUST_LOG=warn` hides them, and
+  `RUST_LOG=web_page_text=debug` adds the debug ones. A page's warnings and
+  errors are logged at info with "warning: " or "error: " before them,
+  because osmena's recorder keeps every warning and error whatever its
+  target. The run log (`diagnostics/run-*.log`) and the reports hold no page
+  console message, no value a page or an extension sent, and no address
+  beyond a location's reduced form (a `data:`, `mailto:` or other
+  non-location address by its scheme alone). Each clean launch checks that
+  the three lines `ci/smoke.html` writes with `console.log`, `console.warn`
+  and `console.error` are on stderr and that their marker is in no run log
+  or report. Every launch also opens `ci/smoke.html` with a marker in its
+  query and a `data:` page with a marker in its address: its run log names
+  both loads reduced, and no marker is in its run log or in any file of its
+  diagnostics folder, the kill launch's included.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -900,6 +906,15 @@ disabled in it. A rerun of a workflow run replaces that run's release.
 
 ### Known limitations
 
+- **What the run log holds.** The run log and the reports hold no text a page
+  or an extension wrote, no request or event of theirs, and no address beyond
+  its location without query or fragment. A source rule
+  (`crates/nautilus-engine/src/log_rule.rs`) checks the engine's log lines
+  when the tests run. It cannot see a value named to hide what it holds, a
+  value bound before its log line unless its name says what it is, or a
+  format built by a macro, so each new log line still needs reading by a
+  person.
+  The download and copy-image lines are not exercised by the scripted launches.
 - **Diagnostics.** A panic in a CEF handler in the browser process is
   contained, and the view's state is left as it was when the handler
   failed, until its tab is reloaded. The status area says the page may

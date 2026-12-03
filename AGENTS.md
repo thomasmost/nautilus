@@ -6,7 +6,7 @@ pages; the model, the egui chrome, and the winit application come from
 with Paladin (Servo). This repository holds only what is Chromium's: the
 engine crate and the binary that brands it.
 
-_Last updated: 2026-12-03 (diagnostics: every `wrap_*!` handler method runs under `guard.rs`, held by a test that reads the sources (`guard::source_rule`); `main` calls `osmena_shell::diagnostics::watch_if_asked` first and hands its logger to `install_logger`; `TabHost::diagnose`, `reset_input`, `end_unresponsive` and `Engine::diagnose` over `facts.rs`; `ViewState::renderer_ended`; the `Spinning` guard; `ci/diagnostics/run.sh`; see the conventions "A handler runs under the guard" and "What a view holds is said, aged and dropped", and the status section of 2026-12-03; before that, 2026-12-01, files dragged in from another application are dropped on the page: `EngineInput::FilesHovered`, `FilesLeft`, `FilesDropped` in `host.rs`, see the convention "Drags are carried out within the view"; before that, 2026-11-29, a key the page left alone is told to the shell, `EngineEvent::KeyUnhandled` from `delegate::unhandled_key` with `input::SentKeys`, `INFO.unhandled_keys`, so osmena gives a page a shortcut's key before the browser; see the convention "A key the page left alone is reported" and the status section of 2026-11-29, a page's shortcuts first; before that, the same day, a worker's debugger reports wait for its sessions hello, and a tab is not forgotten by a hello whose probe can predate its attach, `debugger::Debuggers::judge`, see the status section of 2026-11-29, the debugger's order; before that, 2026-11-28, the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, the macOS menu bar's editing commands reach a view that has the keyboard as the keys they stand for, so the page's own handler runs first: `host::page_command`, `input::key_for_command`, the test control's `page_command` and `view_focus`, and `ci/edit-keys/check.py`, see the status section of 2026-11-28, the editing keys; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
+_Last updated: 2026-12-03 (diagnostics: what a recorded log line prints is held by the helpers and by `log_rule.rs`, see the convention "What a page wrote is never recorded"; every `wrap_*!` handler method runs under `guard.rs`, held by a test that reads the sources (`guard::source_rule`); `main` calls `osmena_shell::diagnostics::watch_if_asked` first and hands its logger to `install_logger`; `TabHost::diagnose`, `reset_input`, `end_unresponsive` and `Engine::diagnose` over `facts.rs`; `ViewState::renderer_ended`; the `Spinning` guard; `ci/diagnostics/run.sh`; see the conventions "A handler runs under the guard" and "What a view holds is said, aged and dropped", and the status section of 2026-12-03; before that, 2026-12-01, files dragged in from another application are dropped on the page: `EngineInput::FilesHovered`, `FilesLeft`, `FilesDropped` in `host.rs`, see the convention "Drags are carried out within the view"; before that, 2026-11-29, a key the page left alone is told to the shell, `EngineEvent::KeyUnhandled` from `delegate::unhandled_key` with `input::SentKeys`, `INFO.unhandled_keys`, so osmena gives a page a shortcut's key before the browser; see the convention "A key the page left alone is reported" and the status section of 2026-11-29, a page's shortcuts first; before that, the same day, a worker's debugger reports wait for its sessions hello, and a tab is not forgotten by a hello whose probe can predate its attach, `debugger::Debuggers::judge`, see the status section of 2026-11-29, the debugger's order; before that, 2026-11-28, the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, the macOS menu bar's editing commands reach a view that has the keyboard as the keys they stand for, so the page's own handler runs first: `host::page_command`, `input::key_for_command`, the test control's `page_command` and `view_focus`, and `ci/edit-keys/check.py`, see the status section of 2026-11-28, the editing keys; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
 camera is answered through osmena's dialog; popups are browsers
 Chromium creates, so `window.open` keeps its opener; before that blocked sites over Chromium's before-browse
 hook (osmena's list and block page); before that osmena's restored tabs warmed one by one
@@ -79,7 +79,9 @@ Ninja on `PATH`:
   judged by its exit status, never through a pipe; no name runs all five)
   — the diagnostics in the real browser: five launches on scratch data
   directories, each with a fault induced by osmena's `OSMENA_TEST_FAULT`,
-  judged by the files it leaves (the README's Tests section says what each
+  judged by the files it leaves, and by its two start addresses, whose
+  markers no run log or report of a launch may hold (the convention "What a
+  page wrote is never recorded"; the README's Tests section says what each
   must show). Exit status 0 when every check passes, 1 when one fails, 2
   when the run could not be made (not macOS, no bundle, a bundle built
   without `test-hooks`). `DIAGNOSTICS_LOGS=<dir>` keeps the logs and
@@ -87,10 +89,12 @@ Ninja on `PATH`:
   judging on sample text, with no launch and no bundle. Run it after any
   change to a CEF handler, to `guard.rs`, or to the osmena revision.
 - Scripted runs: `RUST_LOG=nautilus_engine=debug` logs a tab's browser
-  creation, load start, loading state and title; a page's console messages
-  (and the extension manager's page's) are logged under `web_page_text`, so
-  `RUST_LOG=info,web_page_text=info` shows them on stderr (see the convention
-  "Page console text has its own target"); `NAUTILUS_CHROMIUM_SWITCHES=name,name=value` appends
+  creation, load start (the address without its query or fragment), loading
+  state and title; a page's console messages (and the extension manager's
+  page's) are logged under `web_page_text` at info, so the binary's default
+  filter (`info`) shows them on stderr, `RUST_LOG=warn` hides them, and
+  `RUST_LOG=web_page_text=debug` adds the debug lines (see the convention
+  "What a page wrote is never recorded"); `NAUTILUS_CHROMIUM_SWITCHES=name,name=value` appends
   Chromium switches in the browser process
   (`on_before_command_line_processing`; a list of features, as in
   `disable-features=A;B`, separates its names with `;` and is added
@@ -850,23 +854,79 @@ Ninja on `PATH`:
   what makes System Settings list Nautilus as a default browser, and
   what osmena's shell checks before it offers to become the default.
   The shell answers the system's `GURL` and `odoc` Apple Events itself.
-- **Page console text is logged under `web_page_text`, never under the
-  engine's target.** `crate::PAGE_TEXT_TARGET` (`lib.rs`) is the target of
-  what a page or an extension writes to its console, of the extension
-  manager page's messages, of a bridge page's, and of a test control's
-  script answers. osmena's recorder (`osmena-shell/src/diagnostics/logger.rs`,
-  `records`) writes every record of the engine's crate at debug level to the
-  run log, so page text under the engine's target would be in a file kept
-  for five runs; the constant's test holds it to the recorder's prefixes.
-  The recorder also takes every warning and error whatever the target, so
-  page text is never logged at those levels: `page_text_level` (`lib.rs`)
-  logs a page's `console.warn` and `console.error` at info with the page's
-  level as a word, and its test holds every level to the recorder's rule. A
-  new place that logs what a page wrote uses the constant and that function.
-  Stderr shows the lines under `RUST_LOG=web_page_text=info`.
-  `ci/diagnostics/run.py` checks that the three lines `ci/smoke.html` writes
-  with `console.log`, `console.warn` and `console.error` are on stderr and
-  that their marker is in no run log or report.
+- **What a page wrote is never recorded.** osmena's recorder
+  (`osmena-shell/src/diagnostics/logger.rs`, `records`; the targets it
+  takes are `record_targets` in `osmena-shell/src/lib.rs`) keeps, for five
+  runs, every warning and error from any target and every record down to
+  debug whose target begins with `osmena_`, `nautilus_engine` or
+  `nautilus`. So a recorded line never holds:
+  - what a page or a script wrote or evaluated: its console messages, the
+    extension manager page's, a bridge page's, and a test control's script
+    answers. They go to `PAGE_TEXT_TARGET` (`lib.rs`), at info or debug; a
+    page's `console.warn` and `console.error` go at info with "warning: " or
+    "error: " before them (`page_text_level`), because the recorder keeps
+    every warning and error whatever its target. Stderr shows them under the
+    default filter (`info`, `main.rs`); `RUST_LOG=warn` hides them, and
+    `RUST_LOG=web_page_text=debug` adds the debug lines.
+  - an address beyond what `osmena_core::diagnostics::page_address` keeps:
+    no user, password, query or fragment; a location (`http`, `https`, `ws`,
+    `wss`, `ftp`, `file`, `about`, `chrome-extension`) by its reduced form,
+    and an address that wraps one (`blob:`, `view-source:`) the same way; and
+    any other scheme (`data:`, `javascript:`, `mailto:`, `tel:`) by its scheme
+    alone, since its text is what a page composed. Every recorded address goes through
+    `logged_address` (text), `logged_url` (a `Url`) or `logged_page_path`
+    (a side panel's relative path), as the whole argument of a log macro
+    (`lib.rs`, `panel.rs`).
+  - a page's or an extension's value printed with `{:?}`. A request, event,
+    command, call, input or JSON value is printed by `variant_name`, which
+    gives the variant's name and nothing it carries. A bridge call names its
+    function only when `router::logged_function` serves it, and a worker's
+    instance token only when `logged_instance` allows it (`bridge/`).
+  - a download's suggested name or its `Content-Disposition`. The run log
+    names the download's address (`logged_address`) and its MIME type when
+    `mime_token` takes it as a plain `type/subtype`, else `(unknown type)`.
+    A side panel's query, a bridge call's rejection message and an
+    extension's rejected arguments are not recorded either: the rejection
+    goes to `PAGE_TEXT_TARGET` at debug.
+  The rule that holds it is `log_rule.rs`, whose test
+  `every_recorded_log_line_prints_no_unchecked_address_or_page_value` reads
+  every `.rs` file under `crates/nautilus-engine/src` and
+  `crates/nautilus/src`. It fails on a placeholder named as an address
+  (`url`, `href`, `source`, `target`, `page`, a name ending `_url`, …) that is
+  not a whole helper call, on a `{:?}` of a value named as a page's or an
+  extension's (`request`, `event`, `call`, `message`, `value`, …) that is not
+  `variant_name`, and on an `ALLOWED` entry (file, expression, reason) that
+  matches no line. Its other tests hold the rule itself, among them
+  `a_line_that_prints_an_address_unchecked_is_caught_at_every_level` and
+  `a_helper_must_be_the_whole_value_and_a_page_path_helper_passes`. What it
+  cannot see: a value whose name hides what it holds; a value bound by a
+  `let` before the call, unless its name says what it is; a format string
+  built by a macro (reported as unparsed); a line a helper logs for another
+  caller's text (`ExtensionManager::report_error` logs its message at
+  `PAGE_TEXT_TARGET` and a constant line in the run log). `eprintln!` and
+  `format!` print to stderr
+  or to a string, not to the run log, and the rule does not read them.
+  The rule decides names, not content. What `ALLOWED` accepts, each by hand
+  and with its reason: a file path the user chose (an extension's folder, a
+  profile's data directory); a tab, call, page or view id; a DevTools target
+  id that Chromium reported; an `Asker`, which prints its variant and a tab
+  id; an extension's id, name and command name; a tab's title, which the
+  browser shows in its strip; Chromium's own error strings about an extension, and
+  a renderer's termination text (an extension manager error also goes to an
+  incident report, as an engine error does); a worker instance's token; a
+  profile's name; a switch the user gave in the environment. Two more are
+  not page text and are not listed: `guard.rs`'s panic payload (osmena's
+  panic report records the same payload), and the lines under
+  `#[cfg(feature = "test-hooks")]`, which print a test control's own command
+  file and are in no packaged build.
+  `ci/diagnostics/run.py` judges it in the browser: every launch opens
+  `ci/smoke.html` with a marker in its query and a `data:` page with a
+  marker in its address; the run log names each load reduced
+  (`load started at file://…` and `load started at data:`), and no marker
+  is in the run log or any file of the diagnostics folder, the kill
+  launch's included. A clean launch also has the three console lines
+  `ci/smoke.html` writes on stderr, and none of the markers in a run log or
+  report.
 - **Format before every commit:** `cargo fmt --all`. CI fails on formatting
   or clippy warnings.
 - **`AGENTS.md` mirrors this file.** Keep them identical.
@@ -919,18 +979,18 @@ after `bd9960f`), and commits that only change the documents:
   lines whatever `RUST_LOG` shows on stderr.
 - `9c185b9` `crates/nautilus-engine/src/guard.rs` (new): `run`, `run_or`,
   the bounded error queue, `take_errors`, `caught`, and the source rule. Every
-  method of every `wrap_*!` handler runs under it: 117 methods in ten files
-  (`bridge/hidden_page.rs`, `bridge/hub.rs`, `bridge/pages.rs`,
+  method of every `wrap_*!` handler runs under it: 115 methods in ten files
+  at this commit (`bridge/hidden_page.rs`, `bridge/hub.rs`, `bridge/pages.rs`,
   `bridge/relay.rs`, `delegate.rs`, `devtools.rs`, `engine.rs`,
-  `extensions.rs`, `popup.rs`, `store.rs`; 115 before, the two unresponsive
-  methods of `delegate.rs` added). `ManagerWindowDelegate::can_close`,
+  `extensions.rs`, `popup.rs`, `store.rs`). `332f9cc` added the two
+  unresponsive methods of `delegate.rs`, so 117 now.
+  `Engine::drain_events` reports the contained errors (`guard::take_errors`)
+  to the status area. `ManagerWindowDelegate::can_close`,
   `ManagerWindowDelegate::is_frameless`, `TabLifeSpanHandler::on_before_popup`
   and the macOS `TabKeyboardHandler::on_key_event` answer with `run_or`.
 - `9ca318d` `engine.rs`: the `Spinning` guard, in `Engine::spin` and
   `Shared::context_at`, so a panic that unwinds out of a spin no longer
   leaves the process's flag set; `PumpScheduler::last_spin` (always on).
-  `Engine::drain_events` reports the contained errors (`guard::take_errors`)
-  to the status area.
 - `21b9b1c` `crates/nautilus-engine/src/facts.rs` (new, pure, and `lib.rs`):
   what a view and the engine report, with ages and concerns.
 - `332f9cc` `delegate.rs`: `ViewState::renderer_ended` (from
@@ -968,22 +1028,53 @@ The review's fixes, after `bd9960f` (each commit says why):
   with the page's level as a word (`page_text_level`, `PageSaid`, `lib.rs`),
   so the recorder, which keeps every warning and error, takes none of a
   page's console text; `ci/smoke.html` and `run.py` check all three calls.
+- `912a846` a recorded log line prints an address only through
+  `logged_address`, `logged_url` or `logged_page_path`, and a page's or an
+  extension's `{:?}` value only through `variant_name`. The bridge names a
+  call's function only when `router::logged_function` serves it, a worker's
+  instance token only as `logged_instance` allows, a download its address and
+  a plain MIME type (`mime_token`). A download's suggested name goes to
+  `PAGE_TEXT_TARGET`, and a side panel's query is not logged at all, nor is
+  a rejected call's message beyond that target. `log_rule.rs` (new) is the
+  source rule: it reads both crates' sources, and its real-sources test fails
+  on an unchecked value or a stale `ALLOWED` entry. The helpers' tests assert
+  exact strings for the forms `page_address` reduces; two mutations (a helper
+  removed from a line, a `variant_name` put back to `{:?}`) were each named by
+  the test at their line.
+- `65a9ec1` `ci/diagnostics/run.py`: each launch opens `ci/smoke.html` with a
+  marker in its query and a `data:` page with a marker in its address, and
+  judges that the run log names both loads reduced and that neither marker,
+  nor the console marker, is in a run log or a report (the kill launch
+  included). `--self-test` covers the judgement on sample text.
+- `675098c` the doc comment of `PAGE_TEXT_TARGET` says what each filter shows
+  (the binary's default filter is `info`).
+- `c7e132b` `logged_url` keeps a path only for a location (http, https, ws,
+  wss, ftp, file, about, chrome-extension) and for an address that wraps one
+  (`blob:`, `view-source:`); any other scheme is logged as its scheme alone.
+  osmena's `page_address` keeps the path of a `mailto:` or `tel:` address,
+  which a page composed, so the engine reduces it further here (osmena is
+  not changed; see Known and left).
 
 **Verified** on 2026-12-03, on the Mac (Apple silicon, macOS 15.5, CEF 156
-at `~/.local/share/cef-156`). The last commit that changes code is
-`059a901` (a page's warnings and errors logged at info). The bundle is built
-with `cargo xtask bundle-mac --features test-hooks`, every launch on a
-scratch `--data-dir`:
+at `~/.local/share/cef-156`). The gate below was run at `c7e132b`, the last
+commit that changes code. The scripted runs below were made at `059a901`,
+before the commits above: they are not runs of this code (see "Not run
+since"). The bundle is built with `cargo xtask bundle-mac --features
+test-hooks`, every launch on a scratch `--data-dir`:
 
-- The gate, at `059a901`: `cargo fmt --all --check` 0;
+- The gate, at `c7e132b`: `cargo fmt --all --check` 0;
   `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
-  `--all-features` 0; `cargo test --workspace` (nautilus-engine 432 passed,
-  xtask 3 passed), and `--all-features` (446 and 3). At `5a56d76`, before
-  that commit: nautilus-engine five runs in a row, 431 passed each;
-  `cargo build --workspace` 0; `cargo xtask icons` left `assets/icons`
-  unchanged; `node ci/side-panel/bridge_check.mjs` 0. The lock file was
-  restored with `git checkout -- Cargo.lock` after each cargo command.
-- `python3 -I ci/diagnostics/run.py --self-test`: exit 0, 48 PASS, RESULT PASS.
+  `--all-features` 0; `cargo test --workspace` (nautilus-engine 457 passed,
+  xtask 3 passed), and `--all-features` (471 and 3); `cargo test -p
+  nautilus-engine` five runs in a row, 457 passed each; `cargo build
+  --workspace` 0; `python3 -I ci/diagnostics/run.py --self-test`: exit 0, 56
+  PASS, no FAIL; `python3 -I -m py_compile` of `run.py` 0; `node
+  ci/side-panel/bridge_check.mjs` 0. The `TEST HOOK` lines under `crates`
+  are 18, as at `6d06e69`, and no `allow(` was added. The lock file was
+  restored with `git checkout -- Cargo.lock` after each cargo command. At
+  `5a56d76`, before that commit: nautilus-engine five runs in a row, 431
+  passed each; `cargo xtask icons` left `assets/icons` unchanged.
+- The self-test at `059a901`: exit 0, 48 PASS, RESULT PASS.
 - At `059a901`, on a bundle built from it: `ci/diagnostics/run.sh` whole,
   exit 0 with 81 PASS lines and no FAIL. Each of the four launches that end
   cleanly had the three lines `ci/smoke.html` writes with `console.log`,
@@ -1046,9 +1137,15 @@ scratch `--data-dir`:
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
 
-**Not run since the fixes** (`059a901`): the plain bundle's smoke launch, and
-the five launches of `ci/diagnostics/run.sh` each alone with their files read
-by hand (the whole run was made, above).
+**Not run since** `c7e132b`: none of the scripted runs has run on this code.
+The ones above were made at `059a901`; the orchestrator runs them again after
+this round and corrects this paragraph. They are `ci/diagnostics/run.sh`, whole
+and each of its five launches alone (the address check is new), with the
+judging read by hand; the plain bundle's smoke launch (`RUST_LOG=warn
+--exit-after 8` on `ci/smoke.html`); `python3 ci/side-panel/phase5.py`;
+`ci/side-panel/run.sh pump`; `HOLD=5 ci/side-panel/panel.sh panel`;
+`python3 -I ci/edit-keys/check.py`; and the packaged smoke test in CI, which
+reads only the title.
 
 **Not verified**:
 
@@ -1128,6 +1225,40 @@ by hand (the whole run was made, above).
 - `reset_input` does not touch media requests or the unresponsive callback.
 - The lock file: `Cargo.lock` was moved to `ce967e7` by editing its five osmena
   `source` lines by hand, as above; see Not verified.
+- The source rule (`log_rule.rs`) cannot see what the convention "What a page
+  wrote is never recorded" lists as blind: a value named to hide what it holds,
+  a `let` before the call, a format built by a macro, a helper that logs
+  another's text. A page's text under a name the rule passes is found by
+  reading the call, which the `ALLOWED` reasons record for each entry.
+- Left recorded on purpose, each judged by hand: file paths (an extension's
+  folder and its `source.display()` in `bridge/install.rs` and
+  `extensions.rs`, the test hook's `dir.display()`); a tab's title (`delegate.rs`,
+  `tab {}: title {title:?}`, debug); an extension's name and id in
+  `extensions installed`; a command's name (`extensions.rs`, `command {:?}`); a
+  profile's name (`engine.rs`, `profile {:?}`); a switch the user gave in the
+  environment (`engine.rs`, `Chromium switch from the environment`); the
+  renderer's termination text, which Chromium wrote (`delegate.rs`,
+  `tab {}: {reason}`); the manager page's error (`extensions.rs`,
+  `answered; error {error:?}`, debug), which Chromium or the manager script
+  wrote; `guard.rs`'s `{what}`, the panic's payload, which osmena's panic
+  report records too. The messages of `ExtensionManager::report_error` are
+  recorded only as a constant line, and written to an incident report with
+  paths and Chromium's strings.
+- The `TEST HOOK` lines, under `#[cfg(feature = "test-hooks")]`, print a test
+  control's own command text and a DevTools method name. They are in the run
+  log of a test-hooks build, which is the scripted runs' log, and not in a
+  packaged build.
+- No launch exercises the download line (`download started from`) or the
+  copy-image line (`cannot copy the image at`), and the data: page of the
+  address check is a tab, not a download. Their addresses go through the same
+  helper, which the source rule and `logged_url`'s tests cover, not a run.
+- osmena findings, reported and not changed: (1) `page_address` keeps the path
+  of an address, so a `mailto:` recipient or a `tel:` number a page wrote is
+  kept; the engine reduces those itself (`logged_url`). (2) `diagnostics::scrub`
+  acts only on `://`, so a `data:`, `javascript:` or `mailto:` text in a
+  summary passes whole into the incident report (`osmena-shell` `app.rs`,
+  `trouble`); the engine's messages carry no such address today, but osmena's
+  report does not guard one.
 
 When the owner reports a freeze or a dead mouse, read the newest file in
 `~/Library/Application Support/Nautilus/diagnostics/` first (a browser run with
