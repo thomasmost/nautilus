@@ -1093,9 +1093,9 @@ macos-15-intel and windows-2025); the first push, of `f970354`, failed on
 Windows in `log_rule`'s test, which named files with a backslash there, and
 made no release; `e10c884` fixed it. CI's runs of `f970354` (47152045633:
 macos-15 and macos-15-intel green, windows-2025 failed in one test) and of
-`e10c884` (47155479140, green) were the first builds of Nautilus outside the
-local cargo patch table. CI built it outside the patch table in both runs, and
-CI's build and test commands pass no `--locked`; in run 47155479140 no job
+`e10c884` (47155479140, green) were the first builds of this work (pinned to
+`a98be7b`, with the lock file edited by hand) outside the local cargo patch
+table. CI's build and test commands pass no `--locked`; in run 47155479140 no job
 printed cargo's `Locking` line and each compiled the osmena crates at
 `a98be7b`, which is evidence that the lock file agrees with the manifests, not
 a check of it. Its three package jobs and the release succeeded too. On Windows, CI's run at `e10c884` is the first passing run of this work's
