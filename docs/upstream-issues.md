@@ -356,6 +356,48 @@ App Nap, which the logs do not point to; no run was made with the
 window focused. Re-check on a CEF bump whether the header still asks
 for it.
 
+### C21: a page's own permission control asks through a prompt that Alloy style ignores, and answering it traps
+
+Chromium 156 has the `<usermedia>` and `<geolocation>` elements
+(`HTMLUserMediaElement`, `HTMLGeolocationElement`). A click on one does
+not call `getUserMedia` or `navigator.geolocation`: it asks through
+Chromium's permission prompt (`on_show_permission_prompt`), which
+reaches the embedder as `CefPermissionHandler::OnShowPermissionPrompt`,
+not as `OnRequestMediaAccessPermission`. This engine does not handle
+that prompt, and Alloy-style CEF then ignores it, so the click did
+nothing and, as far as was seen, the page is not told: Google Meet's
+"Use microphone and camera" buttons, which are `<usermedia>` elements,
+did nothing at all (seen 2026-12-03; the run log has the presses
+reaching the page and no media request after them).
+
+Handling the prompt was tried the same day: `on_show_permission_prompt`
+reported the request to the model, and the user's Allow called the
+prompt callback with `CEF_PERMISSION_RESULT_ACCEPT`. Chromium opened a
+second prompt at once, and the process ended with a trap (exit 133, no
+crash file of the system's) when the model's grant for the run accepted
+that one too. On a locally built, ad hoc signed bundle; the cause was
+not found (not investigated further). So the elements are switched off
+instead: `disable-blink-features=UserMediaElement,GeolocationElement`
+(`DISABLED_BLINK_FEATURES` in `engine.rs`). With the elements off, a
+site that checks for them is left with `getUserMedia`, which asks with
+the dialog as before; not yet seen on Google Meet itself.
+`navigator.geolocation` goes through the same prompt path and is
+ignored, before and after.
+
+No upstream issue found. **Blocks:** `<usermedia>` and `<geolocation>`,
+which pages see as unknown elements. **Workaround:**
+`DISABLED_BLINK_FEATURES` in `engine.rs`.
+
+To re-check on a CEF bump: in a local build, remove both names from
+`DISABLED_BLINK_FEATURES` and implement `on_show_permission_prompt` as
+the trial did (report the request to the model; on Allow, continue the
+callback with `CEF_PERMISSION_RESULT_ACCEPT`). Open a local page with
+`<usermedia type="camera microphone">`, click it and allow. The bump has
+fixed this if only one prompt is asked, the stream arrives, and the
+browser goes on running. `NAUTILUS_CHROMIUM_SWITCHES` cannot do this: it
+only adds names to a list switch and cannot take ours out of
+`disable-blink-features`.
+
 ## egui and winit
 
 ### E1: IME is enabled only for egui's own text fields
@@ -505,36 +547,6 @@ environment hook's four list switches go through it. Never
 `append_switch_with_value` on `enable-features`, `disable-features`
 or the two `blink` lists. Re-check on a CEF bump by running with
 `NAUTILUS_CHROMIUM_SWITCHES=disable-features=NoSuchFeature`.
-
-### C20: a page's own permission control asks through a prompt a windowless browser cannot answer
-
-Chromium 156 has the `<usermedia>` and `<geolocation>` elements
-(`HTMLUserMediaElement`, `HTMLGeolocationElement`). A click on one does
-not call `getUserMedia` or `navigator.geolocation`: it asks the browser
-for a permission prompt, which reaches the embedder as
-`CefPermissionHandler::OnShowPermissionPrompt`, not as
-`OnRequestMediaAccessPermission`. A windowless (Alloy style) browser
-that does not handle it has the request ignored, and nothing tells the
-page: Google Meet's "Use microphone and camera" buttons, which are
-`<usermedia>` elements, did nothing at all (seen 2026-12-03; the run
-log has the presses reaching the page and no media request after them).
-
-Handling the prompt was tried the same day: `on_show_permission_prompt`
-reported the request to the model, and the user's Allow called the
-prompt callback with `CEF_PERMISSION_RESULT_ACCEPT`. Chromium opened a
-second prompt for the same permissions at once, and the process ended
-with a trap (exit 133, no crash file of the system's) when that one was
-accepted too. On a locally built, ad hoc signed bundle; the cause was
-not found (the build has no symbols). So the elements are switched off
-instead: `disable-blink-features=UserMediaElement,GeolocationElement`
-(`DISABLED_BLINK_FEATURES` in `engine.rs`). A site that looks for the
-element then uses `getUserMedia`, which is asked about as before.
-
-To see whether a CEF bump changes this: a page with `<usermedia
-type="camera microphone">`, `NAUTILUS_CHROMIUM_SWITCHES` cannot turn a
-feature back on, so remove the names from the list in a local build,
-click the element, and see whether one prompt is asked and the stream
-arrives.
 
 ### C19: a namespace the bridge pins stops Chromium's update of that context's APIs at the pin
 

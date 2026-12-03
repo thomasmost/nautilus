@@ -506,9 +506,13 @@ Ninja on `PATH`:
   browser without a permission handler refuses every `getUserMedia`.
   The page's own permission controls, the `<usermedia>` and
   `<geolocation>` elements, are switched off (`DISABLED_BLINK_FEATURES`
-  in `engine.rs`, C20): a click on one asks through Chromium's
-  permission prompt, which a windowless browser cannot show and CEF
-  then ignores, so the site must be left to fall back to the call.
+  in `engine.rs`, C21): a click on one asks through Chromium's
+  permission prompt (`on_show_permission_prompt`), which this engine
+  does not handle and which Alloy-style CEF then ignores. With the
+  elements off, a site that checks for them is left with
+  `getUserMedia`, which is asked about below, as before; not yet seen
+  on Google Meet itself. A location request goes through the same
+  ignored prompt either way.
   `TabPermissionHandler::on_request_media_access_permission`
   (`delegate.rs`) reports `EngineEvent::MediaAccessRequested` (through
   `ViewState::report`, so a popup's request waits for its tab), then keeps
@@ -1111,12 +1115,13 @@ the first had its macos-15 job cancelled with no runner; green on all three
 systems), with the two changes after build 109 that this paragraph and the
 next describe. No build 110 was published: its run (47173342803) was
 superseded while packaging. Also in build 111: the page's own permission
-controls are switched off (`DISABLED_BLINK_FEATURES`, C20 in
+controls are switched off (`DISABLED_BLINK_FEATURES`, C21 in
 `docs/upstream-issues.md`), since Google Meet's microphone and camera
 buttons, which are `<usermedia>` elements, did nothing. Seen for it: the
-elements absent in a bundle of this build's code, and `getUserMedia` from a
-local page asked about and given the camera and the microphone. Not seen:
-Google Meet itself.
+elements absent in a bundle of this build's code; before the fix, in the
+same local build, `getUserMedia` from a local page asked about and given
+the camera and the microphone. Not seen: Google Meet itself, and
+`getUserMedia` in the fix's bundle.
 
 After build 109, the same day: the osmena pins move to `15ed64a`
 (`Cargo.toml` and the five osmena `source` lines of `Cargo.lock`, edited by

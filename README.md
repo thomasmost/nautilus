@@ -732,6 +732,8 @@ engine glue. Each item must pass.
     page reports that permission was denied, and asking again shows
     the dialog again. Allow: the page gets sound, and asking again in
     the same run shows no dialog. After a restart it asks once more.
+    Google Meet's "Use microphone and camera" button shows the same
+    dialog and the preview gets video; this has not yet been run by hand.
 24. **Clean exit.** Closing the last window and Cmd+Q both exit with code 0,
     and no `nautilus` process is left behind (Task Manager / `ps`).
 25. **Extension side panel.** The two extensions to try are Claude
@@ -960,6 +962,10 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   other permission prompts (notifications, location) are refused. On
   macOS the system asks for the microphone once more itself, per
   build, since the bundle is signed ad hoc.
+
+- A page's own permission controls (`<usermedia>`, `<geolocation>`) are
+  switched off; a site gets the microphone and the camera through
+  `getUserMedia` only (C21 in `docs/upstream-issues.md`).
 
 - With four windows open a `<select>`'s list does not appear (three
   are fine); C15 in `docs/upstream-issues.md` has what is known.
