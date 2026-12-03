@@ -415,7 +415,12 @@ under `<dir>` instead, for a second Nautilus beside the first.
   or report. Every launch also opens `ci/smoke.html` with a marker in its
   query and a `data:` page with a marker in its address: its run log names
   both loads reduced, and no marker is in its run log or in any file of its
-  diagnostics folder, the kill launch's included.
+  diagnostics folder, the kill launch's included, and the smoke page's own
+  title is in no file of it either. A launch that ends by `--exit-after`
+  logs the tabs' titles on a second line under `web_page_text`, which must
+  name the smoke page's title on stderr (osmena's quit line records each tab
+  by its id, address and title's length only). A saved report lists the
+  `data:` tab by its length and quotes no title.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -776,8 +781,9 @@ engine glue. Each item must pass.
     the focused row's action, folds or unfolds a heading, or shows an
     incident's report, S saves a report, C copies it, O opens the
     reports folder and R resets input. The saved report lists this
-    window's tabs with what the engine says of each view (its size,
-    focus, "renderer answers: yes").
+    window's tabs by id and address, each with its title's length (no
+    title text), and what the engine says of each view (its size, focus,
+    "renderer answers: yes").
 
 28. **A page that stops answering.** In a page's console (Inspect),
     run `while(true){}`. When Chromium reports that the page has not
@@ -908,12 +914,13 @@ disabled in it. A rerun of a workflow run replaces that run's release.
 
 - **What the run log holds.** The run log and the reports hold no text a page
   or an extension wrote, no request or event of theirs, and no address beyond
-  its location without query or fragment. A tab's title is a page's text: the
-  engine's lines hold only its length, and the text goes under `web_page_text`
-  at debug. osmena's snapshot records a title under its own rule (a title that
-  is its page's address is `(untitled)`), which holds only at an osmena revision
-  with `recorded_title`; at the pin `ce967e7` a title that is an address is
-  still recorded as written. A source rule
+  its location without query or fragment. No title text is recorded anywhere
+  in the diagnostics files: the engine's lines and osmena's snapshot, run log
+  and reports hold a tab's title as its length in characters (`tab <id>
+  <address> (title: <n> characters)`), and the text goes under `web_page_text`
+  at debug. That holds at the osmena revision that records lengths; the pin
+  `ce967e7` still records a title as written, so the osmena pin must move
+  before any push. A source rule
   (`crates/nautilus-engine/src/log_rule.rs`) checks the engine's log lines
   when the tests run. It cannot see a value named to hide what it holds, a
   value bound before its log line unless its name says what it is, or a

@@ -885,14 +885,14 @@ Ninja on `PATH`:
     gives the variant's name and nothing it carries. A bridge call names its
     function only when `router::logged_function` serves it, and a worker's
     instance token only when `logged_instance` allows it (`bridge/`).
-  - a page's title. The engine's lines hold its length only; the text goes
-    under `web_page_text` at debug (`on_title_change`, the bridge's targetInfo
-    line). osmena's snapshot records a tab's title under its own rule, which
-    is in osmena's CLAUDE.md, convention "The recorder is the shell's": a
-    title that is its page's address is `(untitled)`, one that looks like an
-    address is `(an address)`, any other is recorded as written. That rule
-    holds only at an osmena revision with `recorded_title` (the pin is moved
-    with the release, not here).
+  - a page's title: no title text is recorded in any diagnostics file (the
+    owner's decision, 2026-12-03). The engine's lines hold the title's length
+    only, and the text goes under `web_page_text` at debug (`on_title_change`,
+    the bridge's targetInfo line). osmena's snapshot, run log and reports hold
+    a tab's title as its length, in osmena's convention "The recorder is the
+    shell's", from the osmena revision that has the change. The pins are still
+    `ce967e7`, which records a title as written: the osmena pins move before
+    any push.
   - a download's suggested name or its `Content-Disposition`. The run log
     names the download's address (`logged_address`) and its MIME type when
     `mime_token` takes it as a plain `type/subtype`, else `(unknown type)`.
@@ -929,7 +929,7 @@ Ninja on `PATH`:
   - `nautilus-engine/src/bridge/install.rs`, `source.display()`: a file path: an extension's own folder or one of its files, which the user chose to load
   - `nautilus-engine/src/extensions.rs`, `source.display()`: a file path: the extension folder the user chose to load
   - `nautilus-engine/src/delegate.rs`, `title.chars().count()`: a count of the characters of a page's title, which is no text: the title itself goes under `web_page_text`
-  - `nautilus-engine/src/extensions.rs`, `command.name`: an extension's command name as its manifest gives it (CLAUDE.md, "What is recorded": a command's name is accepted)
+  - `nautilus-engine/src/extensions.rs`, `command.name`: an extension's command name as its manifest gives it (CLAUDE.md, the convention "What a page wrote is never recorded": a command's name is accepted)
 
   Recorded because its name does not trigger the rule, judged by hand: an
   extension's id and name; a command's name where `ALLOWED` does not list it;
@@ -1093,8 +1093,9 @@ xtask bundle-mac --features test-hooks`, every launch on a scratch
   second marker. The run log has `load started at file:///…/ci/smoke.html`
   and `load started at data:`; the engine's title lines read `title changed
   (19 characters)` and `(47 characters)`; the snapshot and the wedge launch's
-  saved report have `tab 2 "(untitled)" data:`; the quit line reads
-  `"Nautilus smoke test" at file:///…/ci/smoke.html, "(untitled)" at data:`;
+  saved report recorded the data: tab under the address rule of that time
+  (the title decision below replaces it with the title's length); the quit
+  line named each tab as it then recorded it;
   and a search of every file under each launch's `diagnostics/`, the killed
   launch's post-mortem included, found none of the three markers (the
   query's, the `data:` page's, the console's). The same run at `5aa92bf`
@@ -1180,6 +1181,32 @@ xtask bundle-mac --features test-hooks`, every launch on a scratch
   exit 0, ALL PASSED; `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
   `node ci/side-panel/bridge_check.mjs` exit 0.
 
+**No title text, by the owner's decision** (2026-12-03, after `b051bbc`):
+no title text is recorded in any diagnostics file. osmena's snapshot, run
+log and reports hold a tab's title as its length (`tab <id> <address>
+(title: <n> characters)`, or `(no title)`), and a window of the process that
+is not a browser's as its title's length; osmena's quit line names each tab by
+id, address and title length, and its titles go on a second line under
+`web_page_text`, which stderr shows and the recorder never takes. That change
+is osmena's: `TabFacts::title_length`, `WindowTitle`, `PAGE_TEXT_TARGET`, and
+the address rule removed, committed on osmena's `main` above `5eb26ae` and not
+pushed. Here, `ci/diagnostics/run.py` now judges the saved report's data: tab
+by its title's length, with no quoted title on any tab line; each clean launch
+needs the titles line on stderr, naming the smoke page's title; and that title
+is a fourth marker, in no file of any launch's diagnostics folder. `log_rule.rs`
+names the convention, not a heading that does not exist. The CI smoke step
+needs no change: it reads the captured stderr at the default filter, and
+`ci.yml` sets no `RUST_LOG`, so the titles line serves it. The pins are still
+`ce967e7`, which records a title as written: the osmena pins move, to the
+osmena revision that has the change, before any push. Gate: `cargo fmt --all
+--check` 0; `cargo clippy --workspace --all-targets -- -D warnings` 0, and with
+`--all-features` 0; `cargo test --workspace` (nautilus-engine 462 passed, xtask
+3), and `--all-features` (476 and 3); `cargo build --workspace` 0;
+`python3 -I ci/diagnostics/run.py --self-test` exit 0 with `RESULT PASS`;
+`py_compile` of `run.py` 0; `bridge_check.mjs` 0; no `allow(` added. The
+scripted runs have not been re-run since this change: `run.sh`, the plain
+bundle's smoke launch and `panel.sh` are unverified on it.
+
 **The title fix** (after `c7e132b`, the same day, from a scripted run of
 `ci/diagnostics/run.sh`: a `data:` page's whole content reached every run log and report through
 the engine's title line, and osmena's snapshot and quit line). The commits:
@@ -1187,16 +1214,10 @@ the engine's title line, and osmena's snapshot and quit line). The commits:
 under `web_page_text` at debug; the DevTools targetInfo JSON of "gave no target
 id" goes under `web_page_text` at debug; `log_rule.rs` names `title` and
 `_title`, the length is allow-listed by its expression, and a mutation of the
-title line was named at `delegate.rs` and restored) and `b051bbc` (the judge:
-the wedge launch's saved report must record the data: tab as `(untitled)` or
-`(an address)` with address `data:`; `--self-test` covers the line). No script
-read the engine's title line; the CI smoke step reads osmena's quit line, whose
-ordinary title is unchanged. Nothing here calls osmena's `recorded_title`; the
-pins are still `ce967e7`. The tree builds here against the local osmena
-checkout (`~/.cargo/config.toml`), which has the title fix, so the snapshot
-here already shows `(untitled)`, while `Cargo.toml` still pins `ce967e7`, whose
-snapshot records an address-shaped title as written: the pins must move before
-any push. Gate at `b051bbc`: `cargo fmt --all --check` 0; `cargo clippy
+title line was named at `delegate.rs` and restored) and `b051bbc` (the judge of
+the wedge launch's saved report, and `--self-test` for it). No script read the
+engine's title line; the CI smoke step reads osmena's quit line, whose ordinary
+title is unchanged. Gate at `b051bbc`: `cargo fmt --all --check` 0; `cargo clippy
 --workspace --all-targets -- -D warnings` 0, and with `--all-features` 0;
 `cargo test --workspace` (nautilus-engine 459 passed, xtask 3), and
 `--all-features` (473 and 3); `cargo test -p nautilus-engine` five runs, 459
@@ -1240,13 +1261,10 @@ local checkout with the title fix.
 
 **Known and left**:
 
-- Titles. osmena's `recorded_title` (osmena, 2026-12-03) closes the address
-  hole in the snapshot only: a title that is, or looks like, its page's
-  address is not recorded as written. It cannot catch a title that
-  paraphrases an address or embeds one in prose. Whether titles are recorded
-  at all is the owner's decision, unchanged. This repository's pin is still
-  `ce967e7`, which records such a title as written, so the osmena pin must
-  move before any push.
+- The pins. Until osmena's change is pushed and the pins move, `ce967e7`
+  records a tab's title as written in the snapshot, the run log and the
+  reports. The scripted runs before the title decision used the local osmena
+  checkout, not the pins. The osmena pins move before any push.
 - A page's `console.warn` and `console.error` are logged at info, with the
   page's level as a word ("warning: ", "error: "), because osmena's recorder
   takes every record at warn and error level whatever its target (`records`,
