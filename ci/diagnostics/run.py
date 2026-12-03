@@ -31,6 +31,13 @@ Each check prints PASS or FAIL; the last line is RESULT PASS or RESULT FAIL.
 The logs and reports of the run are kept in DIAGNOSTICS_LOGS when it names a
 directory, and nothing is removed then; a failed run without it keeps them
 under ci/diagnostics/out/failed-<time>/. Nobody should type while it runs.
+
+Every launch opens two start URLs: ci/smoke.html with a marker in its query,
+and a data: page whose address carries a marker. The browser's run log and
+every file of its diagnostics folder must hold neither marker, and must name
+each address reduced (the page without its query, the data: page by its
+scheme), which proves the browser saw both. The kill launch is judged the
+same way, with its run log and its post-mortem.
 """
 
 import glob
@@ -47,6 +54,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BUNDLE = os.path.join(ROOT, "target", "release", "Nautilus.app")
 APP = os.path.join(BUNDLE, "Contents", "MacOS", "Nautilus")
 PAGE = "file://" + os.path.join(ROOT, "ci", "smoke.html")
+# Every launch's start URLs. The first is the smoke page with a marker in its
+# query: a page address whose query the run log must not keep (osmena's
+# `page_address`). The second is a data: page with a marker in its address,
+# which the run log names by its scheme alone. osmena opens each further URL
+# in a tab of its own.
+ADDRESS_MARKER = "nautilus-address-marker-7c2d"
+DATA_MARKER = "nautilus-data-marker-7c2d"
+PAGE_WITH_MARKER = PAGE + "?" + ADDRESS_MARKER + "=1"
+DATA_PAGE = "data:text/html,<p>" + DATA_MARKER + "</p>"
 # The brand's directory under --data-dir; the diagnostics live in its
 # `diagnostics` directory (osmena-core profile.rs, `diagnostics_dir`).
 BRAND_DIR = "Nautilus"
@@ -69,6 +85,9 @@ TEST_HOOK = "TEST HOOK"
 # gave it.
 PAGE_MARKER = "nautilus page-console marker 4b1e7c"
 PAGE_CALLS = ("log", "warn", "error")
+# The text no run log and no report of a launch may hold: the console marker
+# and the two address markers.
+PAGES_MARKERS = (PAGE_MARKER, ADDRESS_MARKER, DATA_MARKER)
 # How long a launch may stay up after its --exit-after before it is killed,
 # which fails it (as ci/side-panel/run.sh).
 ALLOW = 120
@@ -207,6 +226,34 @@ def page_text_problems(run_log, stderr, reports):
     return problems
 
 
+def marker_leaks(run_log, reports):
+    """The names of the run log and of each report that hold one of the pages'
+    markers (`reports`: name and text)."""
+    leaks = []
+    if any(marker in run_log for marker in PAGES_MARKERS):
+        leaks.append("the run log")
+    for name, text in reports:
+        if any(marker in text for marker in PAGES_MARKERS):
+            leaks.append(name)
+    return leaks
+
+
+def address_problems(run_log, reports):
+    """What is wrong with a launch's two start addresses. The run log names the
+    smoke page reduced (`load started at file://…`, without its query) and the
+    data: page by its scheme (`load started at data:`): each is the browser
+    having loaded it. No marker is in the run log or any report."""
+    problems = []
+    if "load started at " + PAGE not in run_log:
+        problems.append("the run log names no load of the smoke page, reduced to its path")
+    if "load started at data:" not in run_log:
+        problems.append("the run log names no load of the data: page, reduced to its scheme")
+    leaks = marker_leaks(run_log, reports)
+    if leaks:
+        problems.append("a page's marker is in " + ", ".join(leaks))
+    return problems
+
+
 def ends_cleanly(run_log):
     """The run log's last line is the clean-exit mark."""
     lines = [line for line in run_log.splitlines() if line.strip()]
@@ -324,7 +371,7 @@ class Launch:
         self.wall_started = time.time()
         self.proc = subprocess.Popen(
             [APP, "--data-dir", self.data, "--profile", "diagnostics",
-             "--exit-after", str(exit_after), PAGE],
+             "--exit-after", str(exit_after), PAGE_WITH_MARKER, DATA_PAGE],
             stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.STDOUT, env=env)
         print("--- %s: pid %d, fault %s, --exit-after %s" % (name, self.proc.pid, fault or "none", exit_after), flush=True)
 
@@ -395,6 +442,7 @@ class Launch:
         check("%s: the run log ends with the clean-exit mark" % self.name, ends_cleanly(run_log))
         if ends_cleanly(run_log):
             self.judge_page_text(run_log)
+        self.judge_addresses()
         check("%s: no post-mortem for a clean exit" % self.name,
               not self.files("run-*-post-mortem.md"))
 
@@ -411,6 +459,13 @@ class Launch:
         reports = [(os.path.basename(p), read(p)) for p in self.report_paths()]
         problems = page_text_problems(run_log, self.log(), reports)
         check("%s: a page's console text is on stderr, and in no run log or report" % self.name,
+              not problems, "; ".join(problems))
+
+    def judge_addresses(self):
+        """Both start addresses were loaded, reduced in the run log, and neither
+        page's marker is in the run log or in any file of the diagnostics folder."""
+        problems = address_problems(self.run_log(), [(os.path.basename(p), read(p)) for p in self.report_paths()])
+        check("%s: both start addresses are loaded and reduced, and no page's marker is kept" % self.name,
               not problems, "; ".join(problems))
 
     def reap(self):
@@ -529,6 +584,7 @@ def kill(work):
         check("kill: the post-mortem names the run that died and carries its tail", not problems,
               "; ".join(problems))
     run_log = launch.run_log()
+    launch.judge_addresses()
     check("kill: the run log has no clean-exit mark", "# clean exit" not in run_log)
     others = [path for path in launch.files("run-*.log")
               if not path.endswith("-%d.log" % launch.proc.pid)]
@@ -678,6 +734,26 @@ def self_test():
     expect("a post-mortem for another pid is refused", post_mortem_problems(post, 1), ["no pid 1"])
     expect("the other pid's digits inside a longer number are not its pid",
            post_mortem_problems("(pid 96603)\n0000000 shell     x\n", 1), ["no pid 1"])
+    loads = "\n".join([
+        "0000100 log       DEBUG nautilus_engine::delegate tab 1: load started at " + PAGE,
+        "0000101 log       DEBUG nautilus_engine::delegate tab 2: load started at data:",
+    ]) + "\n"
+    expect("both start addresses loaded, reduced, and no marker is clean",
+           address_problems(sample_log + loads, [("run-x-post-mortem.md", "Earlier: nothing")]), [])
+    expect("no load of either start address is two problems",
+           len(address_problems(sample_log, [])), 2)
+    expect("no load of the data page is a problem",
+           len(address_problems(sample_log + loads.replace("data:", "x"), [])), 1)
+    expect("no load of the smoke page is a problem",
+           len(address_problems(sample_log + loads.replace("load started at " + PAGE, "x"), [])), 1)
+    expect("the address marker in the run log is a problem",
+           address_problems(sample_log + loads + ADDRESS_MARKER + "=1\n", []), ["a page's marker is in the run log"])
+    expect("the data marker in a report is a problem",
+           address_problems(sample_log + loads, [("run-x.md", DATA_MARKER)]), ["a page's marker is in run-x.md"])
+    expect("the console marker in a kill's post-mortem is a leak",
+           marker_leaks(sample_log, [("post.md", "- " + PAGE_MARKER)]), ["post.md"])
+    expect("a log and reports with no page's marker leak nothing",
+           marker_leaks(sample_log + loads, [("x.md", "x")]), [])
     print("RESULT %s" % ("PASS" if failures == 0 else "FAIL"))
     return 0 if failures == 0 else 1
 
