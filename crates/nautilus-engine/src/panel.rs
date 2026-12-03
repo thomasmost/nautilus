@@ -27,10 +27,33 @@ pub(crate) fn page_url(extension: &str, page: &str) -> Option<Url> {
     (url.scheme() == "chrome-extension" && url.host_str() == Some(extension)).then_some(url)
 }
 
-/// A side panel's page as a recorded log line prints a page that is no
-/// page of the extension: its path, without the query and the fragment.
-pub(crate) fn logged_page_path(page: &str) -> &str {
-    page.split(['?', '#']).next().unwrap_or_default()
+/// The longest relative side panel path a recorded log line prints, in
+/// characters, the `…` that ends a cut one included.
+const LOGGED_PATH_LIMIT: usize = 120;
+
+/// A side panel's page as a recorded log line prints it, when the page is
+/// no page of the extension. An absolute address (`mailto:`, `tel:`,
+/// `https:` and the like) goes through `logged_address`, which keeps what
+/// its scheme allows. A relative path is free text the extension chose: its
+/// query and fragment go, its control characters become spaces, and it is
+/// cut to `LOGGED_PATH_LIMIT` characters.
+pub(crate) fn logged_page_path(page: &str) -> String {
+    if url::Url::parse(page).is_ok() {
+        return crate::logged_address(page);
+    }
+    let path: String = page
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if path.chars().count() <= LOGGED_PATH_LIMIT {
+        return path;
+    }
+    let mut cut: String = path.chars().take(LOGGED_PATH_LIMIT - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// A view's size in logical pixels.
@@ -377,6 +400,33 @@ mod tests {
         assert_eq!(logged_page_path("/a/b.html"), "/a/b.html");
         assert_eq!(logged_page_path("#only"), "");
         assert_eq!(logged_page_path(""), "");
+    }
+
+    #[test]
+    fn an_absolute_panel_address_is_logged_as_an_address_by_its_scheme() {
+        assert_eq!(logged_page_path("mailto:someone@example.com"), "mailto:");
+        assert_eq!(logged_page_path("tel:+15551234567"), "tel:");
+        assert_eq!(logged_page_path("myapp:secret-token"), "myapp:");
+        assert_eq!(logged_page_path("data:text/html,x"), "data:");
+        assert_eq!(
+            logged_page_path("https://example.com/p?x=1"),
+            "https://example.com/p"
+        );
+    }
+
+    #[test]
+    fn a_long_relative_panel_path_is_logged_cut_to_120_characters() {
+        let path = format!("{}?q=1", "p".repeat(500));
+        let logged = logged_page_path(&path);
+        assert_eq!(logged.chars().count(), 120);
+        assert_eq!(logged, format!("{}…", "p".repeat(119)));
+    }
+
+    #[test]
+    fn a_relative_panel_path_with_control_characters_is_logged_on_one_line() {
+        let logged = logged_page_path("panel\nwith\tbreak.html?x");
+        assert_eq!(logged, "panel with break.html");
+        assert!(!logged.contains(['\n', '\t']));
     }
 
     #[test]
