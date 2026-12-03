@@ -1106,6 +1106,18 @@ The review's fixes, after `bd9960f` (each commit says why):
   which a page composed, so the engine reduces it further here (osmena is
   not changed; see Known and left).
 
+Released as build 111 on 2026-12-03 (CI run 47176880575, second attempt:
+the first had its macos-15 job cancelled with no runner; green on all three
+systems), with the two changes after build 109 that this paragraph and the
+next describe. No build 110 was published: its run (47173342803) was
+superseded while packaging. Also in build 111: the page's own permission
+controls are switched off (`DISABLED_BLINK_FEATURES`, C20 in
+`docs/upstream-issues.md`), since Google Meet's microphone and camera
+buttons, which are `<usermedia>` elements, did nothing. Seen for it: the
+elements absent in a bundle of this build's code, and `getUserMedia` from a
+local page asked about and given the camera and the microphone. Not seen:
+Google Meet itself.
+
 After build 109, the same day: the osmena pins move to `15ed64a`
 (`Cargo.toml` and the five osmena `source` lines of `Cargo.lock`, edited by
 hand as before; osmena's manifests are unchanged since `a98be7b`). What it
