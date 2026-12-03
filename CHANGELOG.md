@@ -294,6 +294,14 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
+- Google Meet's "Use microphone and camera", "Use microphone" and "Use
+  camera" buttons did nothing. They are the page's own permission
+  control, the `<usermedia>` element, whose click asks through a
+  Chromium prompt that a windowless browser has no way to show, so the
+  request was ignored. That element and its sibling `<geolocation>` are
+  now switched off; a site that looks for them falls back to
+  `getUserMedia`, which asks with the system's "Allow <site> to use
+  your microphone?" dialog as before.
 - A right-click on a page is no longer recorded as an `input-wedge`
   incident. Chromium's context menu opens on the press and takes the
   button's release, so the window released the button itself after every

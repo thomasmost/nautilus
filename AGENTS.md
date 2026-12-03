@@ -504,6 +504,11 @@ Ninja on `PATH`:
   point.
 - **The microphone and the camera are the user's to give.** An Alloy
   browser without a permission handler refuses every `getUserMedia`.
+  The page's own permission controls, the `<usermedia>` and
+  `<geolocation>` elements, are switched off (`DISABLED_BLINK_FEATURES`
+  in `engine.rs`, C20): a click on one asks through Chromium's
+  permission prompt, which a windowless browser cannot show and CEF
+  then ignores, so the site must be left to fall back to the call.
   `TabPermissionHandler::on_request_media_access_permission`
   (`delegate.rs`) reports `EngineEvent::MediaAccessRequested` (through
   `ViewState::report`, so a popup's request waits for its tab), then keeps

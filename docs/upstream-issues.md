@@ -506,6 +506,36 @@ environment hook's four list switches go through it. Never
 or the two `blink` lists. Re-check on a CEF bump by running with
 `NAUTILUS_CHROMIUM_SWITCHES=disable-features=NoSuchFeature`.
 
+### C20: a page's own permission control asks through a prompt a windowless browser cannot answer
+
+Chromium 156 has the `<usermedia>` and `<geolocation>` elements
+(`HTMLUserMediaElement`, `HTMLGeolocationElement`). A click on one does
+not call `getUserMedia` or `navigator.geolocation`: it asks the browser
+for a permission prompt, which reaches the embedder as
+`CefPermissionHandler::OnShowPermissionPrompt`, not as
+`OnRequestMediaAccessPermission`. A windowless (Alloy style) browser
+that does not handle it has the request ignored, and nothing tells the
+page: Google Meet's "Use microphone and camera" buttons, which are
+`<usermedia>` elements, did nothing at all (seen 2026-12-03; the run
+log has the presses reaching the page and no media request after them).
+
+Handling the prompt was tried the same day: `on_show_permission_prompt`
+reported the request to the model, and the user's Allow called the
+prompt callback with `CEF_PERMISSION_RESULT_ACCEPT`. Chromium opened a
+second prompt for the same permissions at once, and the process ended
+with a trap (exit 133, no crash file of the system's) when that one was
+accepted too. On a locally built, ad hoc signed bundle; the cause was
+not found (the build has no symbols). So the elements are switched off
+instead: `disable-blink-features=UserMediaElement,GeolocationElement`
+(`DISABLED_BLINK_FEATURES` in `engine.rs`). A site that looks for the
+element then uses `getUserMedia`, which is asked about as before.
+
+To see whether a CEF bump changes this: a page with `<usermedia
+type="camera microphone">`, `NAUTILUS_CHROMIUM_SWITCHES` cannot turn a
+feature back on, so remove the names from the list in a local build,
+click the element, and see whether one prompt is asked and the stream
+arrives.
+
 ### C19: a namespace the bridge pins stops Chromium's update of that context's APIs at the pin
 
 The bridge replaces `chrome.tabs`, `chrome.windows`, `chrome.tabGroups`,

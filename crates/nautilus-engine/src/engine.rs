@@ -1142,6 +1142,20 @@ const DISABLED_FEATURES: &[&str] = &[
     "AimEnabled",
 ];
 
+/// Blink features turned off: the page's own permission controls, the
+/// `<usermedia>` and `<geolocation>` elements. A click on one asks
+/// through Chromium's permission prompt (`on_show_permission_prompt`),
+/// not through `getUserMedia` or `navigator.geolocation`. A windowless
+/// browser has no such prompt, so CEF ignores the request and the click
+/// does nothing; and answering the prompt from the handler ourselves
+/// (tried 2026-12-03, for the microphone and the camera) had Chromium
+/// open a second prompt and trap when that one was accepted. With the
+/// elements off, a site that looks for them falls back to the calls,
+/// which the model asks about (`on_request_media_access_permission`).
+/// Google Meet's "Use microphone and camera" buttons are `<usermedia>`
+/// elements, and did nothing before this.
+const DISABLED_BLINK_FEATURES: &[&str] = &["UserMediaElement", "GeolocationElement"];
+
 /// The switches whose value is a comma-separated list of features.
 const LIST_SWITCHES: &[&str] = &[
     "enable-features",
@@ -1250,6 +1264,11 @@ wrap_app! {
                 // `docs/upstream-issues.md`).
                 if browser_process {
                     add_to_list_switch(command_line, "disable-features", DISABLED_FEATURES);
+                    add_to_list_switch(
+                        command_line,
+                        "disable-blink-features",
+                        DISABLED_BLINK_FEATURES,
+                    );
                 }
                 // Chromium switches for a scripted run (CI's smoke test on a
                 // runner without a GPU, a verbose Chromium log): a
@@ -1438,6 +1457,7 @@ mod tests {
 
     #[cfg(feature = "test-hooks")]
     use super::pump_interval;
+    use super::{DISABLED_BLINK_FEATURES, LIST_SWITCHES};
     use super::{
         PumpScheduler, Spinning, armed_after_spin, data_to_adopt, merged_list, next_deadline,
     };
@@ -1515,6 +1535,24 @@ mod tests {
         assert_eq!(merged_list("X, A ,Y", &["A", "B"]), "X,A,Y,B");
         assert_eq!(merged_list("X", &[]), "X");
         assert_eq!(merged_list("X", &["", " "]), "X");
+    }
+
+    /// The page's own permission controls ask through a prompt that a
+    /// windowless browser cannot show: both are off, added to whatever
+    /// the switch already lists.
+    #[test]
+    fn the_permission_elements_are_turned_off_beside_what_the_switch_holds() {
+        assert!(DISABLED_BLINK_FEATURES.contains(&"UserMediaElement"));
+        assert!(DISABLED_BLINK_FEATURES.contains(&"GeolocationElement"));
+        assert!(LIST_SWITCHES.contains(&"disable-blink-features"));
+        assert_eq!(
+            merged_list("", DISABLED_BLINK_FEATURES),
+            "UserMediaElement,GeolocationElement"
+        );
+        assert_eq!(
+            merged_list("SomethingElse", DISABLED_BLINK_FEATURES),
+            "SomethingElse,UserMediaElement,GeolocationElement"
+        );
     }
 
     #[test]
