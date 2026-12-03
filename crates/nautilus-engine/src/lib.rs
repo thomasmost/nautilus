@@ -50,20 +50,17 @@ pub use crate::extensions::web_store_item_id;
 pub use crate::frame::Frame;
 pub use crate::host::TabHost;
 
-/// The log target of the text a page or an extension wrote or evaluated:
-/// its console messages, the extension manager page's, a bridge page's,
-/// and a test control's script answers. The browser's run log is written by
-/// osmena's recorder (`osmena-shell/src/diagnostics/logger.rs`), which keeps
-/// a record of the engine's own target at debug level, and page text is
-/// not for a file kept for five runs. So this target begins with none of the
-/// prefixes the recorder takes (`osmena_`, this crate's name, the binary's
-/// name), so the recorder keeps none of its lines at info or debug. On stderr
-/// its info lines show under the binary's default filter (`info`, in
-/// `main.rs`); `RUST_LOG=warn` hides them, and `RUST_LOG=web_page_text=debug`
-/// adds the debug ones. The recorder also keeps every warning and error
-/// whatever its target, so page text is never logged at those levels: see
-/// [`page_text_level`].
-pub(crate) const PAGE_TEXT_TARGET: &str = "web_page_text";
+// The log target of the text a page or an extension wrote or evaluated (its
+// console messages, the extension manager page's, a bridge page's, and a test
+// control's script answers) is osmena's `PAGE_TEXT_TARGET`, the one string the
+// recorder and the engines share: it begins with none of the prefixes the
+// recorder takes (`osmena_`, this crate's name, the binary's name), so the
+// recorder keeps none of its lines at info or debug. On stderr its info lines
+// show under the binary's default filter (`info`, in `main.rs`); `RUST_LOG=warn`
+// hides them, and `RUST_LOG=web_page_text=debug` adds the debug ones. The
+// recorder keeps every warning and error whatever its target, so page text is
+// never logged at those levels: see [`page_text_level`].
+pub(crate) use osmena_core::diagnostics::PAGE_TEXT_TARGET;
 
 /// What a page's console call said its message was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
