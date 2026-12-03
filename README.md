@@ -240,7 +240,9 @@ under `<dir>` instead, for a second Nautilus beside the first.
 ## Tests
 
 - `cargo test --workspace` — unit tests in `nautilus-engine` (frame
-  composition, key mapping; nothing starts Chromium). The model, chrome,
+  composition, key mapping, the facts a view reports, and a test that
+  reads the sources and fails on a CEF handler method outside the guard;
+  nothing starts Chromium). The model, chrome,
   and routing tests live in osmena.
 - `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo fmt --all --check` — what CI runs.
@@ -378,6 +380,27 @@ under `<dir>` instead, for a second Nautilus beside the first.
   and 25. **Status:** on 2026-11-28, 31 checks passed and none failed;
   on the build before the fix 12 of the 30 it then had failed (no
   field saw a key, and the field with its own undo got Chromium's). Not in CI.
+- `ci/diagnostics/run.sh [wedge] [panic] [block] [kill] [stall]` (macOS,
+  the bundle built with `--features test-hooks`; judged by its exit
+  status, never through a pipe; no name runs all five) — the diagnostics
+  in the real browser. Five launches on scratch data directories, each
+  with a fault induced through osmena's `OSMENA_TEST_FAULT`: a pointer
+  press with no release, after which the Diagnostics panel is opened and
+  a report saved, which must list the incident that healed it; a panic in
+  a profile's turn (osmena's boundary, not inside a CEF handler), which
+  must leave a report and a browser that goes on to its `--exit-after`; a
+  main thread blocked for 20 s, which must have a hang report on disk
+  before the block ends and both samples in it by the exit; a `kill -9`,
+  which must leave a post-mortem within 30 s without the browser being
+  started again; and a main thread blocked for 5 s, which must be
+  recorded as a stall with its length, its phase and a sample of the
+  threads, and as no hang. Exit status 0 when every check passes, 1 when
+  one fails, 2 when the run could not be made. `DIAGNOSTICS_LOGS=<dir>`
+  keeps the logs and the reports in `<dir>`; a failed run keeps them under
+  `ci/diagnostics/out/failed-<time>/`. `python3 -I ci/diagnostics/run.py
+  --self-test` checks the run's own judging on sample text, with no launch
+  and no bundle. Run it after any change to a CEF handler, to `guard.rs`,
+  or to the osmena revision.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -731,6 +754,34 @@ engine glue. Each item must pass.
     the address bar focused over the document, Cmd+F opens the find
     bar at once.
 
+27. **Diagnostics panel.** With a page focused, Shift+Opt+Cmd+D
+    (Ctrl+Shift+Alt+D on Windows) opens the Diagnostics panel over the
+    window; the same chord and Escape close it. With no pointer: Up,
+    Down, Home, End, Page Up and Page Down move through it, Enter runs
+    the focused row's action, folds or unfolds a heading, or shows an
+    incident's report, S saves a report, C copies it, O opens the
+    reports folder and R resets input. The saved report lists this
+    window's tabs with what the engine says of each view (its size,
+    focus, "renderer answers: yes").
+
+28. **A page that stops answering.** In a page's console (Inspect),
+    run `while(true){}`. When Chromium reports that the page has not
+    answered, a "not responding" bar shows over that tab with Wait and
+    Stop; the other tabs and the chrome answer as before. Wait takes the
+    bar away, and Chromium asks again if the page still does not answer;
+    Stop ends the page, and the crash panel with Reload follows. A report
+    of kind `tab-unresponsive` is in the reports folder
+    (`~/Library/Application Support/Nautilus/diagnostics/` on macOS).
+
+29. **Reports after a death.** Force quit the browser (Opt+Cmd+Esc).
+    Within half a minute, without starting it again,
+    `~/Library/Application Support/Nautilus/diagnostics/` has a
+    `run-…-post-mortem.md` for that run. Start it again: no second
+    post-mortem is written, and the panel lists the first among its
+    incidents.
+
+Items 27 to 29 have not yet been run by hand.
+
 ## Packaging
 
 ### macOS
@@ -839,6 +890,21 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   bundle: https://aka.ms/vs/17/release/vc_redist.x64.exe.
 
 ### Known limitations
+
+- **Diagnostics.** A panic in a CEF handler in the browser process is
+  contained, and the view's state is left as it was when the handler
+  failed, until its tab is reloaded. The status area says a report was
+  saved: that is so when the recorder wrote a panic report, which it does
+  once per place a panic happens in, per run. It is not so for a second
+  panic at the same place in a run (the first report stands), for a panic
+  in a renderer process (no recorder runs there), or when the recorder
+  could not write a report. A handler in a renderer process (the store's
+  shim, an extension page's bridge) is contained without a report. A side
+  panel's page that stops answering gets no bar, and Chromium goes on
+  waiting. A drag session's and a media request's release at a renderer's
+  end are not covered by a unit test (they hold CEF objects). Windows has
+  no hang stacks and no pointer probes (osmena's limits), and nothing of
+  the diagnostics was built or run there.
 
 - A side panel's page holds `runtime.sendMessage` for its first messages
   (the hold in `docs/bridge-protocol.md`). A call whose argument shape

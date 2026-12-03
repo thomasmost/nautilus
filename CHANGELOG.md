@@ -155,6 +155,19 @@ has no releases yet; `Unreleased` holds everything on `main`.
 
 ### Added
 
+- Diagnostics. Nautilus keeps a run log and writes a report when the
+  browser freezes or panics, when a tab's page crashes or stops
+  answering, and when it finds input held that nothing released, in
+  `diagnostics/` beside its profiles. On macOS, a browser that dies
+  outright has its post-mortem written by a small watcher process.
+  Shift+Opt+Cmd+D (Ctrl+Shift+Alt+D on Windows) opens a Diagnostics
+  panel that works without the pointer: it shows what the window holds
+  and why, runs a pointer test, saves or copies a report, and resets
+  input (osmena ce967e7).
+- A page that has stopped answering says so: when Chromium reports that
+  a tab's page is not responding, a "not responding" bar shows over the
+  tab, with Wait and Stop.
+
 - Files can be dragged from the Finder (or any application) onto a
   page: a drop zone sees the drag enter, move and drop, and reads the
   files. Dragging out of a page to another application is still not
@@ -278,6 +291,17 @@ has no releases yet; `Unreleased` holds everything on `main`.
   `on_before_browse` and `location.replace` here).
 
 ### Fixed
+
+- A fault inside one of Chromium's callbacks in the browser process no
+  longer ends the browser with every profile's windows: it is contained
+  and reported in the status area, and a panic report is saved (once per
+  place the panic happens in, per run). A fault in a renderer process is
+  contained without a report.
+- A tab whose page crashed in the middle of a drag, with files held
+  over it, with its context menu open, or while its `<select>` list had
+  every other tab paused, no longer leaves any of that behind.
+- A fault while Chromium's work is being run no longer stops every
+  profile's pages for good.
 
 - Nautilus no longer freezes on a click beside the bookmark popover.
   With the popover open, a click on the page, on the star again, or on
