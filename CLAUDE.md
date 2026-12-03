@@ -440,7 +440,10 @@ Ninja on `PATH`:
   the end, since Chromium does not repeat one it believes is still
   shown. Never return 1 from `start_dragging` without the two
   `drag_source_*` calls to follow: Blink suppresses every input event
-  until they arrive. Not done: dragging out of the browser (an OLE
+  until they arrive. `start_dragging` stores its `DragSession` as its last
+  step, after the frame's drag image, the log line and the report, so a
+  contained panic answers 0 (CEF then ends the drag and no `drag_source_*`
+  call is owed) with no session left behind. Not done: dragging out of the browser (an OLE
   `DoDragDrop` with a nested loop inside the callback, as cefclient's
   `osr_dragdrop_win.cc`), drags between tabs or windows. Files
   dragged in from another application are done (2026-12-01): osmena
@@ -475,11 +478,11 @@ Ninja on `PATH`:
 - **The microphone and the camera are the user's to give.** An Alloy
   browser without a permission handler refuses every `getUserMedia`.
   `TabPermissionHandler::on_request_media_access_permission`
-  (`delegate.rs`) keeps Chromium's callback with the permission bits
-  in `ViewState::media_requests` under an id from `DelegateState`,
-  reports `EngineEvent::MediaAccessRequested` (through
-  `ViewState::report`, so a popup's request waits for its tab) and
-  returns 1; `TabHost::answer_media_access` calls `cont` with exactly
+  (`delegate.rs`) reports `EngineEvent::MediaAccessRequested` (through
+  `ViewState::report`, so a popup's request waits for its tab), then keeps
+  Chromium's callback with the permission bits in `ViewState::media_requests`
+  under an id from `DelegateState`, and returns 1; a panic before the keep
+  answers 0 and Chromium refuses the request with no callback held; `TabHost::answer_media_access` calls `cont` with exactly
   the bits that were asked for (anything else is Chromium's
   `INVALID_STATE`) or `cancel`. `media_request` maps the bits: the
   microphone and the camera only, so screen capture and an empty
@@ -917,7 +920,8 @@ holds). This repository's side is seven commits on `main`, `5c624aa` to
 - `21b9b1c` `crates/nautilus-engine/src/facts.rs` (new, pure, and `lib.rs`):
   what a view and the engine report, with ages and concerns.
 - `332f9cc` `delegate.rs`: `ViewState::renderer_ended` (from
-  `on_render_process_terminated` and `on_before_close`), `marks_unresponsive`,
+  `on_render_process_terminated` and `on_before_close`), `accepts_unresponsive`
+  and `mark_unresponsive` (the handler keeps the callback between them),
   `answers_again`, the unresponsive callback kept per tab;
   `on_render_process_unresponsive` and `on_render_process_responsive`
   implemented. `host.rs`: `TabHost::diagnose`, `reset_input`,
@@ -1045,14 +1049,16 @@ at `~/.local/share/cef-156`), the bundle built with
   process has no recorder and writes nothing. When the recorder's lock stays
   busy past its patience, the hook tries a bare report, and writes nothing if
   that fails.
-- A side panel's page that stops answering gets no bar (`marks_unresponsive`
-  answers false for a panel's view, so Chromium goes on waiting).
+- A side panel's page that stops answering gets no bar (`accepts_unresponsive`
+  is false for a panel's view, and the handler answers 0 before it keeps a
+  callback, so Chromium goes on waiting).
 - The unresponsive callback is kept for a tab only, answered once by
   `end_unresponsive` (`terminate` or `wait`), and dropped unanswered when the
-  renderer answers again, ends, or the view closes. If the handler panics after
-  it has marked the tab and before it keeps the callback, the bar shows with
-  nothing behind it: Wait and Stop do nothing. Chromium's default for a method
-  that answers nothing is to keep waiting.
+  renderer answers again, ends, or the view closes. The handler keeps the
+  callback before it marks the tab (`mark_unresponsive`), so the bar is never
+  shown without one. If marking panics after the callback is kept, no bar
+  shows and the callback stays held until the renderer answers: Chromium waits,
+  as it does for a method that answers nothing.
 - A panic in a renderer process: the guard contains it, nobody is told, and the
   helper processes leave `main` before the logger is installed; the default panic
   hook prints to stderr.

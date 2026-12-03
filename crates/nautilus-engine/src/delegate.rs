@@ -788,20 +788,24 @@ impl ViewState {
         }
     }
 
-    /// Chromium says the renderer has answered nothing for 15 s. A tab
-    /// says so to the model and answers true: its callback is to be
-    /// kept. A side panel's view may not report it and answers false.
-    pub(crate) fn marks_unresponsive(&self) -> bool {
-        if self.is_panel() {
-            return false;
-        }
+    /// Whether this view may say its renderer stopped answering: a tab
+    /// may, a side panel's view may not (`panel_reports`), and Chromium
+    /// then goes on waiting for it.
+    pub(crate) fn accepts_unresponsive(&self) -> bool {
+        !self.is_panel()
+    }
+
+    /// Chromium says the renderer has answered nothing for 15 s: the tab
+    /// says so to the model. Its callback is kept before this is called
+    /// (`on_render_process_unresponsive`), so the bar never shows without
+    /// one behind it.
+    pub(crate) fn mark_unresponsive(&self) {
         self.unresponsive_since.set(Some(Instant::now()));
         log::warn!("tab {}: the page's renderer does not answer", self.label());
         self.report(|tab| EngineEvent::TabUnresponsive {
             tab,
             unresponsive: true,
         });
-        true
     }
 
     /// The renderer answers again (or the user said to go on waiting
@@ -1242,12 +1246,17 @@ wrap_permission_handler! {
                     "media request {id}: {origin} asks for the {}",
                     request.devices()
                 );
+                // Reported before the callback is kept: a panic here returns
+                // the default (refused), and no callback is left held for a
+                // request Chromium has denied. The answer comes on a later
+                // turn (`TabHost::answer_media_access`), so the callback is
+                // in place by then, held or replayed at `adopt`.
+                self.view
+                    .report(move |tab| EngineEvent::MediaAccessRequested { tab, request });
                 self.view
                     .media_requests
                     .borrow_mut()
                     .insert(id, (callback.clone(), requested_permissions));
-                self.view
-                    .report(move |tab| EngineEvent::MediaAccessRequested { tab, request });
                 1
             })
         }
@@ -1437,7 +1446,15 @@ wrap_render_handler! {
                         None => frame.hide_drag_image(),
                     }
                 }
-                // The session it replaces (CEF drag data) is let go of after the borrow.
+                log::debug!(
+                    "tab {}: drag started at ({x}, {y}), allowed {allowed_ops:?}",
+                    self.view.label()
+                );
+                self.view.report(EngineEvent::FrameReady);
+                // The session is stored last: after a panic above, the
+                // answer is 0 and no `drag_source_*` call follows, so no
+                // session may be left behind. The session it replaces (CEF
+                // drag data) is let go of after the borrow.
                 let displaced = self.view.drag.borrow_mut().replace(DragSession {
                     data,
                     allowed: allowed_ops,
@@ -1447,11 +1464,6 @@ wrap_render_handler! {
                     started: Instant::now(),
                 });
                 drop(displaced);
-                log::debug!(
-                    "tab {}: drag started at ({x}, {y}), allowed {allowed_ops:?}",
-                    self.view.label()
-                );
-                self.view.report(EngineEvent::FrameReady);
                 1
             })
         }
@@ -2074,16 +2086,19 @@ wrap_request_handler! {
                     return 0;
                 };
                 let view = self.view.clone();
-                if !view.marks_unresponsive() {
+                if !view.accepts_unresponsive() {
                     return 0;
                 }
-                // Kept until the user answers the bar; a callback from
-                // an earlier wait is let go of after the borrow.
+                // Kept first, so the bar the next call shows has its Wait
+                // and Stop behind it, even if marking the tab panics. Kept
+                // until the user answers the bar; a callback from an earlier
+                // wait is let go of after the borrow.
                 let displaced = view
                     .unresponsive_callback
                     .borrow_mut()
                     .replace(callback.clone());
                 drop(displaced);
+                view.mark_unresponsive();
                 1
             })
         }
@@ -2793,7 +2808,8 @@ mod tests {
     fn only_a_tab_says_its_page_stopped_answering() {
         let delegate = Rc::new(DelegateState::default());
         let tab = view(&delegate, TabId(5));
-        assert!(tab.marks_unresponsive());
+        assert!(tab.accepts_unresponsive());
+        tab.mark_unresponsive();
         assert!(tab.unresponsive_since.get().is_some());
         let events = delegate.drain();
         assert!(matches!(
@@ -2816,10 +2832,10 @@ mod tests {
         tab.answers_again();
         assert!(delegate.drain().is_empty(), "said once");
 
-        // A panel may not report it (`panel_reports`), so its callback
-        // is not kept and Chromium goes on waiting.
+        // A side panel's view may not report it (`panel_reports`), so the
+        // handler returns before it keeps a callback, and Chromium goes on waiting.
         let panel = panel_view(&delegate, TabId(9), Some(TabId(5)));
-        assert!(!panel.marks_unresponsive());
+        assert!(!panel.accepts_unresponsive());
         assert!(panel.unresponsive_since.get().is_none());
         assert!(delegate.drain().is_empty());
     }
