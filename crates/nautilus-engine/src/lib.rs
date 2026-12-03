@@ -49,3 +49,54 @@ pub use crate::engine::{Engine, INFO, Runtime, run_helper, run_subprocess};
 pub use crate::extensions::web_store_item_id;
 pub use crate::frame::Frame;
 pub use crate::host::TabHost;
+
+/// The log target of the text a page or an extension wrote or evaluated:
+/// its console messages, the extension manager page's, a bridge page's,
+/// and a test control's script answers. The browser's run log is written by
+/// osmena's recorder (`osmena-shell/src/diagnostics/logger.rs`), which keeps
+/// a record of the engine's own target at debug level, and page text is
+/// not for a file kept for five runs. So this target begins with none of the
+/// prefixes the recorder takes (`osmena_`, this crate's name, the binary's
+/// name): page text reaches stderr under a filter that names this target
+/// (`RUST_LOG=web_page_text=info`), and never the run log at debug level.
+/// The recorder also keeps every warning and error whatever its target, so
+/// a page's `console.warn` and `console.error` still reach the run log; that
+/// is osmena's rule, and `CLAUDE.md` says so.
+pub(crate) const PAGE_TEXT_TARGET: &str = "web_page_text";
+
+#[cfg(test)]
+mod page_text_target_tests {
+    use super::PAGE_TEXT_TARGET;
+    use log::Level;
+
+    /// The prefixes the recorder takes at debug level, copied from osmena's
+    /// rule: `records` in `osmena-shell/src/diagnostics/logger.rs` takes
+    /// `osmena_`, and `record_targets` (`osmena-shell/src/lib.rs`) passes the
+    /// engine's crate (`crate_of` of its type's path) and the binary's name
+    /// with `-` as `_`.
+    const RECORDED_PREFIXES: [&str; 3] = ["osmena_", "nautilus_engine", "nautilus"];
+
+    #[test]
+    fn this_crate_is_named_as_the_recorder_prefixes_expect() {
+        assert_eq!(module_path!().split("::").next(), Some("nautilus_engine"));
+    }
+
+    #[test]
+    fn page_text_is_not_taken_by_the_recorder_at_info_or_debug() {
+        for level in [Level::Info, Level::Debug] {
+            let recorded = RECORDED_PREFIXES
+                .iter()
+                .any(|prefix| PAGE_TEXT_TARGET.starts_with(prefix));
+            assert!(
+                !recorded,
+                "{PAGE_TEXT_TARGET} is taken by the run log at {level}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_page_text_target_is_a_target_of_its_own() {
+        assert!(!PAGE_TEXT_TARGET.is_empty());
+        assert_ne!(PAGE_TEXT_TARGET, module_path!());
+    }
+}

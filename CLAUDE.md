@@ -87,8 +87,10 @@ Ninja on `PATH`:
   judging on sample text, with no launch and no bundle. Run it after any
   change to a CEF handler, to `guard.rs`, or to the osmena revision.
 - Scripted runs: `RUST_LOG=nautilus_engine=debug` logs a tab's browser
-  creation, load start, loading state and title (and the extension
-  manager's page); `NAUTILUS_CHROMIUM_SWITCHES=name,name=value` appends
+  creation, load start, loading state and title; a page's console messages
+  (and the extension manager's page's) are logged under `web_page_text`, so
+  `RUST_LOG=info,web_page_text=info` shows them on stderr (see the convention
+  "Page console text has its own target"); `NAUTILUS_CHROMIUM_SWITCHES=name,name=value` appends
   Chromium switches in the browser process
   (`on_before_command_line_processing`; a list of features, as in
   `disable-features=A;B`, separates its names with `;` and is added
@@ -837,6 +839,20 @@ Ninja on `PATH`:
   what makes System Settings list Nautilus as a default browser, and
   what osmena's shell checks before it offers to become the default.
   The shell answers the system's `GURL` and `odoc` Apple Events itself.
+- **Page console text is logged under `web_page_text`, never under the
+  engine's target.** `crate::PAGE_TEXT_TARGET` (`lib.rs`) is the target of
+  what a page or an extension writes to its console, of the extension
+  manager page's messages, of a bridge page's, and of a test control's
+  script answers. osmena's recorder (`osmena-shell/src/diagnostics/logger.rs`,
+  `records`) writes every record of the engine's crate at debug level to the
+  run log, so page text under the engine's target would be in a file kept
+  for five runs; the constant's test holds it to the recorder's prefixes.
+  The recorder also takes every warning and error whatever the target, so a
+  page's `console.warn` and `console.error` reach the run log: a known gap,
+  in the status section of 2026-12-03 (Known and left). Stderr shows the
+  lines under `RUST_LOG=web_page_text=info`. `ci/diagnostics/run.py` checks
+  that the marker of `ci/smoke.html`'s `console.log` is on stderr and in no
+  run log or report.
 - **Format before every commit:** `cargo fmt --all`. CI fails on formatting
   or clippy warnings.
 - **`AGENTS.md` mirrors this file.** Keep them identical.
@@ -1000,6 +1016,15 @@ at `~/.local/share/cef-156`), the bundle built with
 
 **Known and left**:
 
+- A page's `console.warn` and `console.error` reach the run log. osmena's
+  recorder takes every record at warn and error level whatever its target
+  (`records`, `level <= Warn`), so the target that keeps a page's console
+  messages out of the run log (`web_page_text`, the convention "Page console
+  text has its own target") keeps only the info and debug ones out. Changing
+  the level would change what stderr shows under `RUST_LOG=warn`. The fix
+  belongs in osmena: the recorder could take warnings and errors from its
+  own crates only, or a browser could name the targets it keeps out. Not made
+  here; the owner decides. `run.py` checks the marker of `console.log` only.
 - A view's state after a contained handler panic is left as it was when the
   handler failed, until its tab is reloaded (`guard.rs`'s doc). The Known
   panics here are `RefCell`s borrowed twice, which fail before anything is

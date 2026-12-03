@@ -1866,7 +1866,7 @@ wrap_display_handler! {
                     _ => log::Level::Info,
                 };
                 log::log!(
-                    target: "nautilus_engine::console",
+                    target: crate::PAGE_TEXT_TARGET,
                     level,
                     "{} ({}:{line})",
                     message.map(CefString::to_string).unwrap_or_default(),

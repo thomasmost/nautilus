@@ -2131,7 +2131,10 @@ mod native {
                     if message == CHANGED {
                         self.manager.on_change();
                     } else {
-                        log::debug!("extension manager page: {message}");
+                        log::debug!(
+                            target: crate::PAGE_TEXT_TARGET,
+                            "extension manager page: {message}"
+                        );
                     }
                     1
                 })

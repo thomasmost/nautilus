@@ -263,6 +263,7 @@ wrap_display_handler! {
         ) -> ::std::os::raw::c_int {
             crate::guard::run("PageDisplay::on_console_message", || {
                 log::debug!(
+                    target: crate::PAGE_TEXT_TARGET,
                     "bridge: page {} says: {}",
                     self.key,
                     message.map(CefString::to_string).unwrap_or_default()

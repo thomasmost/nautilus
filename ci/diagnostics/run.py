@@ -62,6 +62,10 @@ MARKERS = [
 ]
 PANICKED = "panicked at"
 TEST_HOOK = "TEST HOOK"
+# The console line ci/smoke.html logs (a page's console text, at info). The
+# browser writes it to stderr, and osmena's recorder must keep it out of the
+# run log and every report: a page's text is not for a file kept for five runs.
+PAGE_MARKER = "nautilus page-console marker 4b1e7c"
 # How long a launch may stay up after its --exit-after before it is killed,
 # which fails it (as ci/side-panel/run.sh).
 ALLOW = 120
@@ -183,6 +187,22 @@ def reopened_line(run_log, name):
     return False
 
 
+def page_text_problems(run_log, stderr, reports):
+    """What is wrong with a clean launch's page console text: the marker must
+    be on stderr, and in no run log and no report (`reports`: name and text).
+    Only console.log's marker is checked; a page's warnings and errors are
+    recorded by osmena whatever their target (see CLAUDE.md)."""
+    problems = []
+    if PAGE_MARKER not in stderr:
+        problems.append("the marker is not on stderr: the page did not load, or its line is filtered")
+    if PAGE_MARKER in run_log:
+        problems.append("the marker is in the run log")
+    for name, text in reports:
+        if PAGE_MARKER in text:
+            problems.append("the marker is in %s" % name)
+    return problems
+
+
 def ends_cleanly(run_log):
     """The run log's last line is the clean-exit mark."""
     lines = [line for line in run_log.splitlines() if line.strip()]
@@ -286,7 +306,10 @@ class Launch:
         os.makedirs(self.data)
         self.log_path = os.path.join(work, name + ".log")
         env = dict(os.environ)
-        env["RUST_LOG"] = "info,nautilus_engine=debug,osmena_shell=debug"
+        # web_page_text is the engine's target for page console text
+        # (PAGE_TEXT_TARGET in crates/nautilus-engine/src/lib.rs): named, so
+        # the marker's presence on stderr does not depend on the global level.
+        env["RUST_LOG"] = "info,nautilus_engine=debug,osmena_shell=debug,web_page_text=info"
         env.pop("OSMENA_TEST_FAULT", None)
         if fault:
             env["OSMENA_TEST_FAULT"] = fault
@@ -366,8 +389,25 @@ class Launch:
         run_log = self.run_log()
         check("%s: a run log exists" % self.name, bool(run_log))
         check("%s: the run log ends with the clean-exit mark" % self.name, ends_cleanly(run_log))
+        if ends_cleanly(run_log):
+            self.judge_page_text(run_log)
         check("%s: no post-mortem for a clean exit" % self.name,
               not self.files("run-*-post-mortem.md"))
+
+    def report_paths(self):
+        directory = self.directory()
+        if not directory:
+            return []
+        return [p for p in sorted(glob.glob(os.path.join(directory, "*"))) if os.path.isfile(p)]
+
+    def judge_page_text(self, run_log):
+        """A launch that ended cleanly: the page's console marker is on stderr
+        (so the page loaded and its line reached the browser) and in neither
+        the run log nor any file of the diagnostics folder."""
+        reports = [(os.path.basename(p), read(p)) for p in self.report_paths()]
+        problems = page_text_problems(run_log, self.log(), reports)
+        check("%s: a page's console text is on stderr, and in no run log or report" % self.name,
+              not problems, "; ".join(problems))
 
     def reap(self):
         """Ends what this launch left running: its exit watcher, which ends by
@@ -612,6 +652,16 @@ def self_test():
     expect("the reopening is found in the shell's lines", reopened_line(sample_log, "diagnostics"), True)
     expect("another profile's reopening is not this one's", reopened_line(sample_log, "work"), False)
     expect("a clean exit ends the log", ends_cleanly(sample_log), True)
+    marked = "0000000 shell x\n" + PAGE_MARKER + " (smoke.html:1)\n"
+    expect("the page's marker on stderr only is clean",
+           page_text_problems(sample_log, marked, [("run-x.log", sample_log)]), [])
+    expect("a page's marker in the run log is a problem",
+           len(page_text_problems(sample_log + PAGE_MARKER + "\n", marked, [])), 1)
+    expect("a page's marker in a report is a problem",
+           page_text_problems(sample_log, marked, [("x-wedge.md", "- " + PAGE_MARKER)]),
+           ["the marker is in x-wedge.md"])
+    expect("a missing marker on stderr is a problem",
+           len(page_text_problems(sample_log, "0000000 shell x\n", [])), 1)
     expect("a post-mortem with no clean exit does not end cleanly",
            ends_cleanly("0000000 shell     x\n# post-mortem noted\n"), False)
     post = "The run `20261203-120420-96603` (pid 96603) ended without a clean exit.\n\n0000000 shell     Nautilus 0.1.0 started\n"

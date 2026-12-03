@@ -204,7 +204,7 @@ def launch(suite, args, seconds, log_path, load_extension, watch):
     with lock:
         records.clear()
         pending["suite"] = suite
-    env = dict(os.environ, RUST_LOG="info,nautilus_engine=debug", NAUTILUS_PUMP_LOG="1")
+    env = dict(os.environ, RUST_LOG="info,nautilus_engine=debug,web_page_text=info", NAUTILUS_PUMP_LOG="1")
     # The browser's one test hook: it carries out cmd-N.json from this
     # directory, in order. A fresh directory per launch (mode 0700 from mkdtemp),
     # since each process starts at cmd-1.json.

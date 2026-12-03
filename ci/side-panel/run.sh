@@ -178,7 +178,7 @@ if [ "${1:-}" = serve ]; then
   allow=120   # how long the launch may stay up after its --exit-after
   # URLS is a space-separated list of addresses: no quoting on purpose.
   # shellcheck disable=SC2086
-  RUST_LOG="info,nautilus_engine=debug" NAUTILUS_TEST_CONTROL="$CONTROL" \
+  RUST_LOG="info,nautilus_engine=debug,web_page_text=info" NAUTILUS_TEST_CONTROL="$CONTROL" \
     "$app" --data-dir "$data" --profile "$profile" --exit-after "$secs" $urls \
     > "$work/out" 2>&1 &
   app_pid=$!
@@ -300,7 +300,7 @@ launch() {
   touch "$work/run-$n.started"
   ( sleep 6; open -a Finder ) &
   finder=$!
-  RUST_LOG="info,nautilus_engine=debug" NAUTILUS_PUMP_LOG=1 NAUTILUS_TEST_CONTROL="$work/ctl-$n" \
+  RUST_LOG="info,nautilus_engine=debug,web_page_text=info" NAUTILUS_PUMP_LOG=1 NAUTILUS_TEST_CONTROL="$work/ctl-$n" \
     "$app" --data-dir "$data" --profile "$profile" --exit-after "$2" https://example.com/ https://example.org/ \
     > "$work/run-$n.log" 2>&1 &
   app_pid=$!

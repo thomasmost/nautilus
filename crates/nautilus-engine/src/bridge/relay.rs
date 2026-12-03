@@ -1874,8 +1874,14 @@ impl Bridge {
             },
             #[cfg(feature = "test-hooks")]
             Pending::Inspect { label } => match value {
-                Ok(answer) => log::info!("bridge: relay {key} answers {label}: {answer}"),
-                Err(e) => log::info!("bridge: relay {key} answers {label} with an error: {e}"),
+                Ok(answer) => log::info!(
+                    target: crate::PAGE_TEXT_TARGET,
+                    "bridge: relay {key} answers {label}: {answer}"
+                ),
+                Err(e) => log::info!(
+                    target: crate::PAGE_TEXT_TARGET,
+                    "bridge: relay {key} answers {label} with an error: {e}"
+                ),
             },
             Pending::Poll => match value {
                 Ok(items) => {

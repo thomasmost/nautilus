@@ -463,7 +463,7 @@ mod native {
                         _ => log::Level::Debug,
                     };
                     log::log!(
-                        target: "nautilus_engine::console",
+                        target: crate::PAGE_TEXT_TARGET,
                         level,
                         "{message} ({}:{line})",
                         source.map(CefString::to_string).unwrap_or_default()
