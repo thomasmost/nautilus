@@ -56,6 +56,19 @@ pub(crate) fn button_flag(button: MouseButton) -> u32 {
     }
 }
 
+/// The buttons in `flags`, by name, for a report.
+pub(crate) fn buttons_down(flags: u32) -> Vec<&'static str> {
+    [
+        (FLAG_LEFT_BUTTON, "left"),
+        (FLAG_MIDDLE_BUTTON, "middle"),
+        (FLAG_RIGHT_BUTTON, "right"),
+    ]
+    .into_iter()
+    .filter(|(flag, _)| flags & flag != 0)
+    .map(|(_, name)| name)
+    .collect()
+}
+
 /// One CEF key event, in CEF's terms but without its types so the mapping
 /// is testable without a CEF build.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -736,6 +749,16 @@ mod tests {
         let (steps, carried) = wheel_steps(-0.5, 0.25);
         assert_eq!(steps, 0);
         assert!((carried + 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_buttons_held_are_named_from_their_flags() {
+        assert!(buttons_down(0).is_empty());
+        assert_eq!(buttons_down(button_flag(MouseButton::Primary)), ["left"]);
+        assert_eq!(
+            buttons_down(button_flag(MouseButton::Secondary) | button_flag(MouseButton::Auxiliary)),
+            ["middle", "right"]
+        );
     }
 
     #[test]

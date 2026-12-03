@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use cef::{
     Browser, BrowserSettings, CefString, DragOperationsMask, Frame as CefFrame, ImplBrowser,
-    ImplBrowserHost, ImplFrame, ImplMediaAccessCallback, KeyEvent, KeyEventType, MouseButtonType,
-    MouseEvent, WindowInfo,
+    ImplBrowserHost, ImplFrame, ImplMediaAccessCallback, ImplUnresponsiveProcessCallback, KeyEvent,
+    KeyEventType, MouseButtonType, MouseEvent, WindowInfo,
 };
 use dpi::PhysicalSize;
 use keyboard_types::{Key, KeyState, NamedKey};
+use osmena_core::diagnostics::Fact;
 use osmena_core::{
     ButtonAction, EngineEvent, EngineInput, KeyInput, MouseButton, PageCommand, PendingTab, TabId,
 };
@@ -25,6 +26,7 @@ use crate::delegate::{
 use crate::devtools;
 use crate::engine::Engine;
 use crate::extensions::ExtensionManager;
+use crate::facts::{self, ViewReading};
 use crate::frame::Frame;
 use crate::input::{self, KeyEventKind};
 use crate::panel::{self, Resized, Retires, ViewKind, ViewSizes, Views, dip_size};
@@ -303,6 +305,75 @@ impl TabHost {
         }
     }
 
+    /// What `diagnose` reads for `view`, as plain values. A borrow taken
+    /// elsewhere is named as unreadable rather than waited for, and a
+    /// popup pause that cannot be read counts as open, so no concern is
+    /// raised about a pause that may well have an owner.
+    fn reading(&self, view: TabId) -> ViewReading {
+        let Some(entry) = self.tabs.get(view) else {
+            return ViewReading::default();
+        };
+        let state = &entry.view;
+        let host = entry.browser.host();
+        let mut unreadable = Vec::new();
+        let standing = crate::popup_pause::standing();
+        if standing.is_none() {
+            unreadable.push("popup pause");
+        }
+        let popup_open = match standing {
+            None => true,
+            Some((owner, _)) => owner.is_some(),
+        };
+        let drag_for = match state.drag.try_borrow() {
+            Ok(drag) => drag.as_ref().map(|drag| drag.started.elapsed()),
+            Err(_) => {
+                unreadable.push("drag session");
+                None
+            }
+        };
+        let menu_for = match state.context_menu.try_borrow() {
+            Ok(menu) => menu.as_ref().map(|menu| menu.opened.elapsed()),
+            Err(_) => {
+                unreadable.push("menu point");
+                None
+            }
+        };
+        let media_requests = match state.media_requests.try_borrow() {
+            Ok(held) => held.len(),
+            Err(_) => {
+                unreadable.push("media requests");
+                0
+            }
+        };
+        ViewReading {
+            known: true,
+            has_host: host.is_some(),
+            panel: state.is_panel(),
+            shown: if state.is_panel() {
+                !state.hidden.get()
+            } else {
+                self.shown_tab.get() == Some(view)
+            },
+            dip_size: state.dip_size.get(),
+            scale: state.scale.get(),
+            focused: state.focused.get(),
+            hidden: state.hidden.get(),
+            debugged: state.debugged.get(),
+            paused: state.paused.get(),
+            popup_open,
+            closing: state.closing.get(),
+            drag_for,
+            files_over: state.files_over.get(),
+            files_quiet_for: state.files_seen.get().map(|seen| seen.elapsed()),
+            menu_for,
+            media_requests,
+            buttons_down: input::buttons_down(self.button_flags.get()),
+            unresponsive_for: state.unresponsive_since.get().map(|since| since.elapsed()),
+            unresponsive_now: host.is_some_and(|host| host.is_render_process_unresponsive() != 0),
+            unreadable,
+        }
+    }
+
     /// End the tab's drag: with a drop at `drop` (the pointer is over
     /// the view, and the page gets `drop` there), or cancelled. The
     /// source gets `dragend` either way, with the operation the target
@@ -365,6 +436,8 @@ fn enter_files(
     paths: &[std::path::PathBuf],
     event: &MouseEvent,
 ) {
+    // Every hover refreshes it, so silence later means the drag is over.
+    entry.view.files_seen.set(Some(std::time::Instant::now()));
     if entry.view.files_over.get() {
         return;
     }
@@ -775,6 +848,7 @@ impl TabHostApi for TabHost {
                 host.drag_target_drag_over(Some(&event), files_allowed());
             }
             EngineInput::FilesLeft => {
+                entry.view.files_seen.set(None);
                 if entry.view.files_over.replace(false) {
                     host.drag_target_drag_leave();
                     let cursor = entry.view.cursor.get();
@@ -796,6 +870,7 @@ impl TabHostApi for TabHost {
                 host.drag_target_drag_over(Some(&event), files_allowed());
                 host.drag_target_drop(Some(&event));
                 entry.view.files_over.set(false);
+                entry.view.files_seen.set(None);
                 log::debug!(
                     "tab {}: {} file(s) dropped at ({}, {})",
                     entry.view.label(),
@@ -966,6 +1041,76 @@ impl TabHostApi for TabHost {
         } else {
             callback.cancel();
         }
+    }
+
+    /// The user's answer to the "not responding" bar: go on waiting for
+    /// the page (Chromium asks again in 15 s if it still does not
+    /// answer), or end its renderer, which Chromium then reports as
+    /// terminated and the model shows as a crashed tab.
+    fn end_unresponsive(&self, view: TabId, stop: bool) {
+        let Some(entry) = self.tabs.get(view) else {
+            return;
+        };
+        let callback = entry.view.unresponsive_callback.borrow_mut().take();
+        let Some(callback) = callback else {
+            log::debug!("{view:?}: no unresponsive renderer is waited on");
+            return;
+        };
+        if stop {
+            log::info!(
+                "tab {}: ending its renderer, which did not answer",
+                entry.view.label()
+            );
+            callback.terminate();
+        } else {
+            entry.view.unresponsive_since.set(None);
+            callback.wait();
+        }
+    }
+
+    /// What the engine holds for `view` that bears on its input and its
+    /// painting. Called when a snapshot is taken, never per frame.
+    fn diagnose(&self, view: TabId) -> Vec<Fact> {
+        facts::view_facts(&self.reading(view))
+    }
+
+    /// Let go of every hold on `view`'s pointer and keys: the buttons
+    /// believed down, a drag, hovering files, a menu point, the pause
+    /// of the other views. Safe for a view with nothing held, a panel's
+    /// view, and a view whose renderer is gone: each part is let go of
+    /// only if it is held.
+    fn reset_input(&self, view: TabId) {
+        // The buttons are the host's, whichever view is named.
+        self.button_flags.set(0);
+        crate::popup_pause::release_all();
+        let Some(entry) = self.tabs.get(view) else {
+            return;
+        };
+        match entry
+            .view
+            .context_menu
+            .try_borrow_mut()
+            .map(|mut menu| menu.take())
+        {
+            Ok(menu) => drop(menu),
+            Err(_) => log::warn!(
+                "tab {}: the context menu is in use, so it is not let go of",
+                entry.view.label()
+            ),
+        }
+        let files = entry.view.files_over.replace(false);
+        entry.view.files_seen.set(None);
+        let Some(host) = entry.browser.host() else {
+            return;
+        };
+        // A cancelled drag, with the `dragend` Blink waits for.
+        self.end_drag(entry, &host, None);
+        if files {
+            host.drag_target_drag_leave();
+        }
+        // Blink lets go of a capture it believes it has.
+        host.send_capture_lost_event();
+        log::info!("tab {}: input reset", entry.view.label());
     }
 
     /// Chromium's find-in-page: it highlights every match, selects and

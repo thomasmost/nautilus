@@ -3,8 +3,6 @@
 //! turned into osmena's facts. A fact with a concern is something that
 //! can keep input from a page and has outlived what justified it.
 
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 use osmena_core::diagnostics::Fact;
@@ -55,6 +53,9 @@ pub(crate) struct ViewReading {
     pub unresponsive_for: Option<Duration>,
     /// Chromium's own word now (`is_render_process_unresponsive`).
     pub unresponsive_now: bool,
+    /// What could not be read now because a borrow of it was taken
+    /// elsewhere: named in one fact rather than guessed.
+    pub unreadable: Vec<&'static str>,
 }
 
 /// What the engine holds as a whole, read at one moment.
@@ -68,6 +69,13 @@ pub(crate) struct EngineReading {
     pub paused_views: usize,
     pub popup_owner: Option<i32>,
     pub contained_panics: u64,
+    /// What could not be read now, as for [`ViewReading::unreadable`].
+    pub unreadable: Vec<&'static str>,
+}
+
+/// The fact that names what could not be read, when anything could not.
+fn unreadable_fact(names: &[&'static str]) -> Option<Fact> {
+    (!names.is_empty()).then(|| plain("not read now", names.join(", ")))
 }
 
 fn fact(label: &str, value: impl Into<String>, concern: Option<String>) -> Fact {
@@ -194,12 +202,13 @@ pub(crate) fn view_facts(view: &ViewReading) -> Vec<Fact> {
         unresponsive
             .then(|| "the page's renderer does not answer: the page takes no input".to_string()),
     ));
+    facts.extend(unreadable_fact(&view.unreadable));
     facts
 }
 
 /// The facts of the engine as a whole.
 pub(crate) fn engine_facts(engine: &EngineReading) -> Vec<Fact> {
-    vec![
+    let mut facts = vec![
         plain("live browsers", engine.live_browsers.to_string()),
         fact(
             "spinning",
@@ -238,7 +247,9 @@ pub(crate) fn engine_facts(engine: &EngineReading) -> Vec<Fact> {
                     .to_string()
             }),
         ),
-    ]
+    ];
+    facts.extend(unreadable_fact(&engine.unreadable));
+    facts
 }
 
 #[cfg(test)]
@@ -382,6 +393,23 @@ mod tests {
             ..healthy()
         });
         assert_eq!(value(&now_only, "renderer answers"), "no");
+    }
+
+    #[test]
+    fn a_thing_that_could_not_be_read_is_named_not_guessed() {
+        let facts = view_facts(&ViewReading {
+            unreadable: vec!["drag session", "menu point"],
+            ..healthy()
+        });
+        assert!(facts.iter().all(|fact| fact.label != "drag session"));
+        assert_eq!(value(&facts, "not read now"), "drag session, menu point");
+        assert!(concerns(&facts).is_empty());
+        let engine = engine_facts(&EngineReading {
+            unreadable: vec!["popup pause"],
+            ..EngineReading::default()
+        });
+        assert_eq!(value(&engine, "not read now"), "popup pause");
+        assert!(concerns(&engine).is_empty());
     }
 
     #[test]

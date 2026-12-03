@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use cef::rc::Rc as _;
 use cef::{
@@ -22,18 +23,18 @@ use cef::{
     ImplContextMenuParams, ImplDialogHandler, ImplDisplayHandler, ImplDownloadHandler,
     ImplDownloadImageCallback, ImplDownloadItem, ImplDragData, ImplFileDialogCallback,
     ImplFindHandler, ImplFrame, ImplImage, ImplKeyboardHandler, ImplLifeSpanHandler,
-    ImplLoadHandler, ImplPermissionHandler, ImplRenderHandler, ImplRequest, ImplRequestContext,
-    ImplRequestHandler, ImplRunContextMenuCallback, KeyEvent, KeyEventType, KeyboardHandler,
-    LifeSpanHandler, LoadHandler, LogSeverity, MediaAccessCallback, MenuModel, PaintElementType,
-    PermissionHandler, ProcessId, ProcessMessage, Rect, RenderHandler, Request, RequestContext,
-    RequestHandler, RunContextMenuCallback, ScreenInfo, TerminationStatus, TransitionType,
-    WindowOpenDisposition, WrapClient, WrapContextMenuHandler, WrapDialogHandler,
-    WrapDisplayHandler, WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler,
-    WrapKeyboardHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapPermissionHandler,
-    WrapRenderHandler, WrapRequestHandler, wrap_client, wrap_context_menu_handler,
-    wrap_dialog_handler, wrap_display_handler, wrap_download_handler, wrap_download_image_callback,
-    wrap_find_handler, wrap_keyboard_handler, wrap_life_span_handler, wrap_load_handler,
-    wrap_permission_handler, wrap_render_handler, wrap_request_handler,
+    ImplLoadHandler, ImplMediaAccessCallback, ImplPermissionHandler, ImplRenderHandler,
+    ImplRequest, ImplRequestContext, ImplRequestHandler, ImplRunContextMenuCallback, KeyEvent,
+    KeyEventType, KeyboardHandler, LifeSpanHandler, LoadHandler, LogSeverity, MediaAccessCallback,
+    MenuModel, PaintElementType, PermissionHandler, ProcessId, ProcessMessage, Rect, RenderHandler,
+    Request, RequestContext, RequestHandler, RunContextMenuCallback, ScreenInfo, TerminationStatus,
+    TransitionType, UnresponsiveProcessCallback, WindowOpenDisposition, WrapClient,
+    WrapContextMenuHandler, WrapDialogHandler, WrapDisplayHandler, WrapDownloadHandler,
+    WrapDownloadImageCallback, WrapFindHandler, WrapKeyboardHandler, WrapLifeSpanHandler,
+    WrapLoadHandler, WrapPermissionHandler, WrapRenderHandler, WrapRequestHandler, wrap_client,
+    wrap_context_menu_handler, wrap_dialog_handler, wrap_display_handler, wrap_download_handler,
+    wrap_download_image_callback, wrap_find_handler, wrap_keyboard_handler, wrap_life_span_handler,
+    wrap_load_handler, wrap_permission_handler, wrap_render_handler, wrap_request_handler,
 };
 use osmena_core::{
     BlockedSites, Cursor, DownloadPolicy, DownloadReport, DownloadState, EditState, EngineEvent,
@@ -562,6 +563,9 @@ pub(crate) struct MenuPoint {
     pub frame: Option<CefFrame>,
     pub x: i32,
     pub y: i32,
+    /// When the menu was asked for: a point kept long after is one the
+    /// shell never said was closed.
+    pub opened: Instant,
 }
 
 /// A drag the page started on one of its draggable elements
@@ -588,6 +592,41 @@ pub(crate) struct DragSession {
     pub operation: DragOperationsMask,
     /// The pointer's offset into the drag image, physical pixels.
     pub hotspot: (i32, i32),
+    /// When the page started the drag.
+    pub started: Instant,
+}
+
+/// What a view held when its renderer ended (`ViewState::renderer_ended`).
+pub(crate) struct RendererEnd {
+    pub drag: Option<DragSession>,
+    pub files: bool,
+    pub menu: Option<MenuPoint>,
+    pub media: Vec<(MediaAccessCallback, u32)>,
+    pub unresponsive: bool,
+    pub callback: Option<UnresponsiveProcessCallback>,
+}
+
+impl RendererEnd {
+    /// What was dropped, for the log.
+    pub(crate) fn names(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if self.drag.is_some() {
+            names.push("drag session");
+        }
+        if self.files {
+            names.push("hovering files");
+        }
+        if self.menu.is_some() {
+            names.push("menu point");
+        }
+        if !self.media.is_empty() {
+            names.push("media requests");
+        }
+        if self.unresponsive {
+            names.push("unresponsive mark");
+        }
+        names
+    }
 }
 
 /// An event of a view that is not a tab yet, made once it is one.
@@ -642,6 +681,9 @@ pub(crate) struct ViewState {
     /// Chromium's drop target was told they entered and not yet that
     /// they left or were dropped (`EngineInput::FilesHovered`).
     pub files_over: Cell<bool>,
+    /// When the shell last said where the hovering files are; it says so
+    /// every tick of its file drag, so silence means the drag is over.
+    pub files_seen: Cell<Option<Instant>>,
     /// The pointer's last place in the view, in logical pixels: what a
     /// drag's end or a button's release is at, when the pointer is not
     /// over the view any more.
@@ -655,6 +697,12 @@ pub(crate) struct ViewState {
     /// callback and the permissions it asked for, which an allowing
     /// answer must repeat exactly.
     pub media_requests: RefCell<HashMap<u64, (MediaAccessCallback, u32)>>,
+    /// Since when Chromium has said the renderer does not answer, until
+    /// it answers again, ends, or the user says to go on waiting.
+    pub unresponsive_since: Cell<Option<Instant>>,
+    /// Chromium's callback for that, kept until the user answers the
+    /// "not responding" bar (`TabHost::end_unresponsive`).
+    pub unresponsive_callback: RefCell<Option<UnresponsiveProcessCallback>>,
     /// The keys the shell has sent this view, by which a press the page
     /// left alone is named to the shell (`unhandled_key`).
     pub sent_keys: RefCell<input::SentKeys>,
@@ -707,6 +755,69 @@ impl ViewState {
         }
     }
 
+    /// The view's renderer is gone: let go of everything held for it
+    /// that bears on input. A drag it started will get no `dragend`,
+    /// files hovering over it have no drop target, its context menu
+    /// has no frame to act in, its media requests have nobody to
+    /// answer, and nothing will ever say it answers again. What was
+    /// taken is handed back, to be let go of (and said) outside the
+    /// view's borrows.
+    pub(crate) fn renderer_ended(&self) -> RendererEnd {
+        let drag = self.drag.borrow_mut().take();
+        if drag.is_some() {
+            self.frame.borrow_mut().hide_drag_image();
+        }
+        let files = self.files_over.replace(false);
+        self.files_seen.set(None);
+        let menu = self.context_menu.borrow_mut().take();
+        let media: Vec<(MediaAccessCallback, u32)> = self
+            .media_requests
+            .borrow_mut()
+            .drain()
+            .map(|(_, held)| held)
+            .collect();
+        let unresponsive = self.unresponsive_since.take().is_some();
+        let callback = self.unresponsive_callback.borrow_mut().take();
+        RendererEnd {
+            drag,
+            files,
+            menu,
+            media,
+            unresponsive,
+            callback,
+        }
+    }
+
+    /// Chromium says the renderer has answered nothing for 15 s. A tab
+    /// says so to the model and answers true: its callback is to be
+    /// kept. A side panel's view may not report it and answers false.
+    pub(crate) fn marks_unresponsive(&self) -> bool {
+        if self.is_panel() {
+            return false;
+        }
+        self.unresponsive_since.set(Some(Instant::now()));
+        log::warn!("tab {}: the page's renderer does not answer", self.label());
+        self.report(|tab| EngineEvent::TabUnresponsive {
+            tab,
+            unresponsive: true,
+        });
+        true
+    }
+
+    /// The renderer answers again (or the user said to go on waiting
+    /// and it did).
+    pub(crate) fn answers_again(&self) {
+        let callback = self.unresponsive_callback.borrow_mut().take();
+        drop(callback);
+        if self.unresponsive_since.take().is_some() {
+            log::info!("tab {}: the page's renderer answers again", self.label());
+            self.report(|tab| EngineEvent::TabUnresponsive {
+                tab,
+                unresponsive: false,
+            });
+        }
+    }
+
     /// Report an event that names no tab.
     fn push(&self, event: EngineEvent) {
         self.delegate.push(event);
@@ -740,9 +851,12 @@ impl ViewState {
             paused: Cell::new(false),
             drag: RefCell::new(None),
             files_over: Cell::new(false),
+            files_seen: Cell::new(None),
             last_pointer: Cell::new((0, 0)),
             cursor: Cell::new(Cursor::Default),
             media_requests: RefCell::new(HashMap::new()),
+            unresponsive_since: Cell::new(None),
+            unresponsive_callback: RefCell::new(None),
             sent_keys: RefCell::new(input::SentKeys::default()),
             panel: None,
             gone: Cell::new(false),
@@ -1330,6 +1444,7 @@ wrap_render_handler! {
                     entered: false,
                     operation: DragOperationsMask::default(),
                     hotspot,
+                    started: Instant::now(),
                 });
                 drop(displaced);
                 log::debug!(
@@ -1499,6 +1614,16 @@ wrap_life_span_handler! {
                 delegate
                     .live_browsers
                     .set(delegate.live_browsers.get().saturating_sub(1));
+                // The view is going with its browser: what it held for a
+                // renderer that is gone is let go of here too, so an
+                // unresponsive callback is never left unanswered.
+                let ended = self.view.renderer_ended();
+                for (callback, _) in ended.media {
+                    callback.cancel();
+                }
+                drop(ended.callback);
+                drop(ended.drag);
+                drop(ended.menu);
                 if let Some(browser) = browser {
                     delegate.forget_browser(browser);
                 }
@@ -1895,6 +2020,30 @@ wrap_request_handler! {
                 let view = self.view.clone();
                 log::warn!("tab {}: {reason}", view.label());
                 log::error!("tab crashed: {reason}");
+                // The id is read before the browser may be closed below.
+                let id = browser.as_ref().map(|b| b.identifier());
+                let ended = view.renderer_ended();
+                let dropped = ended.names();
+                if !dropped.is_empty() {
+                    log::info!(
+                        "tab {}: its renderer ended; dropped {}",
+                        view.label(),
+                        dropped.join(", ")
+                    );
+                }
+                // Chromium ignores an answer for a page that is gone;
+                // cancelling is how its callback is let go of.
+                for (callback, _) in ended.media {
+                    callback.cancel();
+                }
+                drop(ended.callback);
+                drop(ended.drag);
+                drop(ended.menu);
+                // A popup widget of this view's is gone with its
+                // renderer, and with it the pause of every other view.
+                if let Some(id) = id {
+                    popup_pause::closed(id);
+                }
                 if view.is_panel() {
                     // The model closes a panel whose view crashed and sends
                     // no `CloseView` for it: the browser is closed here.
@@ -1907,6 +2056,41 @@ wrap_request_handler! {
                     tab,
                     reason,
                 });
+            })
+        }
+
+        // A renderer that stops answering is reported, and its callback is
+        // kept until the user answers the bar. Chromium's default (0) is
+        // to keep waiting, silently, so a panic before the callback is
+        // kept answers that: the bar, if it was shown, has no Wait or Stop
+        // behind it and the renderer is waited for as before.
+        fn on_render_process_unresponsive(
+            &self,
+            _browser: Option<&mut Browser>,
+            callback: Option<&mut UnresponsiveProcessCallback>,
+        ) -> ::std::os::raw::c_int {
+            crate::guard::run("TabRequestHandler::on_render_process_unresponsive", || {
+                let Some(callback) = callback else {
+                    return 0;
+                };
+                let view = self.view.clone();
+                if !view.marks_unresponsive() {
+                    return 0;
+                }
+                // Kept until the user answers the bar; a callback from
+                // an earlier wait is let go of after the borrow.
+                let displaced = view
+                    .unresponsive_callback
+                    .borrow_mut()
+                    .replace(callback.clone());
+                drop(displaced);
+                1
+            })
+        }
+
+        fn on_render_process_responsive(&self, _browser: Option<&mut Browser>) {
+            crate::guard::run("TabRequestHandler::on_render_process_responsive", || {
+                self.view.clone().answers_again();
             })
         }
     }
@@ -1950,6 +2134,7 @@ wrap_context_menu_handler! {
                     frame: frame.map(|f| f.clone()),
                     x,
                     y,
+                    opened: Instant::now(),
                 });
                 drop(displaced);
                 let scale = self.view.scale.get();
@@ -2565,6 +2750,79 @@ mod tests {
     use osmena_core::{EngineEvent, ExtensionReply, ExtensionRequest, TabId, WindowId};
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn a_renderers_end_leaves_the_view_holding_nothing() {
+        let delegate = Rc::new(DelegateState::default());
+        let view = view(&delegate, TabId(3));
+        // What can be built without Chromium: hovering files, a menu
+        // point with no frame, the mark of a renderer that stopped
+        // answering. A drag session and a media request hold CEF
+        // objects; the same method takes them (read its body).
+        view.files_over.set(true);
+        view.files_seen.set(Some(std::time::Instant::now()));
+        let displaced = view.context_menu.borrow_mut().replace(super::MenuPoint {
+            frame: None,
+            x: 30,
+            y: 40,
+            opened: std::time::Instant::now(),
+        });
+        drop(displaced);
+        view.unresponsive_since.set(Some(std::time::Instant::now()));
+
+        let ended = view.renderer_ended();
+        assert_eq!(
+            ended.names(),
+            ["hovering files", "menu point", "unresponsive mark"]
+        );
+        assert!(!view.files_over.get());
+        assert!(view.files_seen.get().is_none());
+        assert!(view.context_menu.borrow().is_none());
+        assert!(view.drag.borrow().is_none());
+        assert!(view.media_requests.borrow().is_empty());
+        assert!(view.unresponsive_since.get().is_none());
+        assert!(view.unresponsive_callback.borrow().is_none());
+
+        assert!(
+            view.renderer_ended().names().is_empty(),
+            "nothing is dropped twice"
+        );
+    }
+
+    #[test]
+    fn only_a_tab_says_its_page_stopped_answering() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        assert!(tab.marks_unresponsive());
+        assert!(tab.unresponsive_since.get().is_some());
+        let events = delegate.drain();
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::TabUnresponsive {
+                tab: TabId(5),
+                unresponsive: true
+            }]
+        ));
+
+        tab.answers_again();
+        assert!(tab.unresponsive_since.get().is_none());
+        assert!(matches!(
+            delegate.drain().as_slice(),
+            [EngineEvent::TabUnresponsive {
+                tab: TabId(5),
+                unresponsive: false
+            }]
+        ));
+        tab.answers_again();
+        assert!(delegate.drain().is_empty(), "said once");
+
+        // A panel may not report it (`panel_reports`), so its callback
+        // is not kept and Chromium goes on waiting.
+        let panel = panel_view(&delegate, TabId(9), Some(TabId(5)));
+        assert!(!panel.marks_unresponsive());
+        assert!(panel.unresponsive_since.get().is_none());
+        assert!(delegate.drain().is_empty());
+    }
 
     fn view(delegate: &Rc<DelegateState>, tab: TabId) -> ViewState {
         // SAFETY: a window handle is a pointer (or a pointer-sized id) on

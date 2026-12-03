@@ -75,7 +75,6 @@ pub(crate) fn take_errors() -> Vec<String> {
 }
 
 /// How many panics the guard has contained on this thread, this run.
-#[cfg(test)]
 pub(crate) fn caught() -> u64 {
     CAUGHT.with(Cell::get)
 }

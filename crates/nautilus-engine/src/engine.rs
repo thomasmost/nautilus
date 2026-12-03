@@ -24,6 +24,7 @@ use cef::{
     wrap_browser_process_handler, wrap_client, wrap_display_handler, wrap_life_span_handler,
     wrap_request_context_handler,
 };
+use osmena_core::diagnostics::Fact;
 use osmena_core::{
     BlockedSites, DownloadPolicy, EngineEvent, EngineInfo, ExtensionReply, ExtensionSource,
     ExtensionSupport, PageTools, PendingTab, Profile,
@@ -562,6 +563,28 @@ impl osmena_engine::Engine for Engine {
         self.shared.pump.after_spin(started.elapsed());
     }
 
+    /// What the engine says of itself as a whole. Called from the shell's
+    /// turn, never from inside `spin` or a CEF callback, so nothing here
+    /// waits on a lock a callback holds: the pump's lock is held only for
+    /// a read.
+    fn diagnose(&self) -> Vec<Fact> {
+        let standing = crate::popup_pause::standing();
+        let mut unreadable = Vec::new();
+        if standing.is_none() {
+            unreadable.push("popup pauses");
+        }
+        crate::facts::engine_facts(&crate::facts::EngineReading {
+            live_browsers: self.delegate.live_browsers(),
+            spinning: self.shared.spinning.get(),
+            since_spin: self.shared.pump.since_spin(),
+            pump_pending: self.shared.pump.pending(),
+            paused_views: standing.map_or(0, |(_, paused)| paused),
+            popup_owner: standing.and_then(|(owner, _)| owner),
+            contained_panics: crate::guard::caught(),
+            unreadable,
+        })
+    }
+
     fn drain_events(&self) -> Vec<EngineEvent> {
         // A handler's panic the guard contained, since the last turn.
         // The queue is the process's: a panic in a handler of another
@@ -947,7 +970,6 @@ impl PumpScheduler {
     }
 
     /// How long ago the last spin ended; `None` before the first.
-    #[allow(dead_code)]
     fn since_spin(&self) -> Option<Duration> {
         self.last_spin
             .lock()
@@ -956,7 +978,6 @@ impl PumpScheduler {
     }
 
     /// Whether a wake of the event loop is scheduled.
-    #[allow(dead_code)]
     fn pending(&self) -> bool {
         self.deadline
             .lock()

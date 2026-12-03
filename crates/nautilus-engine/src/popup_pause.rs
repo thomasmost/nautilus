@@ -86,6 +86,60 @@ pub(crate) fn track(view: &Rc<ViewState>, browser: &Browser) {
     drop(displaced);
 }
 
+fn standing_of(owner: Option<c_int>, paused: &[bool]) -> (Option<c_int>, usize) {
+    (owner, paused.iter().filter(|paused| **paused).count())
+}
+
+/// The browser whose popup widget the others are paused for, and how
+/// many views are paused: what the engine says of itself in a report.
+/// `None` while the list is borrowed elsewhere; a report says so rather
+/// than wait for it.
+pub(crate) fn standing() -> Option<(Option<c_int>, usize)> {
+    STATE.with(|state| {
+        let state = state.try_borrow().ok()?;
+        let paused: Vec<bool> = state
+            .views
+            .iter()
+            .filter_map(|tracked| tracked.view.upgrade())
+            .map(|view| view.paused.get())
+            .collect();
+        Some(standing_of(state.owner, &paused))
+    })
+}
+
+/// "Reset input": end every pause, whoever owns it or nobody. Each view
+/// that was paused and is not hidden for a reason of its own is shown
+/// again.
+pub(crate) fn release_all() {
+    let resume: Vec<Browser> = STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            log::warn!("input reset: the pause list is in use, so the pauses are kept");
+            return Vec::new();
+        };
+        state.owner = None;
+        state
+            .views
+            .iter()
+            .filter_map(|tracked| {
+                let view = tracked.view.upgrade()?;
+                if !view.paused.replace(false) || view.wants_hidden() {
+                    return None;
+                }
+                Some(tracked.browser.clone())
+            })
+            .collect()
+    });
+    if !resume.is_empty() {
+        log::info!("input reset: {} paused view(s) shown again", resume.len());
+    }
+    // Outside the borrow, as in `closed`.
+    for browser in resume {
+        if let Some(host) = browser.host() {
+            show_view(&host);
+        }
+    }
+}
+
 /// The browser `id` is closing: its view paints no more, and a pause
 /// held for its popup widget ends.
 pub(crate) fn forget(id: c_int) {
@@ -182,7 +236,15 @@ pub(crate) fn closed(id: c_int) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Standing, plan_open};
+    use super::{Standing, plan_open, standing_of};
+
+    #[test]
+    fn the_standing_says_who_owns_the_pause_and_how_many_wait() {
+        assert_eq!(standing_of(None, &[false, false]), (None, 0));
+        assert_eq!(standing_of(Some(7), &[true, false, true]), (Some(7), 2));
+        // What the facts flag: views paused with no owner.
+        assert_eq!(standing_of(None, &[true]), (None, 1));
+    }
 
     fn view(id: i32, hidden: bool, paused: bool) -> Standing {
         Standing { id, hidden, paused }
