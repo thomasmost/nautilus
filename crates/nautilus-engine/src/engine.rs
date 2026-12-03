@@ -327,7 +327,9 @@ wrap_request_context_handler! {
 
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, _request_context: Option<&mut RequestContext>) {
-            self.ready.set(true);
+            crate::guard::run("ContextReady::on_request_context_initialized", || {
+                self.ready.set(true);
+            })
         }
     }
 }
@@ -525,6 +527,13 @@ impl osmena_engine::Engine for Engine {
     }
 
     fn drain_events(&self) -> Vec<EngineEvent> {
+        // A handler's panic the guard contained, since the last turn.
+        // The queue is the process's: a panic in a handler of another
+        // profile's browser is reported by whichever engine is asked
+        // first, since a handler does not always know its profile.
+        for message in crate::guard::take_errors() {
+            self.delegate.push(EngineEvent::EngineError(message));
+        }
         self.delegate.drain()
     }
 
@@ -1100,101 +1109,107 @@ wrap_app! {
             process_type: Option<&CefString>,
             command_line: Option<&mut CommandLine>,
         ) {
-            let Some(command_line) = command_line else {
-                return;
-            };
-            // No Chrome-style startup chrome: Nautilus draws its own.
-            command_line.append_switch(Some(&"no-startup-window".into()));
-            command_line.append_switch(Some(&"noerrdialogs".into()));
-            command_line.append_switch(Some(&"hide-crash-restore-bubble".into()));
-            command_line.append_switch(Some(&"disable-session-crashed-bubble".into()));
-            // The GPU process crashes repeatedly (and Chromium then falls
-            // back to software rendering for the session) when a windowed
-            // Chrome-style browser (the extension manager's) exists next
-            // to the windowless tabs with DirectComposition on; the tabs
-            // paint into memory and never use it.
-            command_line.append_switch(Some(&"disable-direct-composition".into()));
-            // The default profile is Chromium's global request context,
-            // and CEF gives that context the profile Chromium would
-            // start with, which is the one a Chrome-style window last
-            // used (`profile.last_used` in `Local State`), not
-            // `Default`. The extension manager's window is such a
-            // window, so after another profile had been open the
-            // default profile's tabs were created in that profile's
-            // cookies, storage and extensions (C17 in
-            // `docs/upstream-issues.md`). The switch outranks the
-            // preference.
-            command_line.append_switch_with_value(
-                Some(&"profile-directory".into()),
-                Some(&DEFAULT_PROFILE_DIRECTORY.into()),
-            );
-            // A page that marks the dragged element in its `dragstart`
-            // handler the common way, with `pointer-events: none`,
-            // could not be dragged at all: after dispatching
-            // `dragstart`, Blink hit-tests the drag origin again and
-            // cancels the drag when the hit no longer lands on the
-            // drag source (`DragController::StartDrag`), which that
-            // very property guarantees. Chromium's own fix generates
-            // the drag overlay before `dragstart` and skips the second
-            // hit test; the feature is stable in Chromium but not yet
-            // enabled in CEF 154's build (C9 in
-            // `docs/upstream-issues.md`), so turn it on here. Drop
-            // this when a CEF bump has it on by default.
-            command_line.append_switch_with_value(
-                Some(&"enable-blink-features".into()),
-                Some(&"GenerateDragOverlayBeforeDragStart".into()),
-            );
-            #[cfg(target_os = "macos")]
-            command_line.append_switch(Some(&"use-mock-keychain".into()));
-            let browser_process = process_type.is_none_or(|t| t.to_string().is_empty());
-            // Feature defaults, in the browser process, which hands its
-            // children the outcome. CEF puts features of its own in
-            // `disable-features` before this callback, and a switch
-            // appended again replaces the value, so ours are added to
-            // the list (`add_to_list_switch`): replacing CEF's list
-            // crashes Chromium at startup (C18 in
-            // `docs/upstream-issues.md`).
-            if browser_process {
-                add_to_list_switch(command_line, "disable-features", DISABLED_FEATURES);
-            }
-            // Chromium switches for a scripted run (CI's smoke test on a
-            // runner without a GPU, a verbose Chromium log): a
-            // comma-separated list of `name` or `name=value`, without the
-            // dashes. Browser process only; Chromium hands its children
-            // the switches they need.
-            if browser_process && let Ok(switches) = std::env::var("NAUTILUS_CHROMIUM_SWITCHES")
-            {
-                for switch in switches.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    match switch.split_once('=') {
-                        // A list of features is added to, never replaced
-                        // (see above); several names are separated by
-                        // `;` here, the comma being this list's own.
-                        Some((name, value)) if LIST_SWITCHES.contains(&name) => {
-                            let names: Vec<&str> = value.split(';').collect();
-                            add_to_list_switch(command_line, name, &names);
-                        }
-                        Some((name, value)) => command_line.append_switch_with_value(
-                            Some(&name.into()),
-                            Some(&value.into()),
-                        ),
-                        None => command_line.append_switch(Some(&switch.into())),
-                    }
-                    log::info!("Chromium switch from the environment: --{switch}");
+            crate::guard::run("NautilusApp::on_before_command_line_processing", || {
+                let Some(command_line) = command_line else {
+                    return;
+                };
+                // No Chrome-style startup chrome: Nautilus draws its own.
+                command_line.append_switch(Some(&"no-startup-window".into()));
+                command_line.append_switch(Some(&"noerrdialogs".into()));
+                command_line.append_switch(Some(&"hide-crash-restore-bubble".into()));
+                command_line.append_switch(Some(&"disable-session-crashed-bubble".into()));
+                // The GPU process crashes repeatedly (and Chromium then falls
+                // back to software rendering for the session) when a windowed
+                // Chrome-style browser (the extension manager's) exists next
+                // to the windowless tabs with DirectComposition on; the tabs
+                // paint into memory and never use it.
+                command_line.append_switch(Some(&"disable-direct-composition".into()));
+                // The default profile is Chromium's global request context,
+                // and CEF gives that context the profile Chromium would
+                // start with, which is the one a Chrome-style window last
+                // used (`profile.last_used` in `Local State`), not
+                // `Default`. The extension manager's window is such a
+                // window, so after another profile had been open the
+                // default profile's tabs were created in that profile's
+                // cookies, storage and extensions (C17 in
+                // `docs/upstream-issues.md`). The switch outranks the
+                // preference.
+                command_line.append_switch_with_value(
+                    Some(&"profile-directory".into()),
+                    Some(&DEFAULT_PROFILE_DIRECTORY.into()),
+                );
+                // A page that marks the dragged element in its `dragstart`
+                // handler the common way, with `pointer-events: none`,
+                // could not be dragged at all: after dispatching
+                // `dragstart`, Blink hit-tests the drag origin again and
+                // cancels the drag when the hit no longer lands on the
+                // drag source (`DragController::StartDrag`), which that
+                // very property guarantees. Chromium's own fix generates
+                // the drag overlay before `dragstart` and skips the second
+                // hit test; the feature is stable in Chromium but not yet
+                // enabled in CEF 154's build (C9 in
+                // `docs/upstream-issues.md`), so turn it on here. Drop
+                // this when a CEF bump has it on by default.
+                command_line.append_switch_with_value(
+                    Some(&"enable-blink-features".into()),
+                    Some(&"GenerateDragOverlayBeforeDragStart".into()),
+                );
+                #[cfg(target_os = "macos")]
+                command_line.append_switch(Some(&"use-mock-keychain".into()));
+                let browser_process = process_type.is_none_or(|t| t.to_string().is_empty());
+                // Feature defaults, in the browser process, which hands its
+                // children the outcome. CEF puts features of its own in
+                // `disable-features` before this callback, and a switch
+                // appended again replaces the value, so ours are added to
+                // the list (`add_to_list_switch`): replacing CEF's list
+                // crashes Chromium at startup (C18 in
+                // `docs/upstream-issues.md`).
+                if browser_process {
+                    add_to_list_switch(command_line, "disable-features", DISABLED_FEATURES);
                 }
-            }
+                // Chromium switches for a scripted run (CI's smoke test on a
+                // runner without a GPU, a verbose Chromium log): a
+                // comma-separated list of `name` or `name=value`, without the
+                // dashes. Browser process only; Chromium hands its children
+                // the switches they need.
+                if browser_process && let Ok(switches) = std::env::var("NAUTILUS_CHROMIUM_SWITCHES")
+                {
+                    for switch in switches.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        match switch.split_once('=') {
+                            // A list of features is added to, never replaced
+                            // (see above); several names are separated by
+                            // `;` here, the comma being this list's own.
+                            Some((name, value)) if LIST_SWITCHES.contains(&name) => {
+                                let names: Vec<&str> = value.split(';').collect();
+                                add_to_list_switch(command_line, name, &names);
+                            }
+                            Some((name, value)) => command_line.append_switch_with_value(
+                                Some(&name.into()),
+                                Some(&value.into()),
+                            ),
+                            None => command_line.append_switch(Some(&switch.into())),
+                        }
+                        log::info!("Chromium switch from the environment: --{switch}");
+                    }
+                }
+            })
         }
 
         /// Every renderer gets the store shim (`store.rs`).
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
-            Some(crate::store::StoreRenderer::new())
+            crate::guard::run("NautilusApp::render_process_handler", || {
+                Some(crate::store::StoreRenderer::new())
+            })
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            let pump = self.pump.clone()?;
-            if !pump.started.swap(true, Ordering::AcqRel) {
-                pump.start_timer_thread();
-            }
-            Some(NautilusBrowserProcessHandler::new(pump, self.delegates.clone()))
+            crate::guard::run("NautilusApp::browser_process_handler", || {
+                let pump = self.pump.clone()?;
+                if !pump.started.swap(true, Ordering::AcqRel) {
+                    pump.start_timer_thread();
+                }
+                Some(NautilusBrowserProcessHandler::new(pump, self.delegates.clone()))
+            })
         }
     }
 }
@@ -1207,7 +1222,9 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
-            self.pump.schedule(delay_ms);
+            crate::guard::run("NautilusBrowserProcessHandler::on_schedule_message_pump_work", || {
+                self.pump.schedule(delay_ms);
+            })
         }
 
         /// The client of a browser Chromium creates on its own (an
@@ -1217,14 +1234,16 @@ wrap_browser_process_handler! {
         /// and it closes. Which profile is known once the browser
         /// exists (`StrayLife::on_after_created`).
         fn default_client(&self) -> Option<Client> {
-            let first = self.delegates.live().into_iter().next()?;
-            log::debug!("Chromium asked for a client for a browser of its own");
-            let owner = Rc::new(RefCell::new(None));
-            Some(StrayClient::new(
-                StrayLife::new(self.delegates.clone(), owner.clone()),
-                StrayDisplay::new(owner, Cell::new(false)),
-                first.dialog_handler(),
-            ))
+            crate::guard::run("NautilusBrowserProcessHandler::default_client", || {
+                let first = self.delegates.live().into_iter().next()?;
+                log::debug!("Chromium asked for a client for a browser of its own");
+                let owner = Rc::new(RefCell::new(None));
+                Some(StrayClient::new(
+                    StrayLife::new(self.delegates.clone(), owner.clone()),
+                    StrayDisplay::new(owner, Cell::new(false)),
+                    first.dialog_handler(),
+                ))
+            })
         }
     }
 }
@@ -1238,15 +1257,15 @@ wrap_client! {
 
     impl Client {
         fn dialog_handler(&self) -> Option<DialogHandler> {
-            Some(self.dialog.clone())
+            crate::guard::run("StrayClient::dialog_handler", || Some(self.dialog.clone()))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(self.life.clone())
+            crate::guard::run("StrayClient::life_span_handler", || Some(self.life.clone()))
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(self.display.clone())
+            crate::guard::run("StrayClient::display_handler", || Some(self.display.clone()))
         }
     }
 }
@@ -1261,22 +1280,26 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let owner = self.delegates.of(browser);
-            if let Some(owner) = &owner {
-                owner.add_live(1);
-            }
-            // The owner displaced is let go of after the borrow.
-            let displaced = std::mem::replace(&mut *self.owner.borrow_mut(), owner);
-            drop(displaced);
+            crate::guard::run("StrayLife::on_after_created", || {
+                let owner = self.delegates.of(browser);
+                if let Some(owner) = &owner {
+                    owner.add_live(1);
+                }
+                // The owner displaced is let go of after the borrow.
+                let displaced = std::mem::replace(&mut *self.owner.borrow_mut(), owner);
+                drop(displaced);
+            })
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            // Taken out under the borrow: dropping the last handle drops the
-            // profile's state, which holds CEF objects.
-            let owner = self.owner.borrow_mut().take();
-            if let Some(owner) = owner {
-                owner.add_live(-1);
-            }
+            crate::guard::run("StrayLife::on_before_close", || {
+                // Taken out under the borrow: dropping the last handle drops the
+                // profile's state, which holds CEF objects.
+                let owner = self.owner.borrow_mut().take();
+                if let Some(owner) = owner {
+                    owner.add_live(-1);
+                }
+            })
         }
     }
 }
@@ -1294,24 +1317,26 @@ wrap_display_handler! {
             frame: Option<&mut CefFrame>,
             url: Option<&CefString>,
         ) {
-            if self.handled.get() || frame.is_some_and(|f| f.is_main() == 0) {
-                return;
-            }
-            let Some(url) = url.and_then(|u| Url::parse(&u.to_string()).ok()) else {
-                return;
-            };
-            if url.as_str() == "about:blank" {
-                return;
-            }
-            self.handled.set(true);
-            log::info!("Chromium opened {url} on its own; moving it to a tab");
-            let owner = self.owner.borrow().clone();
-            if !owner.is_some_and(|owner| owner.request_tab_without_opener(url)) {
-                log::warn!("no window to show it in");
-            }
-            if let Some(host) = browser.and_then(|b| b.host()) {
-                host.close_browser(1);
-            }
+            crate::guard::run("StrayDisplay::on_address_change", || {
+                if self.handled.get() || frame.is_some_and(|f| f.is_main() == 0) {
+                    return;
+                }
+                let Some(url) = url.and_then(|u| Url::parse(&u.to_string()).ok()) else {
+                    return;
+                };
+                if url.as_str() == "about:blank" {
+                    return;
+                }
+                self.handled.set(true);
+                log::info!("Chromium opened {url} on its own; moving it to a tab");
+                let owner = self.owner.borrow().clone();
+                if !owner.is_some_and(|owner| owner.request_tab_without_opener(url)) {
+                    log::warn!("no window to show it in");
+                }
+                if let Some(host) = browser.and_then(|b| b.host()) {
+                    host.close_browser(1);
+                }
+            })
         }
     }
 }

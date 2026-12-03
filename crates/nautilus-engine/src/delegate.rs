@@ -956,15 +956,17 @@ wrap_dialog_handler! {
             _accept_descriptions: Option<&mut CefStringList>,
             callback: Option<&mut FileDialogCallback>,
         ) -> ::std::os::raw::c_int {
-            let answer = self.delegate.dialog_answer.borrow_mut().take();
-            log::debug!("file dialog {mode:?}; answer {answer:?}");
-            let (Some(dir), Some(callback)) = (answer, callback) else {
-                return 0;
-            };
-            let mut list = CefStringList::new();
-            list.append(&dir.to_string_lossy());
-            callback.cont(Some(&mut list));
-            1
+            crate::guard::run("AnswerDialog::on_file_dialog", || {
+                let answer = self.delegate.dialog_answer.borrow_mut().take();
+                log::debug!("file dialog {mode:?}; answer {answer:?}");
+                let (Some(dir), Some(callback)) = (answer, callback) else {
+                    return 0;
+                };
+                let mut list = CefStringList::new();
+                list.append(&dir.to_string_lossy());
+                callback.cont(Some(&mut list));
+                1
+            })
         }
     }
 }
@@ -976,47 +978,57 @@ wrap_client! {
 
     impl Client {
         fn dialog_handler(&self) -> Option<DialogHandler> {
-            Some(self.handlers.dialog.clone())
+            crate::guard::run("TabClient::dialog_handler", || Some(self.handlers.dialog.clone()))
         }
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            Some(self.handlers.context_menu.clone())
+            crate::guard::run("TabClient::context_menu_handler", || {
+                Some(self.handlers.context_menu.clone())
+            })
         }
 
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(self.handlers.download.clone())
+            crate::guard::run("TabClient::download_handler", || {
+                Some(self.handlers.download.clone())
+            })
         }
 
         fn find_handler(&self) -> Option<FindHandler> {
-            Some(self.handlers.find.clone())
+            crate::guard::run("TabClient::find_handler", || Some(self.handlers.find.clone()))
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-            Some(self.handlers.keyboard.clone())
+            crate::guard::run("TabClient::keyboard_handler", || {
+                Some(self.handlers.keyboard.clone())
+            })
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(self.handlers.permission.clone())
+            crate::guard::run("TabClient::permission_handler", || {
+                Some(self.handlers.permission.clone())
+            })
         }
 
         fn render_handler(&self) -> Option<RenderHandler> {
-            Some(self.handlers.render.clone())
+            crate::guard::run("TabClient::render_handler", || Some(self.handlers.render.clone()))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(self.handlers.life_span.clone())
+            crate::guard::run("TabClient::life_span_handler", || {
+                Some(self.handlers.life_span.clone())
+            })
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(self.handlers.load.clone())
+            crate::guard::run("TabClient::load_handler", || Some(self.handlers.load.clone()))
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(self.handlers.display.clone())
+            crate::guard::run("TabClient::display_handler", || Some(self.handlers.display.clone()))
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(self.handlers.request.clone())
+            crate::guard::run("TabClient::request_handler", || Some(self.handlers.request.clone()))
         }
 
         /// The store shim's request (`store.rs`).
@@ -1027,28 +1039,30 @@ wrap_client! {
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
-            let (Some(frame), Some(message)) = (frame, message) else {
-                return 0;
-            };
-            // A bridge call from an extension page shown as this tab
-            // (bridge/pages.rs), or the store shim's request (store.rs).
-            #[cfg(any(windows, target_os = "macos"))]
-            {
-                // The bridge is lent a clone, not this handler's own.
-                let delegate = self.handlers.view.delegate.clone();
-                if let (Some(lane), Some(browser)) = (delegate.page_lane(), browser.as_deref())
-                    && lane.receive(&delegate, browser, frame, message)
+            crate::guard::run("TabClient::on_process_message_received", || {
+                let (Some(frame), Some(message)) = (frame, message) else {
+                    return 0;
+                };
+                // A bridge call from an extension page shown as this tab
+                // (bridge/pages.rs), or the store shim's request (store.rs).
+                #[cfg(any(windows, target_os = "macos"))]
                 {
-                    return 1;
+                    // The bridge is lent a clone, not this handler's own.
+                    let delegate = self.handlers.view.delegate.clone();
+                    if let (Some(lane), Some(browser)) = (delegate.page_lane(), browser.as_deref())
+                        && lane.receive(&delegate, browser, frame, message)
+                    {
+                        return 1;
+                    }
                 }
-            }
-            #[cfg(not(any(windows, target_os = "macos")))]
-            let _ = browser;
-            let Some(request) = crate::store::request_from_message(frame, message) else {
-                return 0;
-            };
-            self.handlers.view.delegate.store_request(request);
-            1
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let _ = browser;
+                let Some(request) = crate::store::request_from_message(frame, message) else {
+                    return 0;
+                };
+                self.handlers.view.delegate.store_request(request);
+                1
+            })
         }
     }
 }
@@ -1089,37 +1103,39 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
-            let Some(callback) = callback else {
-                return 0;
-            };
-            if self.view.is_panel() {
-                // Nobody can be asked on a panel's behalf: refused.
-                log::info!("refused a media request from {}", self.view.label());
-                return 0;
-            }
-            let origin = requesting_origin
-                .map(CefString::to_string)
-                .unwrap_or_default();
-            let delegate = &self.view.delegate;
-            let id = delegate.next_media_request.get();
-            let Some(request) = media_request(id, &origin, requested_permissions) else {
+            crate::guard::run("TabPermissionHandler::on_request_media_access_permission", || {
+                let Some(callback) = callback else {
+                    return 0;
+                };
+                if self.view.is_panel() {
+                    // Nobody can be asked on a panel's behalf: refused.
+                    log::info!("refused a media request from {}", self.view.label());
+                    return 0;
+                }
+                let origin = requesting_origin
+                    .map(CefString::to_string)
+                    .unwrap_or_default();
+                let delegate = &self.view.delegate;
+                let id = delegate.next_media_request.get();
+                let Some(request) = media_request(id, &origin, requested_permissions) else {
+                    log::info!(
+                        "refused media request of {origin} (permissions {requested_permissions:#x})"
+                    );
+                    return 0;
+                };
+                delegate.next_media_request.set(id + 1);
                 log::info!(
-                    "refused media request of {origin} (permissions {requested_permissions:#x})"
+                    "media request {id}: {origin} asks for the {}",
+                    request.devices()
                 );
-                return 0;
-            };
-            delegate.next_media_request.set(id + 1);
-            log::info!(
-                "media request {id}: {origin} asks for the {}",
-                request.devices()
-            );
-            self.view
-                .media_requests
-                .borrow_mut()
-                .insert(id, (callback.clone(), requested_permissions));
-            self.view
-                .report(move |tab| EngineEvent::MediaAccessRequested { tab, request });
-            1
+                self.view
+                    .media_requests
+                    .borrow_mut()
+                    .insert(id, (callback.clone(), requested_permissions));
+                self.view
+                    .report(move |tab| EngineEvent::MediaAccessRequested { tab, request });
+                1
+            })
         }
     }
 }
@@ -1131,13 +1147,15 @@ wrap_render_handler! {
 
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
-            if let Some(rect) = rect {
-                let (width, height) = self.view.dip_size.get();
-                rect.x = 0;
-                rect.y = 0;
-                rect.width = width.max(1);
-                rect.height = height.max(1);
-            }
+            crate::guard::run("TabRenderHandler::view_rect", || {
+                if let Some(rect) = rect {
+                    let (width, height) = self.view.dip_size.get();
+                    rect.x = 0;
+                    rect.y = 0;
+                    rect.width = width.max(1);
+                    rect.height = height.max(1);
+                }
+            })
         }
 
         fn screen_info(
@@ -1145,23 +1163,25 @@ wrap_render_handler! {
             _browser: Option<&mut Browser>,
             screen_info: Option<&mut ScreenInfo>,
         ) -> ::std::os::raw::c_int {
-            let Some(screen_info) = screen_info else {
-                return 0;
-            };
-            screen_info.device_scale_factor = self.view.scale.get();
-            screen_info.depth = 24;
-            screen_info.depth_per_component = 8;
-            screen_info.is_monochrome = 0;
-            let (width, height) = self.view.dip_size.get();
-            let rect = Rect {
-                x: 0,
-                y: 0,
-                width: width.max(1),
-                height: height.max(1),
-            };
-            screen_info.rect = rect.clone();
-            screen_info.available_rect = rect;
-            1
+            crate::guard::run("TabRenderHandler::screen_info", || {
+                let Some(screen_info) = screen_info else {
+                    return 0;
+                };
+                screen_info.device_scale_factor = self.view.scale.get();
+                screen_info.depth = 24;
+                screen_info.depth_per_component = 8;
+                screen_info.is_monochrome = 0;
+                let (width, height) = self.view.dip_size.get();
+                let rect = Rect {
+                    x: 0,
+                    y: 0,
+                    width: width.max(1),
+                    height: height.max(1),
+                };
+                screen_info.rect = rect.clone();
+                screen_info.available_rect = rect;
+                1
+            })
         }
 
         fn screen_point(
@@ -1172,55 +1192,61 @@ wrap_render_handler! {
             screen_x: Option<&mut ::std::os::raw::c_int>,
             screen_y: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            let (x, y) = screen_point(self.view.origin.get(), (view_x, view_y));
-            if let Some(screen_x) = screen_x {
-                *screen_x = x;
-            }
-            if let Some(screen_y) = screen_y {
-                *screen_y = y;
-            }
-            1
+            crate::guard::run("TabRenderHandler::screen_point", || {
+                let (x, y) = screen_point(self.view.origin.get(), (view_x, view_y));
+                if let Some(screen_x) = screen_x {
+                    *screen_x = x;
+                }
+                if let Some(screen_y) = screen_y {
+                    *screen_y = y;
+                }
+                1
+            })
         }
 
         fn on_popup_show(&self, browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
-            // Before the widget's first frame: Chromium paints none
-            // while two other views are being painted (C15).
-            if let Some(id) = browser.map(|b| b.identifier()) {
-                if show != 0 {
-                    popup_pause::opened(id);
-                } else {
-                    popup_pause::closed(id);
+            crate::guard::run("TabRenderHandler::on_popup_show", || {
+                // Before the widget's first frame: Chromium paints none
+                // while two other views are being painted (C15).
+                if let Some(id) = browser.map(|b| b.identifier()) {
+                    if show != 0 {
+                        popup_pause::opened(id);
+                    } else {
+                        popup_pause::closed(id);
+                    }
                 }
-            }
-            // Logged because its absence is the symptom to look for: a
-            // `<select>` that takes the click and opens nothing was
-            // never handed to this view as a popup widget.
-            log::debug!(
-                "tab {}: popup widget {}",
-                self.view.label(),
-                if show != 0 { "shown" } else { "hidden" }
-            );
-            self.view.frame.borrow_mut().show_popup(show != 0);
-            self.view.report(EngineEvent::FrameReady);
+                // Logged because its absence is the symptom to look for: a
+                // `<select>` that takes the click and opens nothing was
+                // never handed to this view as a popup widget.
+                log::debug!(
+                    "tab {}: popup widget {}",
+                    self.view.label(),
+                    if show != 0 { "shown" } else { "hidden" }
+                );
+                self.view.frame.borrow_mut().show_popup(show != 0);
+                self.view.report(EngineEvent::FrameReady);
+            })
         }
 
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
-            if let Some(rect) = rect {
-                log::debug!(
-                    "tab {}: popup widget at {},{} sized {}x{} (view scale {})",
-                    self.view.label(),
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                    self.view.scale.get()
-                );
-                let scale = self.view.scale.get();
-                self.view.frame.borrow_mut().set_popup_rect(
-                    (rect.x as f32 * scale).round() as i32,
-                    (rect.y as f32 * scale).round() as i32,
-                );
-            }
+            crate::guard::run("TabRenderHandler::on_popup_size", || {
+                if let Some(rect) = rect {
+                    log::debug!(
+                        "tab {}: popup widget at {},{} sized {}x{} (view scale {})",
+                        self.view.label(),
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        self.view.scale.get()
+                    );
+                    let scale = self.view.scale.get();
+                    self.view.frame.borrow_mut().set_popup_rect(
+                        (rect.x as f32 * scale).round() as i32,
+                        (rect.y as f32 * scale).round() as i32,
+                    );
+                }
+            })
         }
 
         fn on_paint(
@@ -1232,26 +1258,28 @@ wrap_render_handler! {
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
         ) {
-            if buffer.is_null() || width <= 0 || height <= 0 {
-                return;
-            }
-            let len = width as usize * height as usize * 4;
-            // SAFETY: CEF hands a `width * height` BGRA buffer that stays
-            // valid for the duration of this callback.
-            let pixels = unsafe { std::slice::from_raw_parts(buffer, len) };
-            let mut frame = self.view.frame.borrow_mut();
-            if type_ == PaintElementType::POPUP {
-                frame.paint_popup(width as u32, height as u32, pixels);
-            } else {
-                let rects: Vec<PixelRect> = dirty_rects
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(pixel_rect)
-                    .collect();
-                frame.paint_view(width as u32, height as u32, pixels, &rects);
-            }
-            drop(frame);
-            self.view.frame_painted();
+            crate::guard::run("TabRenderHandler::on_paint", || {
+                if buffer.is_null() || width <= 0 || height <= 0 {
+                    return;
+                }
+                let len = width as usize * height as usize * 4;
+                // SAFETY: CEF hands a `width * height` BGRA buffer that stays
+                // valid for the duration of this callback.
+                let pixels = unsafe { std::slice::from_raw_parts(buffer, len) };
+                let mut frame = self.view.frame.borrow_mut();
+                if type_ == PaintElementType::POPUP {
+                    frame.paint_popup(width as u32, height as u32, pixels);
+                } else {
+                    let rects: Vec<PixelRect> = dirty_rects
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(pixel_rect)
+                        .collect();
+                    frame.paint_view(width as u32, height as u32, pixels, &rects);
+                }
+                drop(frame);
+                self.view.frame_painted();
+            })
         }
 
         // The page started a drag (`dragstart` on a draggable element,
@@ -1270,52 +1298,61 @@ wrap_render_handler! {
             x: ::std::os::raw::c_int,
             y: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let Some(lent) = drag_data else {
-                return 0;
-            };
-            let data = ImplDragData::clone(lent).unwrap_or_else(|| Clone::clone(lent));
-            let scale = self.view.scale.get();
-            let to_px = |v: i32| (v as f32 * scale).round() as i32;
-            let hotspot = data.image_hotspot();
-            let hotspot = (to_px(hotspot.x), to_px(hotspot.y));
-            let image = (data.has_image() != 0)
-                .then(|| data.image())
-                .flatten()
-                .and_then(|mut image| drag_image_from(&mut image, scale));
-            {
-                let mut frame = self.view.frame.borrow_mut();
-                match image {
-                    Some((width, height, bgra)) => {
-                        frame.set_drag_image(width, height, &bgra);
-                        frame.set_drag_rect(to_px(x) - hotspot.0, to_px(y) - hotspot.1);
+            // Not handled (0) after a panic: CEF then ends the drag itself,
+            // and no `drag_source_*` call is owed.
+            crate::guard::run("TabRenderHandler::start_dragging", || {
+                let Some(lent) = drag_data else {
+                    return 0;
+                };
+                let data = ImplDragData::clone(lent).unwrap_or_else(|| Clone::clone(lent));
+                let scale = self.view.scale.get();
+                let to_px = |v: i32| (v as f32 * scale).round() as i32;
+                let hotspot = data.image_hotspot();
+                let hotspot = (to_px(hotspot.x), to_px(hotspot.y));
+                let image = (data.has_image() != 0)
+                    .then(|| data.image())
+                    .flatten()
+                    .and_then(|mut image| drag_image_from(&mut image, scale));
+                {
+                    let mut frame = self.view.frame.borrow_mut();
+                    match image {
+                        Some((width, height, bgra)) => {
+                            frame.set_drag_image(width, height, &bgra);
+                            frame.set_drag_rect(to_px(x) - hotspot.0, to_px(y) - hotspot.1);
+                        }
+                        None => frame.hide_drag_image(),
                     }
-                    None => frame.hide_drag_image(),
                 }
-            }
-            // The session it replaces (CEF drag data) is let go of after the borrow.
-            let displaced = self.view.drag.borrow_mut().replace(DragSession {
-                data,
-                allowed: allowed_ops,
-                entered: false,
-                operation: DragOperationsMask::default(),
-                hotspot,
-            });
-            drop(displaced);
-            log::debug!("tab {}: drag started at ({x}, {y}), allowed {allowed_ops:?}", self.view.label());
-            self.view.report(EngineEvent::FrameReady);
-            1
+                // The session it replaces (CEF drag data) is let go of after the borrow.
+                let displaced = self.view.drag.borrow_mut().replace(DragSession {
+                    data,
+                    allowed: allowed_ops,
+                    entered: false,
+                    operation: DragOperationsMask::default(),
+                    hotspot,
+                });
+                drop(displaced);
+                log::debug!(
+                    "tab {}: drag started at ({x}, {y}), allowed {allowed_ops:?}",
+                    self.view.label()
+                );
+                self.view.report(EngineEvent::FrameReady);
+                1
+            })
         }
 
         // What the page under the pointer would do with a drop (its
         // `dropEffect`), which is the cursor the drag shows.
         fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
-            if let Some(session) = self.view.drag.borrow_mut().as_mut() {
-                session.operation = operation;
-            }
-            self.view.report(move |tab| EngineEvent::CursorChanged {
-                tab,
-                cursor: drag_cursor(operation),
-            });
+            crate::guard::run("TabRenderHandler::update_drag_cursor", || {
+                if let Some(session) = self.view.drag.borrow_mut().as_mut() {
+                    session.operation = operation;
+                }
+                self.view.report(move |tab| EngineEvent::CursorChanged {
+                    tab,
+                    cursor: drag_cursor(operation),
+                });
+            })
         }
     }
 }
@@ -1377,85 +1414,95 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<cef::DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            if self.view.is_panel() {
-                // A panel is no tab and can be nobody's opener: what it
-                // opens is a tab of its window at the URL, as a
-                // Ctrl-clicked link is, and Chromium's popup is
-                // cancelled.
-                self.view.open_elsewhere(target_url, target_disposition);
-                return 1;
-            }
-            // Chromium creates the popup itself, as one more windowless
-            // browser, so the page and its popup keep their handles to
-            // each other: `window.open` returns the window,
-            // `window.opener` is set, and a later `window.open` or form
-            // with the same target name finds it again. A sign-in popup
-            // answers its opener through exactly those. The model hears
-            // of it as a new tab once the browser exists
-            // (`on_after_created`).
-            let background = match popup_plan(target_disposition) {
-                PopupPlan::Tab { background } => background,
-                PopupPlan::Window => {
+            // Cancelled (1) after a panic: nothing of the popup is set up.
+            crate::guard::run_or("TabLifeSpanHandler::on_before_popup", 1, || {
+                if self.view.is_panel() {
+                    // A panel is no tab and can be nobody's opener: what it
+                    // opens is a tab of its window at the URL, as a
+                    // Ctrl-clicked link is, and Chromium's popup is
+                    // cancelled.
                     self.view.open_elsewhere(target_url, target_disposition);
                     return 1;
                 }
-            };
-            let (Some(opener), Some(window_info), Some(client)) =
-                (self.view.tab(), window_info, client)
-            else {
-                // A popup of a popup the model has not adopted yet, or
-                // nowhere to say how to create it: no popup.
-                log::debug!("tab {}: a popup was refused", self.view.label());
-                return 1;
-            };
-            let view = Rc::new(self.view.popup_of(opener, background));
-            *window_info = cef::WindowInfo::default().set_as_windowless(self.view.parent);
-            if let Some(settings) = settings {
-                apply_tab_settings(settings);
-            }
-            *client = Some(client_for(view));
-            0
+                // Chromium creates the popup itself, as one more windowless
+                // browser, so the page and its popup keep their handles to
+                // each other: `window.open` returns the window,
+                // `window.opener` is set, and a later `window.open` or form
+                // with the same target name finds it again. A sign-in popup
+                // answers its opener through exactly those. The model hears
+                // of it as a new tab once the browser exists
+                // (`on_after_created`).
+                let background = match popup_plan(target_disposition) {
+                    PopupPlan::Tab { background } => background,
+                    PopupPlan::Window => {
+                        self.view.open_elsewhere(target_url, target_disposition);
+                        return 1;
+                    }
+                };
+                let (Some(opener), Some(window_info), Some(client)) =
+                    (self.view.tab(), window_info, client)
+                else {
+                    // A popup of a popup the model has not adopted yet, or
+                    // nowhere to say how to create it: no popup.
+                    log::debug!("tab {}: a popup was refused", self.view.label());
+                    return 1;
+                };
+                let view = Rc::new(self.view.popup_of(opener, background));
+                *window_info = cef::WindowInfo::default().set_as_windowless(self.view.parent);
+                if let Some(settings) = settings {
+                    apply_tab_settings(settings);
+                }
+                *client = Some(client_for(view));
+                0
+            })
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let delegate = &self.view.delegate;
-            delegate.live_browsers.set(delegate.live_browsers.get() + 1);
-            log::debug!("tab {}: browser created", self.view.label());
-            if let Some(request) = self.view.popup.take()
-                && let Some(browser) = browser
-            {
-                delegate.request_popup(
-                    request.opener,
-                    self.view.clone(),
-                    browser.clone(),
-                    request.background,
-                );
-            }
+            crate::guard::run("TabLifeSpanHandler::on_after_created", || {
+                let delegate = &self.view.delegate;
+                delegate.live_browsers.set(delegate.live_browsers.get() + 1);
+                log::debug!("tab {}: browser created", self.view.label());
+                if let Some(request) = self.view.popup.take()
+                    && let Some(browser) = browser
+                {
+                    delegate.request_popup(
+                        request.opener,
+                        self.view.clone(),
+                        browser.clone(),
+                        request.background,
+                    );
+                }
+            })
         }
 
         fn do_close(&self, _browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
-            if !self.view.closing.get() {
-                // The page closed itself (`window.close()`).
-                if self.view.is_panel() {
-                    self.view.retire();
+            // Let the close proceed (0) after a panic too.
+            crate::guard::run("TabLifeSpanHandler::do_close", || {
+                if !self.view.closing.get() {
+                    // The page closed itself (`window.close()`).
+                    if self.view.is_panel() {
+                        self.view.retire();
+                    }
+                    self.view.report(EngineEvent::TabClosed);
                 }
-                self.view.report(EngineEvent::TabClosed);
-            }
-            // Let the close proceed; `on_before_close` follows.
-            0
+                // Let the close proceed; `on_before_close` follows.
+                0
+            })
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
-            let delegate = &self.view.delegate;
-            // The scripted runs read this line: a page that stopped
-            // reporting has closed only if its browser has.
-            log::debug!("tab {}: browser closed", self.view.label());
-            delegate
-                .live_browsers
-                .set(delegate.live_browsers.get().saturating_sub(1));
-            if let Some(browser) = browser {
-                delegate.forget_browser(browser);
-            }
+            crate::guard::run("TabLifeSpanHandler::on_before_close", || {
+                let delegate = &self.view.delegate;
+                // The scripted runs read this line: a page that stopped
+                // reporting has closed only if its browser has.
+                log::debug!("tab {}: browser closed", self.view.label());
+                delegate
+                    .live_browsers
+                    .set(delegate.live_browsers.get().saturating_sub(1));
+                if let Some(browser) = browser {
+                    delegate.forget_browser(browser);
+                }
+            })
         }
     }
 }
@@ -1478,20 +1525,22 @@ wrap_load_handler! {
             frame: Option<&mut CefFrame>,
             _transition_type: TransitionType,
         ) {
-            let main_url = frame
-                .as_deref()
-                .filter(|f| f.is_main() != 0)
-                .map(|f| text(f.url()));
-            let main = main_url.is_some();
-            if let Some(url) = &main_url {
-                log::debug!("tab {}: load started at {url}", self.view.label());
-            }
-            if self.view.focused.get()
-                && main
-                && let Some(host) = browser.and_then(|b| b.host())
-            {
-                host.set_focus(1);
-            }
+            crate::guard::run("TabLoadHandler::on_load_start", || {
+                let main_url = frame
+                    .as_deref()
+                    .filter(|f| f.is_main() != 0)
+                    .map(|f| text(f.url()));
+                let main = main_url.is_some();
+                if let Some(url) = &main_url {
+                    log::debug!("tab {}: load started at {url}", self.view.label());
+                }
+                if self.view.focused.get()
+                    && main
+                    && let Some(host) = browser.and_then(|b| b.host())
+                {
+                    host.set_focus(1);
+                }
+            })
         }
 
         fn on_loading_state_change(
@@ -1501,32 +1550,34 @@ wrap_load_handler! {
             can_go_back: ::std::os::raw::c_int,
             can_go_forward: ::std::os::raw::c_int,
         ) {
-            // A scripted run's page script (a build with the `test-hooks`
-            // feature only).
-            #[cfg(not(feature = "test-hooks"))]
-            let _ = browser;
-            #[cfg(feature = "test-hooks")]
-            if is_loading == 0
-                && let Ok(script) = std::env::var("NAUTILUS_TEST_PAGE_SCRIPT")
-                && let Some(frame) = browser.and_then(|b| b.main_frame())
-            {
-                log::info!("TEST HOOK: running the page script");
-                frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
-            }
-            log::debug!("tab {}: loading = {}", self.view.label(), is_loading != 0);
-            self.view.report(move |tab| EngineEvent::LoadStateChanged {
-                tab,
-                state: if is_loading != 0 {
-                    LoadState::Loading
-                } else {
-                    LoadState::Complete
-                },
-            });
-            self.view.report(move |tab| EngineEvent::HistoryChanged {
-                tab,
-                can_go_back: can_go_back != 0,
-                can_go_forward: can_go_forward != 0,
-            });
+            crate::guard::run("TabLoadHandler::on_loading_state_change", || {
+                // A scripted run's page script (a build with the `test-hooks`
+                // feature only).
+                #[cfg(not(feature = "test-hooks"))]
+                let _ = browser;
+                #[cfg(feature = "test-hooks")]
+                if is_loading == 0
+                    && let Ok(script) = std::env::var("NAUTILUS_TEST_PAGE_SCRIPT")
+                    && let Some(frame) = browser.and_then(|b| b.main_frame())
+                {
+                    log::info!("TEST HOOK: running the page script");
+                    frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+                }
+                log::debug!("tab {}: loading = {}", self.view.label(), is_loading != 0);
+                self.view.report(move |tab| EngineEvent::LoadStateChanged {
+                    tab,
+                    state: if is_loading != 0 {
+                        LoadState::Loading
+                    } else {
+                        LoadState::Complete
+                    },
+                });
+                self.view.report(move |tab| EngineEvent::HistoryChanged {
+                    tab,
+                    can_go_back: can_go_back != 0,
+                    can_go_forward: can_go_forward != 0,
+                });
+            })
         }
 
         fn on_load_error(
@@ -1537,24 +1588,26 @@ wrap_load_handler! {
             error_text: Option<&CefString>,
             failed_url: Option<&CefString>,
         ) {
-            // A cancelled load (a new navigation, Stop) is not an error.
-            if error_code == Errorcode::ABORTED {
-                return;
-            }
-            let Some(frame) = frame else {
-                return;
-            };
-            if frame.is_main() == 0 {
-                return;
-            }
-            let error_text = error_text.map(CefString::to_string).unwrap_or_default();
-            let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
-            let page = error_page(&failed_url, &error_text);
-            let uri = format!(
-                "data:text/html;base64,{}",
-                crate::crx::base64(page.as_bytes())
-            );
-            frame.load_url(Some(&CefString::from(uri.as_str())));
+            crate::guard::run("TabLoadHandler::on_load_error", || {
+                // A cancelled load (a new navigation, Stop) is not an error.
+                if error_code == Errorcode::ABORTED {
+                    return;
+                }
+                let Some(frame) = frame else {
+                    return;
+                };
+                if frame.is_main() == 0 {
+                    return;
+                }
+                let error_text = error_text.map(CefString::to_string).unwrap_or_default();
+                let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
+                let page = error_page(&failed_url, &error_text);
+                let uri = format!(
+                    "data:text/html;base64,{}",
+                    crate::crx::base64(page.as_bytes())
+                );
+                frame.load_url(Some(&CefString::from(uri.as_str())));
+            })
         }
     }
 }
@@ -1592,15 +1645,17 @@ wrap_display_handler! {
             frame: Option<&mut CefFrame>,
             url: Option<&CefString>,
         ) {
-            if frame.is_some_and(|f| f.is_main() == 0) {
-                return;
-            }
-            if let Some(url) = url.and_then(|u| Url::parse(&u.to_string()).ok()) {
-                self.view.report(move |tab| EngineEvent::UrlChanged {
-                    tab,
-                    url,
-                });
-            }
+            crate::guard::run("TabDisplayHandler::on_address_change", || {
+                if frame.is_some_and(|f| f.is_main() == 0) {
+                    return;
+                }
+                if let Some(url) = url.and_then(|u| Url::parse(&u.to_string()).ok()) {
+                    self.view.report(move |tab| EngineEvent::UrlChanged {
+                        tab,
+                        url,
+                    });
+                }
+            })
         }
 
         // The page started or stopped using the camera or the
@@ -1613,22 +1668,26 @@ wrap_display_handler! {
             has_video_access: ::std::os::raw::c_int,
             has_audio_access: ::std::os::raw::c_int,
         ) {
-            let capture = osmena_core::MediaCapture {
-                microphone: has_audio_access != 0,
-                camera: has_video_access != 0,
-            };
-            log::debug!("tab {}: media in use: {capture:?}", self.view.label());
-            self.view
-                .report(move |tab| EngineEvent::MediaCaptureChanged { tab, capture });
+            crate::guard::run("TabDisplayHandler::on_media_access_change", || {
+                let capture = osmena_core::MediaCapture {
+                    microphone: has_audio_access != 0,
+                    camera: has_video_access != 0,
+                };
+                log::debug!("tab {}: media in use: {capture:?}", self.view.label());
+                self.view
+                    .report(move |tab| EngineEvent::MediaCaptureChanged { tab, capture });
+            })
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let title = title.map(CefString::to_string).unwrap_or_default();
-            log::debug!("tab {}: title {title:?}", self.view.label());
-            self.view.report(move |tab| EngineEvent::TitleChanged {
-                tab,
-                title,
-            });
+            crate::guard::run("TabDisplayHandler::on_title_change", || {
+                let title = title.map(CefString::to_string).unwrap_or_default();
+                log::debug!("tab {}: title {title:?}", self.view.label());
+                self.view.report(move |tab| EngineEvent::TitleChanged {
+                    tab,
+                    title,
+                });
+            })
         }
 
         fn on_favicon_urlchange(
@@ -1636,30 +1695,34 @@ wrap_display_handler! {
             browser: Option<&mut Browser>,
             icon_urls: Option<&mut CefStringList>,
         ) {
-            let (Some(browser), Some(icon_urls)) = (browser, icon_urls) else {
-                return;
-            };
-            let Some(host) = browser.host() else {
-                return;
-            };
-            // The first listed icon; Chromium orders them by preference.
-            let Some(first) = strings_of(icon_urls).into_iter().next() else {
-                return;
-            };
-            let mut callback = FaviconCallback::new(self.view.clone());
-            host.download_image(
-                Some(&CefString::from(first.as_str())),
-                1,
-                64,
-                0,
-                Some(&mut callback),
-            );
+            crate::guard::run("TabDisplayHandler::on_favicon_urlchange", || {
+                let (Some(browser), Some(icon_urls)) = (browser, icon_urls) else {
+                    return;
+                };
+                let Some(host) = browser.host() else {
+                    return;
+                };
+                // The first listed icon; Chromium orders them by preference.
+                let Some(first) = strings_of(icon_urls).into_iter().next() else {
+                    return;
+                };
+                let mut callback = FaviconCallback::new(self.view.clone());
+                host.download_image(
+                    Some(&CefString::from(first.as_str())),
+                    1,
+                    64,
+                    0,
+                    Some(&mut callback),
+                );
+            })
         }
 
         fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
-            let text = value.map(CefString::to_string).unwrap_or_default();
-            self.view
-                .report(move |tab| EngineEvent::StatusChanged { tab, text });
+            crate::guard::run("TabDisplayHandler::on_status_message", || {
+                let text = value.map(CefString::to_string).unwrap_or_default();
+                self.view
+                    .report(move |tab| EngineEvent::StatusChanged { tab, text });
+            })
         }
 
         fn on_console_message(
@@ -1670,20 +1733,22 @@ wrap_display_handler! {
             source: Option<&CefString>,
             line: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let level = match level {
-                LogSeverity::ERROR | LogSeverity::FATAL => log::Level::Error,
-                LogSeverity::WARNING => log::Level::Warn,
-                LogSeverity::VERBOSE => log::Level::Debug,
-                _ => log::Level::Info,
-            };
-            log::log!(
-                target: "nautilus_engine::console",
-                level,
-                "{} ({}:{line})",
-                message.map(CefString::to_string).unwrap_or_default(),
-                source.map(CefString::to_string).unwrap_or_default()
-            );
-            1
+            crate::guard::run("TabDisplayHandler::on_console_message", || {
+                let level = match level {
+                    LogSeverity::ERROR | LogSeverity::FATAL => log::Level::Error,
+                    LogSeverity::WARNING => log::Level::Warn,
+                    LogSeverity::VERBOSE => log::Level::Debug,
+                    _ => log::Level::Info,
+                };
+                log::log!(
+                    target: "nautilus_engine::console",
+                    level,
+                    "{} ({}:{line})",
+                    message.map(CefString::to_string).unwrap_or_default(),
+                    source.map(CefString::to_string).unwrap_or_default()
+                );
+                1
+            })
         }
 
         fn on_cursor_change(
@@ -1693,13 +1758,15 @@ wrap_display_handler! {
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
-            let cursor = cursor_from(type_);
-            self.view.cursor.set(cursor);
-            self.view.report(move |tab| EngineEvent::CursorChanged {
-                tab,
-                cursor,
-            });
-            1
+            crate::guard::run("TabDisplayHandler::on_cursor_change", || {
+                let cursor = cursor_from(type_);
+                self.view.cursor.set(cursor);
+                self.view.report(move |tab| EngineEvent::CursorChanged {
+                    tab,
+                    cursor,
+                });
+                1
+            })
         }
     }
 }
@@ -1755,28 +1822,32 @@ wrap_request_handler! {
             _user_gesture: ::std::os::raw::c_int,
             is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let main_frame = frame.is_some_and(|f| f.is_main() != 0);
-            let Some(request) = request else {
-                return 0;
-            };
-            let url = text(request.url());
-            let blocked =
-                blocked_navigation(&self.view.delegate.blocked.borrow(), &url, main_frame);
-            match blocked {
-                Some(url) => {
-                    log::info!(
-                        "tab {}: blocked navigation to {url}{}",
-                        self.view.label(),
-                        if is_redirect != 0 { " (a redirect)" } else { "" }
-                    );
-                    self.view.report(move |tab| EngineEvent::NavigationBlocked {
-                        tab,
-                        url,
-                    });
-                    1
+            // Allowed (0) after a panic: the model's own rule for a blocked
+            // site still catches a navigation that gets through (`UrlChanged`).
+            crate::guard::run("TabRequestHandler::on_before_browse", || {
+                let main_frame = frame.is_some_and(|f| f.is_main() != 0);
+                let Some(request) = request else {
+                    return 0;
+                };
+                let url = text(request.url());
+                let blocked =
+                    blocked_navigation(&self.view.delegate.blocked.borrow(), &url, main_frame);
+                match blocked {
+                    Some(url) => {
+                        log::info!(
+                            "tab {}: blocked navigation to {url}{}",
+                            self.view.label(),
+                            if is_redirect != 0 { " (a redirect)" } else { "" }
+                        );
+                        self.view.report(move |tab| EngineEvent::NavigationBlocked {
+                            tab,
+                            url,
+                        });
+                        1
+                    }
+                    None => 0,
                 }
-                None => 0,
-            }
+            })
         }
 
         fn on_open_urlfrom_tab(
@@ -1787,11 +1858,13 @@ wrap_request_handler! {
             target_disposition: WindowOpenDisposition,
             _user_gesture: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            // Middle-click and Ctrl-click on links (a tab behind this
-            // one), Shift-click (a window), Ctrl+Shift-click (a tab in
-            // front).
-            self.view.open_elsewhere(target_url, target_disposition);
-            1
+            crate::guard::run("TabRequestHandler::on_open_urlfrom_tab", || {
+                // Middle-click and Ctrl-click on links (a tab behind this
+                // one), Shift-click (a window), Ctrl+Shift-click (a tab in
+                // front).
+                self.view.open_elsewhere(target_url, target_disposition);
+                1
+            })
         }
 
         fn on_render_process_terminated(
@@ -1801,38 +1874,40 @@ wrap_request_handler! {
             error_code: ::std::os::raw::c_int,
             error_string: Option<&CefString>,
         ) {
-            let what = match status {
-                TerminationStatus::ABNORMAL_TERMINATION => "ended abnormally",
-                TerminationStatus::PROCESS_WAS_KILLED => "was killed",
-                TerminationStatus::PROCESS_CRASHED => "crashed",
-                TerminationStatus::PROCESS_OOM => "ran out of memory",
-                TerminationStatus::LAUNCH_FAILED => "could not be started",
-                TerminationStatus::INTEGRITY_FAILURE => "failed an integrity check",
-                _ => "stopped",
-            };
-            let detail = error_string.map(CefString::to_string).unwrap_or_default();
-            let reason = if detail.is_empty() {
-                format!("The page's renderer process {what} (code {error_code}).")
-            } else {
-                format!("The page's renderer process {what}: {detail} (code {error_code}).")
-            };
-            // A clone: this callback closes its own browser below, and
-            // nothing of `self` is read after that.
-            let view = self.view.clone();
-            log::warn!("tab {}: {reason}", view.label());
-            log::error!("tab crashed: {reason}");
-            if view.is_panel() {
-                // The model closes a panel whose view crashed and sends
-                // no `CloseView` for it: the browser is closed here.
-                view.retire();
-                if let Some(host) = browser.and_then(|b| b.host()) {
-                    host.close_browser(1);
+            crate::guard::run("TabRequestHandler::on_render_process_terminated", || {
+                let what = match status {
+                    TerminationStatus::ABNORMAL_TERMINATION => "ended abnormally",
+                    TerminationStatus::PROCESS_WAS_KILLED => "was killed",
+                    TerminationStatus::PROCESS_CRASHED => "crashed",
+                    TerminationStatus::PROCESS_OOM => "ran out of memory",
+                    TerminationStatus::LAUNCH_FAILED => "could not be started",
+                    TerminationStatus::INTEGRITY_FAILURE => "failed an integrity check",
+                    _ => "stopped",
+                };
+                let detail = error_string.map(CefString::to_string).unwrap_or_default();
+                let reason = if detail.is_empty() {
+                    format!("The page's renderer process {what} (code {error_code}).")
+                } else {
+                    format!("The page's renderer process {what}: {detail} (code {error_code}).")
+                };
+                // A clone: this callback closes its own browser below, and
+                // nothing of `self` is read after that.
+                let view = self.view.clone();
+                log::warn!("tab {}: {reason}", view.label());
+                log::error!("tab crashed: {reason}");
+                if view.is_panel() {
+                    // The model closes a panel whose view crashed and sends
+                    // no `CloseView` for it: the browser is closed here.
+                    view.retire();
+                    if let Some(host) = browser.and_then(|b| b.host()) {
+                        host.close_browser(1);
+                    }
                 }
-            }
-            view.report(move |tab| EngineEvent::TabCrashed {
-                tab,
-                reason,
-            });
+                view.report(move |tab| EngineEvent::TabCrashed {
+                    tab,
+                    reason,
+                });
+            })
         }
     }
 }
@@ -1857,33 +1932,35 @@ wrap_context_menu_handler! {
             _model: Option<&mut MenuModel>,
             callback: Option<&mut RunContextMenuCallback>,
         ) -> ::std::os::raw::c_int {
-            let Some(params) = params else {
-                return 0;
-            };
-            if let Some(callback) = callback {
-                callback.cancel();
-            }
-            if self.view.is_panel() {
-                // No context menu in a side panel: CEF's is declined and
-                // the shell is not told.
-                return 1;
-            }
-            let (x, y) = (params.xcoord(), params.ycoord());
-            // The menu it replaces holds a CEF frame: let go of it after the borrow.
-            let displaced = self.view.context_menu.borrow_mut().replace(MenuPoint {
-                frame: frame.map(|f| f.clone()),
-                x,
-                y,
-            });
-            drop(displaced);
-            let scale = self.view.scale.get();
-            let context = page_context(params);
-            self.view.report(move |tab| EngineEvent::ContextMenuRequested {
-                tab,
-                position: Some((x as f32 * scale, y as f32 * scale)),
-                context,
-            });
-            1
+            crate::guard::run("TabContextMenuHandler::run_context_menu", || {
+                let Some(params) = params else {
+                    return 0;
+                };
+                if let Some(callback) = callback {
+                    callback.cancel();
+                }
+                if self.view.is_panel() {
+                    // No context menu in a side panel: CEF's is declined and
+                    // the shell is not told.
+                    return 1;
+                }
+                let (x, y) = (params.xcoord(), params.ycoord());
+                // The menu it replaces holds a CEF frame: let go of it after the borrow.
+                let displaced = self.view.context_menu.borrow_mut().replace(MenuPoint {
+                    frame: frame.map(|f| f.clone()),
+                    x,
+                    y,
+                });
+                drop(displaced);
+                let scale = self.view.scale.get();
+                let context = page_context(params);
+                self.view.report(move |tab| EngineEvent::ContextMenuRequested {
+                    tab,
+                    position: Some((x as f32 * scale, y as f32 * scale)),
+                    context,
+                });
+                1
+            })
         }
     }
 }
@@ -1997,7 +2074,9 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: Option<&mut cef::sys::MSG>,
         ) -> ::std::os::raw::c_int {
-            unhandled_key(&self.view, browser, event)
+            crate::guard::run("TabKeyboardHandler::on_key_event", || {
+                unhandled_key(&self.view, browser, event)
+            })
         }
     }
 }
@@ -2015,7 +2094,11 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: *mut u8,
         ) -> ::std::os::raw::c_int {
-            mac_unhandled_key(&self.view, browser, event)
+            // Handled (1) after a panic: an unhandled answer would offer the
+            // key to the menu bar (C7), which is what this handler prevents.
+            crate::guard::run_or("TabKeyboardHandler::on_key_event", 1, || {
+                mac_unhandled_key(&self.view, browser, event)
+            })
         }
     }
 }
@@ -2176,12 +2259,14 @@ wrap_find_handler! {
             active_match_ordinal: ::std::os::raw::c_int,
             final_update: ::std::os::raw::c_int,
         ) {
-            self.view.report(move |tab| EngineEvent::FindResult {
-                tab,
-                current: u32::try_from(active_match_ordinal).unwrap_or(0),
-                total: u32::try_from(count).unwrap_or(0),
-                final_update: final_update != 0,
-            });
+            crate::guard::run("TabFindHandler::on_find_result", || {
+                self.view.report(move |tab| EngineEvent::FindResult {
+                    tab,
+                    current: u32::try_from(active_match_ordinal).unwrap_or(0),
+                    total: u32::try_from(count).unwrap_or(0),
+                    final_update: final_update != 0,
+                });
+            })
         }
     }
 }
@@ -2198,7 +2283,7 @@ wrap_download_handler! {
             _url: Option<&CefString>,
             _request_method: Option<&CefString>,
         ) -> ::std::os::raw::c_int {
-            1
+            crate::guard::run("TabDownloadHandler::can_download", || 1)
         }
 
         /// Every download (a link to a file, "Save … as") goes to the
@@ -2212,37 +2297,41 @@ wrap_download_handler! {
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> ::std::os::raw::c_int {
-            let suggested = suggested_name.map(CefString::to_string).unwrap_or_default();
-            if let Some(item) = download_item {
-                // What is being saved and why it is a download, for the log.
-                log::info!(
-                    "download {:?} ({}, {:?}) from {}",
-                    suggested,
-                    CefString::from(&item.mime_type()),
-                    CefString::from(&item.content_disposition()).to_string(),
-                    CefString::from(&item.url())
-                );
-            }
-            let Some(callback) = callback else {
-                return 0;
-            };
-            let policy = self.view.delegate.download_policy.borrow().clone();
-            match policy {
-                Some(policy) => {
-                    let name = if suggested.is_empty() {
-                        "download".to_string()
-                    } else {
-                        suggested
-                    };
-                    let path = unique_path(&policy.directory, &name);
-                    callback.cont(
-                        Some(&CefString::from(path.to_string_lossy().as_ref())),
-                        i32::from(policy.ask),
+            // A panic leaves the download's callback unanswered, and the
+            // answer is 0 (not handled).
+            crate::guard::run("TabDownloadHandler::on_before_download", || {
+                let suggested = suggested_name.map(CefString::to_string).unwrap_or_default();
+                if let Some(item) = download_item {
+                    // What is being saved and why it is a download, for the log.
+                    log::info!(
+                        "download {:?} ({}, {:?}) from {}",
+                        suggested,
+                        CefString::from(&item.mime_type()),
+                        CefString::from(&item.content_disposition()).to_string(),
+                        CefString::from(&item.url())
                     );
                 }
-                None => callback.cont(None, 1),
-            }
-            1
+                let Some(callback) = callback else {
+                    return 0;
+                };
+                let policy = self.view.delegate.download_policy.borrow().clone();
+                match policy {
+                    Some(policy) => {
+                        let name = if suggested.is_empty() {
+                            "download".to_string()
+                        } else {
+                            suggested
+                        };
+                        let path = unique_path(&policy.directory, &name);
+                        callback.cont(
+                            Some(&CefString::from(path.to_string_lossy().as_ref())),
+                            i32::from(policy.ask),
+                        );
+                    }
+                    None => callback.cont(None, 1),
+                }
+                1
+            })
         }
 
         /// Every change goes to the model as a report; the callback that
@@ -2253,71 +2342,73 @@ wrap_download_handler! {
             download_item: Option<&mut DownloadItem>,
             callback: Option<&mut DownloadItemCallback>,
         ) {
-            let Some(item) = download_item else {
-                return;
-            };
-            let id = item.id();
-            // The chosen path once known, else the suggested name, else
-            // the URL's last segment.
-            let last_segment = |text: String| {
-                text.rsplit(['/', '\\'])
-                    .find(|part| !part.is_empty())
-                    .map(|part| part.split('?').next().unwrap_or(part).to_string())
-                    .unwrap_or_default()
-            };
-            let full_path = text(item.full_path());
-            let mut name = last_segment(full_path.clone());
-            if name.is_empty() {
-                name = text(item.suggested_file_name());
-            }
-            // The address the user asked for, not the signed one a
-            // redirect landed on, so a retry works after it expires.
-            let mut url_text = text(item.original_url());
-            if url_text.is_empty() {
-                url_text = text(item.url());
-            }
-            if name.is_empty() {
-                name = last_segment(url_text.clone());
-            }
-            let state = if item.is_complete() != 0 {
-                DownloadState::Complete
-            } else if item.is_canceled() != 0 {
-                DownloadState::Cancelled
-            } else if item.is_interrupted() != 0 {
-                DownloadState::Interrupted(interrupt_text(item.interrupt_reason()))
-            } else if item.is_paused() != 0 {
-                DownloadState::Paused
-            } else {
-                DownloadState::InProgress
-            };
-            // What is displaced or removed is let go of after the borrow: it
-            // holds a CEF callback.
-            let displaced = {
-                let mut downloads = self.view.delegate.downloads.borrow_mut();
-                match (&state, callback) {
-                    (DownloadState::InProgress | DownloadState::Paused, Some(callback)) => {
-                        downloads.insert(id, callback.clone())
-                    }
-                    _ => downloads.remove(&id),
+            crate::guard::run("TabDownloadHandler::on_download_updated", || {
+                let Some(item) = download_item else {
+                    return;
+                };
+                let id = item.id();
+                // The chosen path once known, else the suggested name, else
+                // the URL's last segment.
+                let last_segment = |text: String| {
+                    text.rsplit(['/', '\\'])
+                        .find(|part| !part.is_empty())
+                        .map(|part| part.split('?').next().unwrap_or(part).to_string())
+                        .unwrap_or_default()
+                };
+                let full_path = text(item.full_path());
+                let mut name = last_segment(full_path.clone());
+                if name.is_empty() {
+                    name = text(item.suggested_file_name());
                 }
-            };
-            drop(displaced);
-            let Ok(url) = Url::parse(&url_text) else {
-                return;
-            };
-            let total = u64::try_from(item.total_bytes()).ok().filter(|t| *t > 0);
-            self.view.push(EngineEvent::DownloadUpdated {
-                id,
-                report: DownloadReport {
-                    name,
-                    url,
-                    path: (!full_path.is_empty()).then(|| PathBuf::from(full_path)),
-                    received: u64::try_from(item.received_bytes()).unwrap_or(0),
-                    total,
-                    speed: u64::try_from(item.current_speed()).unwrap_or(0),
-                    state,
-                },
-            });
+                // The address the user asked for, not the signed one a
+                // redirect landed on, so a retry works after it expires.
+                let mut url_text = text(item.original_url());
+                if url_text.is_empty() {
+                    url_text = text(item.url());
+                }
+                if name.is_empty() {
+                    name = last_segment(url_text.clone());
+                }
+                let state = if item.is_complete() != 0 {
+                    DownloadState::Complete
+                } else if item.is_canceled() != 0 {
+                    DownloadState::Cancelled
+                } else if item.is_interrupted() != 0 {
+                    DownloadState::Interrupted(interrupt_text(item.interrupt_reason()))
+                } else if item.is_paused() != 0 {
+                    DownloadState::Paused
+                } else {
+                    DownloadState::InProgress
+                };
+                // What is displaced or removed is let go of after the borrow: it
+                // holds a CEF callback.
+                let displaced = {
+                    let mut downloads = self.view.delegate.downloads.borrow_mut();
+                    match (&state, callback) {
+                        (DownloadState::InProgress | DownloadState::Paused, Some(callback)) => {
+                            downloads.insert(id, callback.clone())
+                        }
+                        _ => downloads.remove(&id),
+                    }
+                };
+                drop(displaced);
+                let Ok(url) = Url::parse(&url_text) else {
+                    return;
+                };
+                let total = u64::try_from(item.total_bytes()).ok().filter(|t| *t > 0);
+                self.view.push(EngineEvent::DownloadUpdated {
+                    id,
+                    report: DownloadReport {
+                        name,
+                        url,
+                        path: (!full_path.is_empty()).then(|| PathBuf::from(full_path)),
+                        received: u64::try_from(item.received_bytes()).unwrap_or(0),
+                        total,
+                        speed: u64::try_from(item.current_speed()).unwrap_or(0),
+                        state,
+                    },
+                });
+            })
         }
     }
 }
@@ -2363,15 +2454,17 @@ wrap_download_image_callback! {
             _http_status_code: ::std::os::raw::c_int,
             image: Option<&mut Image>,
         ) {
-            let Some(image) = image else {
-                return;
-            };
-            if let Some(favicon) = image_from(image) {
-                self.view.report(move |tab| EngineEvent::FaviconChanged {
-                    tab,
-                    favicon,
-                });
-            }
+            crate::guard::run("FaviconCallback::on_download_image_finished", || {
+                let Some(image) = image else {
+                    return;
+                };
+                if let Some(favicon) = image_from(image) {
+                    self.view.report(move |tab| EngineEvent::FaviconChanged {
+                        tab,
+                        favicon,
+                    });
+                }
+            })
         }
     }
 }
@@ -2390,13 +2483,15 @@ wrap_download_image_callback! {
             _http_status_code: ::std::os::raw::c_int,
             image: Option<&mut Image>,
         ) {
-            match image.and_then(image_from) {
-                Some(image) => self.view.push(EngineEvent::ClipboardImage(image)),
-                None => log::warn!(
-                    "cannot copy the image at {}",
-                    image_url.map(CefString::to_string).unwrap_or_default()
-                ),
-            }
+            crate::guard::run("ClipboardImageCallback::on_download_image_finished", || {
+                match image.and_then(image_from) {
+                    Some(image) => self.view.push(EngineEvent::ClipboardImage(image)),
+                    None => log::warn!(
+                        "cannot copy the image at {}",
+                        image_url.map(CefString::to_string).unwrap_or_default()
+                    ),
+                }
+            })
         }
     }
 }

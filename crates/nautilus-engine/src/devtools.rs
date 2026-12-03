@@ -82,11 +82,11 @@ wrap_client! {
 
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(self.life.clone())
+            crate::guard::run("DevToolsClient::life_span_handler", || Some(self.life.clone()))
         }
 
         fn dialog_handler(&self) -> Option<DialogHandler> {
-            Some(self.dialog.clone())
+            crate::guard::run("DevToolsClient::dialog_handler", || Some(self.dialog.clone()))
         }
     }
 }
@@ -98,11 +98,15 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_after_created(&self, _browser: Option<&mut Browser>) {
-            self.delegate.add_live(1);
+            crate::guard::run("DevToolsLife::on_after_created", || {
+                self.delegate.add_live(1);
+            })
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            self.delegate.add_live(-1);
+            crate::guard::run("DevToolsLife::on_before_close", || {
+                self.delegate.add_live(-1);
+            })
         }
     }
 }

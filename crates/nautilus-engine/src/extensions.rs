@@ -1950,14 +1950,18 @@ mod native {
         impl BrowserViewDelegate {
             /// Chrome style: only it may load `chrome://extensions`.
             fn browser_runtime_style(&self) -> RuntimeStyle {
-                RuntimeStyle::CHROME
+                crate::guard::run("ManagerViewDelegate::browser_runtime_style", || {
+                    RuntimeStyle::CHROME
+                })
             }
 
             fn chrome_toolbar_type(
                 &self,
                 _browser_view: Option<&mut BrowserView>,
             ) -> ChromeToolbarType {
-                ChromeToolbarType::NONE
+                crate::guard::run("ManagerViewDelegate::chrome_toolbar_type", || {
+                    ChromeToolbarType::NONE
+                })
             }
         }
     }
@@ -1975,42 +1979,46 @@ mod native {
         impl WindowDelegate {
             /// The browser goes into the window, which is never shown.
             fn on_window_created(&self, window: Option<&mut CefWindow>) {
-                self.manager.inner.borrow_mut().window_alive = true;
-                if let Some(window) = window {
-                    window.add_child_view(Some(&mut View::from(&self.browser_view)));
-                }
+                crate::guard::run("ManagerWindowDelegate::on_window_created", || {
+                    self.manager.inner.borrow_mut().window_alive = true;
+                    if let Some(window) = window {
+                        window.add_child_view(Some(&mut View::from(&self.browser_view)));
+                    }
+                })
             }
 
             /// The window may close whenever asked. (The binding's default
             /// answers 0, which keeps the window open for ever and then
             /// crashes CEF's shutdown.)
             fn can_close(&self, _window: Option<&mut CefWindow>) -> ::std::os::raw::c_int {
-                1
+                crate::guard::run_or("ManagerWindowDelegate::can_close", 1, || 1)
             }
 
             fn on_window_destroyed(&self, _window: Option<&mut CefWindow>) {
-                log::debug!("extension manager window destroyed");
-                // The window is taken out under the borrow and let go of
-                // after it: dropping a CEF object is a call into CEF.
-                let window = {
-                    let mut inner = self.manager.inner.borrow_mut();
-                    inner.window_alive = false;
-                    inner.window.take()
-                };
-                drop(window);
+                crate::guard::run("ManagerWindowDelegate::on_window_destroyed", || {
+                    log::debug!("extension manager window destroyed");
+                    // The window is taken out under the borrow and let go of
+                    // after it: dropping a CEF object is a call into CEF.
+                    let window = {
+                        let mut inner = self.manager.inner.borrow_mut();
+                        inner.window_alive = false;
+                        inner.window.take()
+                    };
+                    drop(window);
+                })
             }
 
             fn initial_bounds(&self, _window: Option<&mut CefWindow>) -> Rect {
-                Rect {
+                crate::guard::run("ManagerWindowDelegate::initial_bounds", || Rect {
                     x: 0,
                     y: 0,
                     width: 800,
                     height: 600,
-                }
+                })
             }
 
             fn is_frameless(&self, _window: Option<&mut CefWindow>) -> ::std::os::raw::c_int {
-                1
+                crate::guard::run_or("ManagerWindowDelegate::is_frameless", 1, || 1)
             }
         }
     }
@@ -2024,19 +2032,19 @@ mod native {
 
         impl Client {
             fn load_handler(&self) -> Option<LoadHandler> {
-                Some(self.load.clone())
+                crate::guard::run("ManagerClient::load_handler", || Some(self.load.clone()))
             }
 
             fn display_handler(&self) -> Option<DisplayHandler> {
-                Some(self.display.clone())
+                crate::guard::run("ManagerClient::display_handler", || Some(self.display.clone()))
             }
 
             fn dialog_handler(&self) -> Option<DialogHandler> {
-                Some(self.dialog.clone())
+                crate::guard::run("ManagerClient::dialog_handler", || Some(self.dialog.clone()))
             }
 
             fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-                Some(self.life.clone())
+                crate::guard::run("ManagerClient::life_span_handler", || Some(self.life.clone()))
             }
         }
     }
@@ -2048,32 +2056,36 @@ mod native {
 
         impl LifeSpanHandler {
             fn on_after_created(&self, browser: Option<&mut Browser>) {
-                self.manager.delegate.add_live(1);
-                let displaced = std::mem::replace(
-                    &mut self.manager.inner.borrow_mut().browser,
-                    browser.map(|b| b.clone()),
-                );
-                drop(displaced);
-                log::debug!("extension manager: browser created");
+                crate::guard::run("ManagerLife::on_after_created", || {
+                    self.manager.delegate.add_live(1);
+                    let displaced = std::mem::replace(
+                        &mut self.manager.inner.borrow_mut().browser,
+                        browser.map(|b| b.clone()),
+                    );
+                    drop(displaced);
+                    log::debug!("extension manager: browser created");
+                })
             }
 
             fn on_before_close(&self, _browser: Option<&mut Browser>) {
-                self.manager.delegate.add_live(-1);
-                // Taken out under the borrow, and let go of after it: the
-                // browser and the DevTools registration are CEF objects, and
-                // dropping either is a call into CEF.
-                let (browser, devtools, pending) = {
-                    let mut inner = self.manager.inner.borrow_mut();
-                    inner.ready = false;
-                    (
-                        inner.browser.take(),
-                        inner.devtools.take(),
-                        std::mem::take(&mut inner.pending),
-                    )
-                };
-                drop(browser);
-                drop(devtools);
-                drop(pending);
+                crate::guard::run("ManagerLife::on_before_close", || {
+                    self.manager.delegate.add_live(-1);
+                    // Taken out under the borrow, and let go of after it: the
+                    // browser and the DevTools registration are CEF objects, and
+                    // dropping either is a call into CEF.
+                    let (browser, devtools, pending) = {
+                        let mut inner = self.manager.inner.borrow_mut();
+                        inner.ready = false;
+                        (
+                            inner.browser.take(),
+                            inner.devtools.take(),
+                            std::mem::take(&mut inner.pending),
+                        )
+                    };
+                    drop(browser);
+                    drop(devtools);
+                    drop(pending);
+                })
             }
         }
     }
@@ -2090,10 +2102,12 @@ mod native {
                 frame: Option<&mut Frame>,
                 _http_status_code: ::std::os::raw::c_int,
             ) {
-                if frame.is_some_and(|f| f.is_main() != 0) {
-                    log::debug!("extension manager: page loaded");
-                    self.manager.on_page_ready();
-                }
+                crate::guard::run("ManagerLoad::on_load_end", || {
+                    if frame.is_some_and(|f| f.is_main() != 0) {
+                        log::debug!("extension manager: page loaded");
+                        self.manager.on_page_ready();
+                    }
+                })
             }
         }
     }
@@ -2112,13 +2126,15 @@ mod native {
                 _source: Option<&CefString>,
                 _line: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                let message = message.map(CefString::to_string).unwrap_or_default();
-                if message == CHANGED {
-                    self.manager.on_change();
-                } else {
-                    log::debug!("extension manager page: {message}");
-                }
-                1
+                crate::guard::run("ManagerDisplay::on_console_message", || {
+                    let message = message.map(CefString::to_string).unwrap_or_default();
+                    if message == CHANGED {
+                        self.manager.on_change();
+                    } else {
+                        log::debug!("extension manager page: {message}");
+                    }
+                    1
+                })
             }
         }
     }
@@ -2137,13 +2153,15 @@ mod native {
                 _browser: Option<&mut Browser>,
                 message: Option<&[u8]>,
             ) -> ::std::os::raw::c_int {
-                #[cfg(feature = "test-hooks")]
-                if let Some(message) = message {
-                    self.manager.control_log(message);
-                }
-                #[cfg(not(feature = "test-hooks"))]
-                let _ = message;
-                0
+                crate::guard::run("ManagerDevTools::on_dev_tools_message", || {
+                    #[cfg(feature = "test-hooks")]
+                    if let Some(message) = message {
+                        self.manager.control_log(message);
+                    }
+                    #[cfg(not(feature = "test-hooks"))]
+                    let _ = message;
+                    0
+                })
             }
 
             fn on_dev_tools_method_result(
@@ -2153,8 +2171,10 @@ mod native {
                 success: ::std::os::raw::c_int,
                 result: Option<&[u8]>,
             ) {
-                self.manager
-                    .on_result(message_id, success != 0, result.unwrap_or_default());
+                crate::guard::run("ManagerDevTools::on_dev_tools_method_result", || {
+                    self.manager
+                        .on_result(message_id, success != 0, result.unwrap_or_default());
+                })
             }
         }
     }
@@ -2166,12 +2186,14 @@ mod native {
 
         impl RunFileDialogCallback {
             fn on_file_dialog_dismissed(&self, file_paths: Option<&mut CefStringList>) {
-                let picked = file_paths
-                    .and_then(|paths| paths.clone().into_iter().next())
-                    .filter(|path| !path.is_empty());
-                if let Some(path) = picked {
-                    self.manager.load_bridged(PathBuf::from(path));
-                }
+                crate::guard::run("DirectoryPicked::on_file_dialog_dismissed", || {
+                    let picked = file_paths
+                        .and_then(|paths| paths.clone().into_iter().next())
+                        .filter(|path| !path.is_empty());
+                    if let Some(path) = picked {
+                        self.manager.load_bridged(PathBuf::from(path));
+                    }
+                })
             }
         }
     }
@@ -2190,46 +2212,50 @@ mod native {
                 data: *const u8,
                 data_length: usize,
             ) {
-                if data.is_null() || data_length == 0 {
-                    return;
-                }
-                // SAFETY: CEF hands a buffer of `data_length` bytes that
-                // stays valid for the duration of this callback.
-                let chunk = unsafe { std::slice::from_raw_parts(data, data_length) };
-                self.bytes.borrow_mut().extend_from_slice(chunk);
+                crate::guard::run("CrxDownload::on_download_data", || {
+                    if data.is_null() || data_length == 0 {
+                        return;
+                    }
+                    // SAFETY: CEF hands a buffer of `data_length` bytes that
+                    // stays valid for the duration of this callback.
+                    let chunk = unsafe { std::slice::from_raw_parts(data, data_length) };
+                    self.bytes.borrow_mut().extend_from_slice(chunk);
+                })
             }
 
             fn on_request_complete(&self, request: Option<&mut Urlrequest>) {
-                log::debug!(
-                    "download complete; on UI thread: {}, on IO thread: {}",
-                    cef::currently_on(cef::ThreadId::UI),
-                    cef::currently_on(cef::ThreadId::IO)
-                );
-                let Some(request) = request else {
-                    return;
-                };
-                let status = request.response().map(|r| r.status()).unwrap_or(0);
-                let bytes = std::mem::take(&mut *self.bytes.borrow_mut());
-                // Copies, taken before the list is cleared: the list holds
-                // the request that owns this client, and nothing of
-                // `self` is read once it may have been let go
-                // (`CLAUDE.md`, "A CEF handler lends the bridge nothing of
-                // its own").
-                let (manager, id) = (self.manager.clone(), self.id.clone());
-                let downloads = std::mem::take(&mut manager.inner.borrow_mut().downloads);
-                drop(downloads);
-                if request.request_status() != UrlrequestStatus::SUCCESS || status != 200 {
-                    let why = if status == 204 || status == 404 {
-                        "the store has no such extension".to_string()
-                    } else if status != 0 {
-                        format!("the store answered HTTP {status}")
-                    } else {
-                        format!("the download failed ({:?})", request.request_error())
+                crate::guard::run("CrxDownload::on_request_complete", || {
+                    log::debug!(
+                        "download complete; on UI thread: {}, on IO thread: {}",
+                        cef::currently_on(cef::ThreadId::UI),
+                        cef::currently_on(cef::ThreadId::IO)
+                    );
+                    let Some(request) = request else {
+                        return;
                     };
-                    manager.report_error(format!("cannot download extension {id}: {why}"));
-                    return;
-                }
-                manager.store_download_finished(&id, bytes);
+                    let status = request.response().map(|r| r.status()).unwrap_or(0);
+                    let bytes = std::mem::take(&mut *self.bytes.borrow_mut());
+                    // Copies, taken before the list is cleared: the list holds
+                    // the request that owns this client, and nothing of
+                    // `self` is read once it may have been let go
+                    // (`CLAUDE.md`, "A CEF handler lends the bridge nothing of
+                    // its own").
+                    let (manager, id) = (self.manager.clone(), self.id.clone());
+                    let downloads = std::mem::take(&mut manager.inner.borrow_mut().downloads);
+                    drop(downloads);
+                    if request.request_status() != UrlrequestStatus::SUCCESS || status != 200 {
+                        let why = if status == 204 || status == 404 {
+                            "the store has no such extension".to_string()
+                        } else if status != 0 {
+                            format!("the store answered HTTP {status}")
+                        } else {
+                            format!("the download failed ({:?})", request.request_error())
+                        };
+                        manager.report_error(format!("cannot download extension {id}: {why}"));
+                        return;
+                    }
+                    manager.store_download_finished(&id, bytes);
+                })
             }
         }
     }

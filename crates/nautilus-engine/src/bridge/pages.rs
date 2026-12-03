@@ -307,7 +307,7 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> ::std::os::raw::c_int {
-            send_to_browser(self.message, arguments)
+            crate::guard::run("BridgeSend::execute", || send_to_browser(self.message, arguments))
         }
     }
 }

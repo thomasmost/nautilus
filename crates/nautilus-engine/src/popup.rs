@@ -304,7 +304,7 @@ mod native {
 
         impl Client {
             fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-                Some(self.life.clone())
+                crate::guard::run("PopupClient::life_span_handler", || Some(self.life.clone()))
             }
 
             // A bridge call from the popup's page (bridge/pages.rs).
@@ -315,27 +315,30 @@ mod native {
                 _source_process: ProcessId,
                 message: Option<&mut ProcessMessage>,
             ) -> ::std::os::raw::c_int {
-                let (Some(browser), Some(frame), Some(message)) = (browser, frame, message) else {
-                    return 0;
-                };
-                // The bridge is lent a clone, not this handler's own.
-                let delegate = self.delegate.clone();
-                match delegate.page_lane() {
-                    Some(lane) if lane.receive(&delegate, browser, frame, message) => 1,
-                    _ => 0,
-                }
+                crate::guard::run("PopupClient::on_process_message_received", || {
+                    let (Some(browser), Some(frame), Some(message)) = (browser, frame, message)
+                    else {
+                        return 0;
+                    };
+                    // The bridge is lent a clone, not this handler's own.
+                    let delegate = self.delegate.clone();
+                    match delegate.page_lane() {
+                        Some(lane) if lane.receive(&delegate, browser, frame, message) => 1,
+                        _ => 0,
+                    }
+                })
             }
 
             fn load_handler(&self) -> Option<LoadHandler> {
-                Some(self.load.clone())
+                crate::guard::run("PopupClient::load_handler", || Some(self.load.clone()))
             }
 
             fn display_handler(&self) -> Option<DisplayHandler> {
-                Some(self.display.clone())
+                crate::guard::run("PopupClient::display_handler", || Some(self.display.clone()))
             }
 
             fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-                Some(self.keys.clone())
+                crate::guard::run("PopupClient::keyboard_handler", || Some(self.keys.clone()))
             }
         }
     }
@@ -351,48 +354,52 @@ mod native {
 
         impl LifeSpanHandler {
             fn on_after_created(&self, browser: Option<&mut Browser>) {
-                self.delegate.add_live(1);
-                if let Some(browser) = browser {
-                    self.delegate.register_popup(browser, self.over);
-                }
+                crate::guard::run("PopupLife::on_after_created", || {
+                    self.delegate.add_live(1);
+                    if let Some(browser) = browser {
+                        self.delegate.register_popup(browser, self.over);
+                    }
+                })
             }
 
             fn do_close(&self, _browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
                 // Ours or the page's `window.close()`: let it close.
-                0
+                crate::guard::run("PopupLife::do_close", || 0)
             }
 
             fn on_before_close(&self, browser: Option<&mut Browser>) {
-                self.delegate.add_live(-1);
-                if let Some(browser) = browser {
-                    self.delegate.forget_browser(browser);
-                }
-                // What is closed or let go of is taken out under the borrow,
-                // and closed or dropped after it: a window's close and a
-                // browser's drop are calls into the platform and CEF.
-                let id = self.id.clone();
-                let (open, closing) = {
-                    let mut inner = self.inner.borrow_mut();
-                    let open = if inner.open.as_ref().is_some_and(|open| open.id == id) {
-                        inner.open.take()
-                    } else {
-                        None
+                crate::guard::run("PopupLife::on_before_close", || {
+                    self.delegate.add_live(-1);
+                    if let Some(browser) = browser {
+                        self.delegate.forget_browser(browser);
+                    }
+                    // What is closed or let go of is taken out under the borrow,
+                    // and closed or dropped after it: a window's close and a
+                    // browser's drop are calls into the platform and CEF.
+                    let id = self.id.clone();
+                    let (open, closing) = {
+                        let mut inner = self.inner.borrow_mut();
+                        let open = if inner.open.as_ref().is_some_and(|open| open.id == id) {
+                            inner.open.take()
+                        } else {
+                            None
+                        };
+                        let closing = inner
+                            .closing
+                            .iter()
+                            .position(|(other, _)| *other == id)
+                            .map(|at| inner.closing.remove(at).1);
+                        inner.closed = Some((id, Instant::now()));
+                        (open, closing)
                     };
-                    let closing = inner
-                        .closing
-                        .iter()
-                        .position(|(other, _)| *other == id)
-                        .map(|at| inner.closing.remove(at).1);
-                    inner.closed = Some((id, Instant::now()));
-                    (open, closing)
-                };
-                if let Some(open) = open {
-                    open.window.close();
-                    drop(open.browser);
-                }
-                if let Some(window) = closing {
-                    window.close();
-                }
+                    if let Some(open) = open {
+                        open.window.close();
+                        drop(open.browser);
+                    }
+                    if let Some(window) = closing {
+                        window.close();
+                    }
+                })
             }
         }
     }
@@ -407,11 +414,13 @@ mod native {
                 frame: Option<&mut Frame>,
                 _http_status_code: ::std::os::raw::c_int,
             ) {
-                if let Some(frame) = frame
-                    && frame.is_main() != 0
-                {
-                    frame.execute_java_script(Some(&CefString::from(SIZE_SCRIPT)), None, 0);
-                }
+                crate::guard::run("PopupLoad::on_load_end", || {
+                    if let Some(frame) = frame
+                        && frame.is_main() != 0
+                    {
+                        frame.execute_java_script(Some(&CefString::from(SIZE_SCRIPT)), None, 0);
+                    }
+                })
             }
         }
     }
@@ -430,34 +439,37 @@ mod native {
                 source: Option<&CefString>,
                 line: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                let message = message.map(CefString::to_string).unwrap_or_default();
-                if let Some(size) = message.strip_prefix(PREFIX) {
-                    if let Some((w, h)) = size.split_once(',')
-                        && let (Ok(w), Ok(h)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>())
-                    {
-                        // Copied out under the borrow; the resize calls into
-                        // the platform and CEF after it has ended.
-                        let target = self.inner.borrow().open.as_ref().map(|open| {
-                            (open.window.clone(), open.browser.clone(), open.anchor, open.scale)
-                        });
-                        if let Some((window, browser, anchor, scale)) = target {
-                            resize(&window, &browser, anchor, scale, w, h);
+                crate::guard::run("PopupDisplay::on_console_message", || {
+                    let message = message.map(CefString::to_string).unwrap_or_default();
+                    if let Some(size) = message.strip_prefix(PREFIX) {
+                        if let Some((w, h)) = size.split_once(',')
+                            && let (Ok(w), Ok(h)) =
+                                (w.trim().parse::<f32>(), h.trim().parse::<f32>())
+                        {
+                            // Copied out under the borrow; the resize calls into
+                            // the platform and CEF after it has ended.
+                            let target = self.inner.borrow().open.as_ref().map(|open| {
+                                (open.window.clone(), open.browser.clone(), open.anchor, open.scale)
+                            });
+                            if let Some((window, browser, anchor, scale)) = target {
+                                resize(&window, &browser, anchor, scale, w, h);
+                            }
                         }
+                        return 1;
                     }
-                    return 1;
-                }
-                let level = match level {
-                    LogSeverity::ERROR | LogSeverity::FATAL => log::Level::Error,
-                    LogSeverity::WARNING => log::Level::Warn,
-                    _ => log::Level::Debug,
-                };
-                log::log!(
-                    target: "nautilus_engine::console",
-                    level,
-                    "{message} ({}:{line})",
-                    source.map(CefString::to_string).unwrap_or_default()
-                );
-                1
+                    let level = match level {
+                        LogSeverity::ERROR | LogSeverity::FATAL => log::Level::Error,
+                        LogSeverity::WARNING => log::Level::Warn,
+                        _ => log::Level::Debug,
+                    };
+                    log::log!(
+                        target: "nautilus_engine::console",
+                        level,
+                        "{message} ({}:{line})",
+                        source.map(CefString::to_string).unwrap_or_default()
+                    );
+                    1
+                })
             }
         }
     }
@@ -477,7 +489,7 @@ mod native {
                 _os_event: Option<&mut cef::sys::MSG>,
                 _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
-                escape_closes(browser, event)
+                crate::guard::run("PopupKeys::on_pre_key_event", || escape_closes(browser, event))
             }
         }
     }
@@ -494,7 +506,7 @@ mod native {
                 _os_event: *mut u8,
                 _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
-                escape_closes(browser, event)
+                crate::guard::run("PopupKeys::on_pre_key_event", || escape_closes(browser, event))
             }
         }
     }

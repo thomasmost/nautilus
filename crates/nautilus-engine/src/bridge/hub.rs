@@ -844,14 +844,16 @@ wrap_dev_tools_message_observer! {
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
         ) {
-            if let Some(hub) = self.hub.upgrade() {
-                hub.finished.borrow_mut().push((
-                    message_id,
-                    success != 0,
-                    result.unwrap_or_default().to_vec(),
-                ));
-                (hub.nudge)();
-            }
+            crate::guard::run("CaptureObserver::on_dev_tools_method_result", || {
+                if let Some(hub) = self.hub.upgrade() {
+                    hub.finished.borrow_mut().push((
+                        message_id,
+                        success != 0,
+                        result.unwrap_or_default().to_vec(),
+                    ));
+                    (hub.nudge)();
+                }
+            })
         }
     }
 }

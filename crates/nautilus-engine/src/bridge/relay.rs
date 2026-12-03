@@ -2190,10 +2190,12 @@ wrap_dev_tools_message_observer! {
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
         ) {
-            if self.sent.get() == message_id {
-                self.bridge
-                    .target_known(self.tab, success != 0, result.unwrap_or_default());
-            }
+            crate::guard::run("TabProbe::on_dev_tools_method_result", || {
+                if self.sent.get() == message_id {
+                    self.bridge
+                        .target_known(self.tab, success != 0, result.unwrap_or_default());
+                }
+            })
         }
     }
 }

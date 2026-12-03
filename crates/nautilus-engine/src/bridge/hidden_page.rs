@@ -127,27 +127,27 @@ wrap_client! {
 
     impl Client {
         fn render_handler(&self) -> Option<RenderHandler> {
-            Some(self.render.clone())
+            crate::guard::run("PageClient::render_handler", || Some(self.render.clone()))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(self.life.clone())
+            crate::guard::run("PageClient::life_span_handler", || Some(self.life.clone()))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(self.load.clone())
+            crate::guard::run("PageClient::load_handler", || Some(self.load.clone()))
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(self.display.clone())
+            crate::guard::run("PageClient::display_handler", || Some(self.display.clone()))
         }
 
         fn dialog_handler(&self) -> Option<DialogHandler> {
-            Some(self.dialog.clone())
+            crate::guard::run("PageClient::dialog_handler", || Some(self.dialog.clone()))
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(self.request.clone())
+            crate::guard::run("PageClient::request_handler", || Some(self.request.clone()))
         }
     }
 }
@@ -159,12 +159,14 @@ wrap_render_handler! {
 
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
-            if let Some(rect) = rect {
-                rect.x = 0;
-                rect.y = 0;
-                rect.width = 16;
-                rect.height = 16;
-            }
+            crate::guard::run("PageRender::view_rect", || {
+                if let Some(rect) = rect {
+                    rect.x = 0;
+                    rect.y = 0;
+                    rect.width = 16;
+                    rect.height = 16;
+                }
+            })
         }
     }
 }
@@ -179,15 +181,19 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_after_created(&self, _browser: Option<&mut Browser>) {
-            self.delegate.add_live(1);
+            crate::guard::run("PageLife::on_after_created", || {
+                self.delegate.add_live(1);
+            })
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            self.delegate.add_live(-1);
-            // Closed by the engine, the page is already gone and this is
-            // a no-op; closed underneath (an extension reload), it goes.
-            let (bridge, key) = (self.bridge.clone(), self.key.clone());
-            bridge.page_gone(&key, self.generation, "it closed", false);
+            crate::guard::run("PageLife::on_before_close", || {
+                self.delegate.add_live(-1);
+                // Closed by the engine, the page is already gone and this is
+                // a no-op; closed underneath (an extension reload), it goes.
+                let (bridge, key) = (self.bridge.clone(), self.key.clone());
+                bridge.page_gone(&key, self.generation, "it closed", false);
+            })
         }
     }
 }
@@ -209,8 +215,10 @@ wrap_request_handler! {
             _error_code: ::std::os::raw::c_int,
             _error_string: Option<&CefString>,
         ) {
-            let (bridge, key) = (self.bridge.clone(), self.key.clone());
-            bridge.page_gone(&key, self.generation, "its renderer terminated", true);
+            crate::guard::run("PageRequest::on_render_process_terminated", || {
+                let (bridge, key) = (self.bridge.clone(), self.key.clone());
+                bridge.page_gone(&key, self.generation, "its renderer terminated", true);
+            })
         }
     }
 }
@@ -229,10 +237,12 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _http_status_code: ::std::os::raw::c_int,
         ) {
-            if frame.is_some_and(|f| f.is_main() != 0) {
-                let (bridge, key) = (self.bridge.clone(), self.key.clone());
-                bridge.page_ready(&key, self.generation);
-            }
+            crate::guard::run("PageLoad::on_load_end", || {
+                if frame.is_some_and(|f| f.is_main() != 0) {
+                    let (bridge, key) = (self.bridge.clone(), self.key.clone());
+                    bridge.page_ready(&key, self.generation);
+                }
+            })
         }
     }
 }
@@ -251,12 +261,14 @@ wrap_display_handler! {
             _source: Option<&CefString>,
             _line: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            log::debug!(
-                "bridge: page {} says: {}",
-                self.key,
-                message.map(CefString::to_string).unwrap_or_default()
-            );
-            1
+            crate::guard::run("PageDisplay::on_console_message", || {
+                log::debug!(
+                    "bridge: page {} says: {}",
+                    self.key,
+                    message.map(CefString::to_string).unwrap_or_default()
+                );
+                1
+            })
         }
     }
 }
@@ -276,25 +288,29 @@ wrap_dev_tools_message_observer! {
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
         ) {
-            // The bridge may close this page inside the call (a delivery
-            // that was not acknowledged, a page with no script), and that
-            // drops this observer: it is given copies, never `self`'s own.
-            let (bridge, key) = (self.bridge.clone(), self.key.clone());
-            bridge.page_result(
-                &key,
-                self.generation,
-                message_id,
-                success != 0,
-                result.unwrap_or_default(),
-            );
+            crate::guard::run("PageDevTools::on_dev_tools_method_result", || {
+                // The bridge may close this page inside the call (a delivery
+                // that was not acknowledged, a page with no script), and that
+                // drops this observer: it is given copies, never `self`'s own.
+                let (bridge, key) = (self.bridge.clone(), self.key.clone());
+                bridge.page_result(
+                    &key,
+                    self.generation,
+                    message_id,
+                    success != 0,
+                    result.unwrap_or_default(),
+                );
+            })
         }
 
         /// The page's DevTools session ended: the results still pending
         /// will never arrive (CEF's header says so), so they are dropped
         /// and what was waiting for them is asked again.
         fn on_dev_tools_agent_detached(&self, _browser: Option<&mut Browser>) {
-            let (bridge, key) = (self.bridge.clone(), self.key.clone());
-            bridge.page_detached(&key, self.generation);
+            crate::guard::run("PageDevTools::on_dev_tools_agent_detached", || {
+                let (bridge, key) = (self.bridge.clone(), self.key.clone());
+                bridge.page_detached(&key, self.generation);
+            })
         }
     }
 }

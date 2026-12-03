@@ -30,6 +30,7 @@ mod devtools;
 mod engine;
 mod extensions;
 mod frame;
+mod guard;
 mod host;
 mod input;
 mod keycodes;

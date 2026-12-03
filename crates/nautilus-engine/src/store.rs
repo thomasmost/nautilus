@@ -191,45 +191,51 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             context: Option<&mut V8Context>,
         ) {
-            let (Some(frame), Some(context)) = (frame, context) else {
-                return;
-            };
-            let url = CefString::from(&frame.url()).to_string();
-            // An extension's own page, in any frame: the bridge goes in
-            // before the page's scripts run (bridge/pages.rs).
-            #[cfg(any(windows, target_os = "macos"))]
-            {
-                if crate::bridge::pages::extension_of(&url).is_some() {
-                    crate::bridge::pages::install(context);
+            crate::guard::run("StoreRenderer::on_context_created", || {
+                let (Some(frame), Some(context)) = (frame, context) else {
+                    return;
+                };
+                let url = CefString::from(&frame.url()).to_string();
+                // An extension's own page, in any frame: the bridge goes in
+                // before the page's scripts run (bridge/pages.rs).
+                #[cfg(any(windows, target_os = "macos"))]
+                {
+                    if crate::bridge::pages::extension_of(&url).is_some() {
+                        crate::bridge::pages::install(context);
+                        return;
+                    }
+                }
+                if frame.is_main() == 0 {
                     return;
                 }
-            }
-            if frame.is_main() == 0 {
-                return;
-            }
-            if !Url::parse(&url).is_ok_and(|url| is_web_store(&url)) {
-                return;
-            }
-            let Some(global) = context.global() else {
-                return;
-            };
-            let name = CefString::from(REQUEST_FUNCTION);
-            let mut handler = StoreRequestFunction::new();
-            let Some(mut function) =
-                cef::v8_value_create_function(Some(&name), Some(&mut handler))
-            else {
-                return;
-            };
-            global.set_value_bykey(Some(&name), Some(&mut function), V8Propertyattribute::default());
-            // CEF's `eval` does nothing without both out-pointers.
-            let (mut retval, mut exception) = (None, None);
-            context.eval(
-                Some(&CefString::from(SHIM)),
-                None,
-                0,
-                Some(&mut retval),
-                Some(&mut exception),
-            );
+                if !Url::parse(&url).is_ok_and(|url| is_web_store(&url)) {
+                    return;
+                }
+                let Some(global) = context.global() else {
+                    return;
+                };
+                let name = CefString::from(REQUEST_FUNCTION);
+                let mut handler = StoreRequestFunction::new();
+                let Some(mut function) =
+                    cef::v8_value_create_function(Some(&name), Some(&mut handler))
+                else {
+                    return;
+                };
+                global.set_value_bykey(
+                    Some(&name),
+                    Some(&mut function),
+                    V8Propertyattribute::default(),
+                );
+                // CEF's `eval` does nothing without both out-pointers.
+                let (mut retval, mut exception) = (None, None);
+                context.eval(
+                    Some(&CefString::from(SHIM)),
+                    None,
+                    0,
+                    Some(&mut retval),
+                    Some(&mut exception),
+                );
+            })
         }
     }
 }
@@ -248,31 +254,34 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> ::std::os::raw::c_int {
-            let Some([Some(kind), Some(id), ..]) = arguments else {
-                return 0;
-            };
-            if kind.is_string() == 0 || id.is_string() == 0 {
-                return 0;
-            }
-            let kind = CefString::from(&kind.string_value()).to_string();
-            let id = CefString::from(&id.string_value()).to_string();
-            let Some(request) = StoreRequest::parse(&kind, &id) else {
-                return 0;
-            };
-            let Some(frame) = cef::v8_context_get_current_context().and_then(|c| c.frame()) else {
-                return 0;
-            };
-            let Some(mut message) =
-                cef::process_message_create(Some(&CefString::from(REQUEST_MESSAGE)))
-            else {
-                return 0;
-            };
-            if let Some(arguments) = message.argument_list() {
-                arguments.set_string(0, Some(&CefString::from(request.kind())));
-                arguments.set_string(1, Some(&CefString::from(request.id())));
-            }
-            frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
-            1
+            crate::guard::run("StoreRequestFunction::execute", || {
+                let Some([Some(kind), Some(id), ..]) = arguments else {
+                    return 0;
+                };
+                if kind.is_string() == 0 || id.is_string() == 0 {
+                    return 0;
+                }
+                let kind = CefString::from(&kind.string_value()).to_string();
+                let id = CefString::from(&id.string_value()).to_string();
+                let Some(request) = StoreRequest::parse(&kind, &id) else {
+                    return 0;
+                };
+                let Some(frame) = cef::v8_context_get_current_context().and_then(|c| c.frame())
+                else {
+                    return 0;
+                };
+                let Some(mut message) =
+                    cef::process_message_create(Some(&CefString::from(REQUEST_MESSAGE)))
+                else {
+                    return 0;
+                };
+                if let Some(arguments) = message.argument_list() {
+                    arguments.set_string(0, Some(&CefString::from(request.kind())));
+                    arguments.set_string(1, Some(&CefString::from(request.id())));
+                }
+                frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
+                1
+            })
         }
     }
 }
