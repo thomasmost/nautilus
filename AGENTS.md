@@ -84,7 +84,7 @@ Ninja on `PATH`:
   page wrote is never recorded"; the README's Tests section says what each
   must show). Exit status 0 when every check passes, 1 when one fails, 2
   when the run could not be made (not macOS, no bundle, a bundle built
-  without `test-hooks`). `DIAGNOSTICS_LOGS=<dir>` keeps the logs and
+  without `test-hooks`). Not in CI. `DIAGNOSTICS_LOGS=<dir>` keeps the logs and
   reports; `python3 -I ci/diagnostics/run.py --self-test` checks the
   judging on sample text, with no launch and no bundle. Run it after any
   change to a CEF handler, to `guard.rs`, or to the osmena revision.

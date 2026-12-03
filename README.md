@@ -395,7 +395,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   started again; and a main thread blocked for 5 s, which must be
   recorded as a stall with its length, its phase and a sample of the
   threads, and as no hang. Exit status 0 when every check passes, 1 when
-  one fails, 2 when the run could not be made. `DIAGNOSTICS_LOGS=<dir>`
+  one fails, 2 when the run could not be made. Not in CI.
+  `DIAGNOSTICS_LOGS=<dir>`
   keeps the logs and the reports in `<dir>`; a failed run keeps them under
   `ci/diagnostics/out/failed-<time>/`. `python3 -I ci/diagnostics/run.py
   --self-test` checks the run's own judging on sample text, with no launch

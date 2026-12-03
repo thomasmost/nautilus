@@ -1,10 +1,149 @@
 # Changelog
 
 All notable changes to Nautilus are documented in this file. The format is
-based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Nautilus
-has no releases yet; `Unreleased` holds everything on `main`.
+based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every green
+push to `main` is released as a numbered build (the README's Releases and
+updates section says how); this file keeps everything made on `main` under
+`Unreleased` rather than a heading per build.
 
 ## [Unreleased]
+
+### Added
+
+- Diagnostics. Nautilus keeps a run log and writes a report when the
+  browser freezes or panics, when a tab's page crashes or stops
+  answering, and when it finds input held that nothing released, in
+  `diagnostics/` beside its profiles. On macOS, a browser that dies
+  outright has its post-mortem written by a small watcher process.
+  Shift+Opt+Cmd+D (Ctrl+Shift+Alt+D on Windows) opens a Diagnostics
+  panel that works without the pointer: it shows what the window holds
+  and why, runs a pointer test, saves or copies a report, and resets
+  input (osmena a98be7b).
+- A page that has stopped answering says so: when Chromium reports that
+  a tab's page is not responding, a "not responding" bar shows over the
+  tab, with Wait and Stop.
+
+- Files can be dragged from the Finder (or any application) onto a
+  page: a drop zone sees the drag enter, move and drop, and reads the
+  files. Dragging out of a page to another application is still not
+  possible.
+
+- An extension's keyboard shortcut can be switched off. Settings,
+  under Extensions, lists each shortcut an extension suggests with a
+  checkbox, keys first ("Shift+Cmd+X: Activate the extension"); clear
+  the box and the keys are left to the page, so a password manager's
+  Cmd+Shift+X no longer takes strikethrough away from a document
+  editor. The toolbar button still works by click, the choice is kept
+  per profile and across updates of the extension, and the extension
+  itself is still told the shortcut is its own
+  (`chrome.commands.getAll`). Changing the keys is not offered
+  (osmena `2614aad`).
+
+- Extension side panels. An extension that uses `chrome.sidePanel`
+  shows its page in a panel docked at the right of the window, beside
+  the page, under a header with the extension's icon and name and a
+  close control (osmena 13b073b draws it; the page in it is one more
+  off-screen Chromium browser here). The extension opens the panel
+  itself (`sidePanel.open`), for the window, where it stays beside
+  every tab, or for one tab, where it shows only while that tab is the
+  active one; an extension that asked for it (`setPanelBehavior`) has
+  the panel opened and closed by its toolbar button. `chrome.sidePanel`
+  (`setOptions`, `getOptions`, `open`, `close`, `setPanelBehavior`,
+  `getPanelBehavior`, `getLayout`, `onOpened`, `onClosed`) is answered
+  by Nautilus, and `chrome.runtime.getContexts` lists an open panel as
+  a `SIDE_PANEL` context. The panel is 360 points wide and is not
+  drawn in full screen or in a window too narrow for it. It has no
+  context menu, takes no text from an input method and cannot use the
+  microphone or the camera; a window it opens becomes a tab; and
+  `sidePanel.open` is not held to a user gesture, as Chrome holds it.
+  A panel is not brought back after a restart; what an extension chose
+  with `setPanelBehavior` is.
+- Tab groups for extensions, as tab folders. `chrome.tabs.group` makes
+  a folder in the strip, expanded and named "<extension name> Session"
+  until the extension titles it; `chrome.tabGroups.update` renames,
+  collapses and expands it, `chrome.tabs.ungroup` takes tabs out, and a
+  folder whose last tab goes is gone. `tabGroups.get` and `query` list
+  the folders, one made by hand among them, and `tabGroups.onCreated`,
+  `onUpdated` and `onRemoved` fire whoever made the change. Folders
+  have no colour: every group reports grey and a colour passed to
+  `update` is ignored. `tabGroups.move` is refused, and tabs are
+  grouped within their own window only.
+- Extension keyboard shortcuts. A shortcut an extension declares in its
+  manifest (`commands`, with the key it suggests for this platform)
+  runs its `chrome.commands.onCommand` listeners with the active tab,
+  starting its service worker if it had stopped, or acts as a click on
+  its toolbar button for `_execute_action`. The browser's own shortcuts
+  win: a chord the keymap uses stays the keymap's, and Settings lists
+  each extension's shortcuts and marks the ones that are not active
+  (osmena). `chrome.commands.getAll` lists the commands with the
+  shortcuts they declare, also for one that is not active.
+
+- A tab pulled more than a tab's height off the strip comes away from
+  it, and let go there it opens in a window of its own under the
+  pointer, the size of the one it left. Dropped on another window's
+  strip it lands between the tabs where it was let go, not at the end.
+  A folder is dragged by its chip, whole, along the strip or off it
+  into a window, keeping its name. A tab held at an end of a crowded
+  strip scrolls it, and Escape puts a dragged tab back. A tab that
+  changes window still loads its page again (osmena 880642d).
+
+- A tab whose page is using the microphone or the camera carries a
+  recording mark: a red dot left of its icon, slowly fading out and
+  in, with the device named under the pointer (osmena draws it;
+  Chromium's `OnMediaAccessChange` reports the use here). The dot
+  stays however narrow the tab gets, goes when the page lets the
+  device go, and a collapsed folder's chip carries it for its tabs.
+- The icon at the left end of the Launch Panel's field says what Enter
+  will open (osmena): the site's own favicon for a page, a magnifier
+  for a search, sparkles for a question.
+- The Launch Panel's field asks as well as searches (osmena): tap
+  Shift twice and the field's text becomes a question, opened by
+  Enter in Claude or ChatGPT, whichever the Launch Settings' new
+  "Ask with" row names; the chip at the field's right end says which.
+  Shift twice again goes back to searching.
+- Extensions see the browser's own tabs and windows. `chrome.tabs` and
+  `chrome.windows` are answered from the tab strip in service workers and
+  in extension pages (a tab or an action popup): `tabs.query` lists every
+  tab of every window in order with its window, index, active state and
+  folder; `tabs.create`, `remove`, `update({active})`, `move`, `duplicate`
+  and `windows.create` and `remove` act on the strip; the tab and window
+  events fire as the strip changes; and, for a tab that has loaded, a
+  tab's id is the one `chrome.scripting`, `chrome.debugger` and
+  `chrome.webNavigation` accept. A restored tab that has not loaded yet is
+  listed too and takes its real id when first shown (`tabs.onReplaced`).
+  `tabs.discard`, which used to crash the browser, now answers without
+  reaching Chromium, and `tabs.group` makes a tab folder (above). An
+  unpacked extension is run from a
+  copy inside the profile: choose "Load unpacked…" on the same folder again
+  to pick up edits.
+- Each profile gets a small helper extension, written into it on start,
+  that the extension bridge uses to find DevTools targets. It is loaded
+  only while an extension bridged by the bridge is on.
+
+- The Launch Panel's field completes an address ahead of the typist
+  (osmena). Before the first space, the most visited page whose
+  address starts with the typing stands in the field, the rest of its
+  address selected after the caret (`github.com` after `gi`), so
+  typing on replaces it and Enter opens the page. Backspace drops the
+  completion and leaves the typing, and a space makes the text a
+  phrase; either way Enter then searches. The dropdown's first row is
+  always what Enter opens: the completed page with its title, the
+  typed address with "Open", or the words with "Search Google" (the
+  engine's name), lit while no match is picked, with the matches under
+  a hairline; while the text is a search the engine's name sits in a
+  small chip at the field's right end.
+
+- Blocked sites. A profile keeps websites it refuses to show, by
+  registrable domain, so blocking `youtube.com` covers every subdomain:
+  "Block on this profile" in a tab's menu (behind a confirmation) or
+  the "Blocked sites" section of the settings window, which is also
+  the only place a site is unblocked. Typed addresses are stopped by
+  the shell; links, scripts and redirects are cancelled in Chromium's
+  before-browse hook before any request goes out, and the tab shows a
+  block page over `about:blank` with the attempted address in the
+  address bar. Back returns to the page before; Reload re-rolls the
+  page's line; unblocking brings the tabs back (osmena, with
+  `on_before_browse` and `location.replace` here).
 
 ### Changed
 
@@ -166,150 +305,9 @@ has no releases yet; `Unreleased` holds everything on `main`.
   snapshot, run log and reports hold the length too, at the osmena revision
   the pins name, `a98be7b`, which records lengths.
 
-### Fixed
-
 - The engine's log lines no longer print a tab's title or a DevTools
   target's JSON: the title goes under `web_page_text` at debug, and the
   recorded line gives its length. The source rule names `title`.
-
-### Added
-
-- Diagnostics. Nautilus keeps a run log and writes a report when the
-  browser freezes or panics, when a tab's page crashes or stops
-  answering, and when it finds input held that nothing released, in
-  `diagnostics/` beside its profiles. On macOS, a browser that dies
-  outright has its post-mortem written by a small watcher process.
-  Shift+Opt+Cmd+D (Ctrl+Shift+Alt+D on Windows) opens a Diagnostics
-  panel that works without the pointer: it shows what the window holds
-  and why, runs a pointer test, saves or copies a report, and resets
-  input (osmena a98be7b).
-- A page that has stopped answering says so: when Chromium reports that
-  a tab's page is not responding, a "not responding" bar shows over the
-  tab, with Wait and Stop.
-
-- Files can be dragged from the Finder (or any application) onto a
-  page: a drop zone sees the drag enter, move and drop, and reads the
-  files. Dragging out of a page to another application is still not
-  possible.
-
-- An extension's keyboard shortcut can be switched off. Settings,
-  under Extensions, lists each shortcut an extension suggests with a
-  checkbox, keys first ("Shift+Cmd+X: Activate the extension"); clear
-  the box and the keys are left to the page, so a password manager's
-  Cmd+Shift+X no longer takes strikethrough away from a document
-  editor. The toolbar button still works by click, the choice is kept
-  per profile and across updates of the extension, and the extension
-  itself is still told the shortcut is its own
-  (`chrome.commands.getAll`). Changing the keys is not offered
-  (osmena `2614aad`).
-
-- Extension side panels. An extension that uses `chrome.sidePanel`
-  shows its page in a panel docked at the right of the window, beside
-  the page, under a header with the extension's icon and name and a
-  close control (osmena 13b073b draws it; the page in it is one more
-  off-screen Chromium browser here). The extension opens the panel
-  itself (`sidePanel.open`), for the window, where it stays beside
-  every tab, or for one tab, where it shows only while that tab is the
-  active one; an extension that asked for it (`setPanelBehavior`) has
-  the panel opened and closed by its toolbar button. `chrome.sidePanel`
-  (`setOptions`, `getOptions`, `open`, `close`, `setPanelBehavior`,
-  `getPanelBehavior`, `getLayout`, `onOpened`, `onClosed`) is answered
-  by Nautilus, and `chrome.runtime.getContexts` lists an open panel as
-  a `SIDE_PANEL` context. The panel is 360 points wide and is not
-  drawn in full screen or in a window too narrow for it. It has no
-  context menu, takes no text from an input method and cannot use the
-  microphone or the camera; a window it opens becomes a tab; and
-  `sidePanel.open` is not held to a user gesture, as Chrome holds it.
-  A panel is not brought back after a restart; what an extension chose
-  with `setPanelBehavior` is.
-- Tab groups for extensions, as tab folders. `chrome.tabs.group` makes
-  a folder in the strip, expanded and named "<extension name> Session"
-  until the extension titles it; `chrome.tabGroups.update` renames,
-  collapses and expands it, `chrome.tabs.ungroup` takes tabs out, and a
-  folder whose last tab goes is gone. `tabGroups.get` and `query` list
-  the folders, one made by hand among them, and `tabGroups.onCreated`,
-  `onUpdated` and `onRemoved` fire whoever made the change. Folders
-  have no colour: every group reports grey and a colour passed to
-  `update` is ignored. `tabGroups.move` is refused, and tabs are
-  grouped within their own window only.
-- Extension keyboard shortcuts. A shortcut an extension declares in its
-  manifest (`commands`, with the key it suggests for this platform)
-  runs its `chrome.commands.onCommand` listeners with the active tab,
-  starting its service worker if it had stopped, or acts as a click on
-  its toolbar button for `_execute_action`. The browser's own shortcuts
-  win: a chord the keymap uses stays the keymap's, and Settings lists
-  each extension's shortcuts and marks the ones that are not active
-  (osmena). `chrome.commands.getAll` lists the commands with the
-  shortcuts they declare, also for one that is not active.
-
-- A tab pulled more than a tab's height off the strip comes away from
-  it, and let go there it opens in a window of its own under the
-  pointer, the size of the one it left. Dropped on another window's
-  strip it lands between the tabs where it was let go, not at the end.
-  A folder is dragged by its chip, whole, along the strip or off it
-  into a window, keeping its name. A tab held at an end of a crowded
-  strip scrolls it, and Escape puts a dragged tab back. A tab that
-  changes window still loads its page again (osmena 880642d).
-
-- A tab whose page is using the microphone or the camera carries a
-  recording mark: a red dot left of its icon, slowly fading out and
-  in, with the device named under the pointer (osmena draws it;
-  Chromium's `OnMediaAccessChange` reports the use here). The dot
-  stays however narrow the tab gets, goes when the page lets the
-  device go, and a collapsed folder's chip carries it for its tabs.
-- The icon at the left end of the Launch Panel's field says what Enter
-  will open (osmena): the site's own favicon for a page, a magnifier
-  for a search, sparkles for a question.
-- The Launch Panel's field asks as well as searches (osmena): tap
-  Shift twice and the field's text becomes a question, opened by
-  Enter in Claude or ChatGPT, whichever the Launch Settings' new
-  "Ask with" row names; the chip at the field's right end says which.
-  Shift twice again goes back to searching.
-- Extensions see the browser's own tabs and windows. `chrome.tabs` and
-  `chrome.windows` are answered from the tab strip in service workers and
-  in extension pages (a tab or an action popup): `tabs.query` lists every
-  tab of every window in order with its window, index, active state and
-  folder; `tabs.create`, `remove`, `update({active})`, `move`, `duplicate`
-  and `windows.create` and `remove` act on the strip; the tab and window
-  events fire as the strip changes; and, for a tab that has loaded, a
-  tab's id is the one `chrome.scripting`, `chrome.debugger` and
-  `chrome.webNavigation` accept. A restored tab that has not loaded yet is
-  listed too and takes its real id when first shown (`tabs.onReplaced`).
-  `tabs.discard`, which used to crash the browser, now answers without
-  reaching Chromium, and `tabs.group` makes a tab folder (above). An
-  unpacked extension is run from a
-  copy inside the profile: choose "Load unpacked…" on the same folder again
-  to pick up edits.
-- Each profile gets a small helper extension, written into it on start,
-  that the extension bridge uses to find DevTools targets. It is loaded
-  only while an extension bridged by the bridge is on.
-
-- The Launch Panel's field completes an address ahead of the typist
-  (osmena). Before the first space, the most visited page whose
-  address starts with the typing stands in the field, the rest of its
-  address selected after the caret (`github.com` after `gi`), so
-  typing on replaces it and Enter opens the page. Backspace drops the
-  completion and leaves the typing, and a space makes the text a
-  phrase; either way Enter then searches. The dropdown's first row is
-  always what Enter opens: the completed page with its title, the
-  typed address with "Open", or the words with "Search Google" (the
-  engine's name), lit while no match is picked, with the matches under
-  a hairline; while the text is a search the engine's name sits in a
-  small chip at the field's right end.
-
-- Blocked sites. A profile keeps websites it refuses to show, by
-  registrable domain, so blocking `youtube.com` covers every subdomain:
-  "Block on this profile" in a tab's menu (behind a confirmation) or
-  the "Blocked sites" section of the settings window, which is also
-  the only place a site is unblocked. Typed addresses are stopped by
-  the shell; links, scripts and redirects are cancelled in Chromium's
-  before-browse hook before any request goes out, and the tab shows a
-  block page over `about:blank` with the attempted address in the
-  address bar. Back returns to the page before; Reload re-rolls the
-  page's line; unblocking brings the tabs back (osmena, with
-  `on_before_browse` and `location.replace` here).
-
-### Fixed
 
 - A fault inside one of Chromium's callbacks in the browser process no
   longer ends the browser with every profile's windows: it is contained
@@ -712,6 +710,94 @@ has no releases yet; `Unreleased` holds everything on `main`.
   other directory, or one that cannot be found, is refused with a warning
   and the hook stays off.
 
+- macOS: one Backspace deleted two characters in page fields, and an
+  arrow, Delete, Escape, Page Up/Down or a function key acted twice
+  (its release reached the page as a second press; C8 in
+  `docs/upstream-issues.md`). Modifier keys reached pages with their
+  press and release swapped (Shift's `keydown` without `shiftKey`).
+- macOS: typing into a page opened the emoji palette (on E) or the
+  dictation prompt (on D) and swallowed that letter: the page's
+  unhandled keys went to the menu bar as made-up events that the
+  system's hidden "Emoji & Symbols" and "Start Dictation…" items
+  matched (C7). Only Ctrl+Cmd+Space opens the palette now.
+- macOS: the Dock showed the window icon's PNG, with its black border,
+  over the bundle's icon while Nautilus ran; it shows the bundle's
+  icon now (osmena).
+- The Windows installer could ship without Chromium's runtime files
+  when CI's build cache was fully warm (release build 32 did): the
+  package job now copies them from the CEF distribution itself before
+  packaging and fails if the installer is too small to hold them.
+- The new-tab launcher opened dimmed, its field under the grey
+  backdrop, once a launcher had been cancelled by a click outside it
+  (osmena).
+- Text fields showed no caret, and selections were grey, on any page
+  reached by navigating from one site to another (a search typed on a
+  homepage, a link to another domain) until the window lost and
+  regained focus. Chromium starts the renderer of the new site without
+  the page focus and asks the view whether it has it, which a
+  windowless view never confirms; the engine now tells each committed
+  main-frame navigation the focus the shell last gave the tab.
+- Slow scrolling with a precision wheel or a trackpad moved the page in
+  jumps or not at all: each event's distance was rounded to whole
+  pixels on its own, and a small one rounded to nothing. The fraction
+  is now carried to the next event.
+- Clicking a link sometimes downloaded it instead of opening it, and
+  sometimes opened it in a background tab, after the user had switched
+  windows with Alt+Tab or closed a tab with Ctrl+W. Nautilus stamped
+  mouse events with the modifiers of the last key event it saw, and
+  Windows sends no Alt release when Alt+Tab takes the focus (nor does
+  a closed tab get its Ctrl release), so the next click on a link was
+  an Alt+click (save link) or a Ctrl+click (open in background). Mouse
+  events now carry the modifiers from the window's own state (osmena).
+- A mouse button held in a page when the window lost focus, or when a
+  keyboard tab switch happened mid-drag, stayed down in that page; the
+  shell now releases it there (osmena).
+- The window redrew continuously, spinning Chromium's message loop each
+  time, while the address bar had focus (osmena).
+- A folder's drop-down list stayed open after a click on the page
+  (osmena).
+- Tabs never showed their page's favicon: the list of icon URLs CEF
+  hands the engine came out empty through the `cef` crate's clone
+  (`docs/upstream-issues.md` C5); it is read through the raw list now.
+- "Add to Chrome" on a Chrome Web Store page crashed the browser.
+  The store calls Chromium's `webstorePrivate` API, which answers with
+  the install dialog modal to the tab's native window; a windowless
+  browser has none and Chromium dereferenced null. Store pages now get
+  a shim in the renderer that routes "Add to Chrome", "Remove from
+  Chrome", and the enable switch to Nautilus's own extension manager,
+  the same path as the puzzle menu; the page is told the dialog was
+  cancelled and the extension appears in the puzzle menu seconds
+  later.
+- Windows: typing into a page produced upper-case letters whatever the
+  Shift and Caps Lock state, and wrong characters for punctuation keys.
+  CEF on Windows reads the character a `Char` key event types from its
+  `windows_key_code` field (as `WM_CHAR` carries it), and Nautilus put the
+  key's virtual-key code there; the `Char` event now carries the
+  character.
+- Windows: key events reached pages with an empty `code` (so a page
+  telling keys apart by position, a game or an editor, saw none of them).
+  CEF derives `code` from the native key code, which Nautilus left at 0;
+  it now carries the key's scan code.
+- macOS: the tab context menu, the page context menu, and the ☰ menu
+  opened along the bottom edge of the window instead of at the pointer
+  (osmena's fix: its menu code mirrored the y coordinate for an AppKit
+  view with its origin at the bottom, but winit's view has its origin at
+  the top).
+
+- macOS: Cmd+Z, Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V, and
+  Cmd+A in a page now undo, redo, cut, copy, paste, paste as plain
+  text, and select all. Chromium leaves those to the application's Edit
+  menu on macOS, and Nautilus has none; they are now carried out on the
+  focused frame when the page itself did not handle the key.
+- macOS: the application object now implements the protocol CEF
+  requires of it (`CefAppProtocol`: whether `sendEvent:` is on the
+  stack), which Chromium's main-thread message pump consults.
+- Closing the browser after installing an extension in that session
+  crashed inside Chromium's shutdown: the extension manager's hidden
+  window never closed (its delegate answered "cannot close") and CEF
+  shut down with it alive. The window now closes, and shutdown waits
+  for it.
+
 ### Added
 
 - Restored tabs show their favicons and fresh titles without being
@@ -776,26 +862,6 @@ has no releases yet; `Unreleased` holds everything on `main`.
   Apple's icon grid (`assets/logo-macos.svg`: the 824 px tile inset
   in a transparent canvas, with the template's shadow), so it sits in
   the Dock at the size of other apps.
-
-### Fixed
-
-- macOS: one Backspace deleted two characters in page fields, and an
-  arrow, Delete, Escape, Page Up/Down or a function key acted twice
-  (its release reached the page as a second press; C8 in
-  `docs/upstream-issues.md`). Modifier keys reached pages with their
-  press and release swapped (Shift's `keydown` without `shiftKey`).
-- macOS: typing into a page opened the emoji palette (on E) or the
-  dictation prompt (on D) and swallowed that letter: the page's
-  unhandled keys went to the menu bar as made-up events that the
-  system's hidden "Emoji & Symbols" and "Start Dictation…" items
-  matched (C7). Only Ctrl+Cmd+Space opens the palette now.
-- macOS: the Dock showed the window icon's PNG, with its black border,
-  over the bundle's icon while Nautilus ran; it shows the bundle's
-  icon now (osmena).
-- The Windows installer could ship without Chromium's runtime files
-  when CI's build cache was fully warm (release build 32 did): the
-  package job now copies them from the CEF distribution itself before
-  packaging and fails if the installer is too small to hold them.
 
 ### Added
 
@@ -911,79 +977,6 @@ has no releases yet; `Unreleased` holds everything on `main`.
 - The tab strip fades from the chrome colour at its top into the
   toolbar at its bottom edge instead of meeting it along a hard line
   (osmena).
-
-### Fixed
-
-- The new-tab launcher opened dimmed, its field under the grey
-  backdrop, once a launcher had been cancelled by a click outside it
-  (osmena).
-- Text fields showed no caret, and selections were grey, on any page
-  reached by navigating from one site to another (a search typed on a
-  homepage, a link to another domain) until the window lost and
-  regained focus. Chromium starts the renderer of the new site without
-  the page focus and asks the view whether it has it, which a
-  windowless view never confirms; the engine now tells each committed
-  main-frame navigation the focus the shell last gave the tab.
-- Slow scrolling with a precision wheel or a trackpad moved the page in
-  jumps or not at all: each event's distance was rounded to whole
-  pixels on its own, and a small one rounded to nothing. The fraction
-  is now carried to the next event.
-- Clicking a link sometimes downloaded it instead of opening it, and
-  sometimes opened it in a background tab, after the user had switched
-  windows with Alt+Tab or closed a tab with Ctrl+W. Nautilus stamped
-  mouse events with the modifiers of the last key event it saw, and
-  Windows sends no Alt release when Alt+Tab takes the focus (nor does
-  a closed tab get its Ctrl release), so the next click on a link was
-  an Alt+click (save link) or a Ctrl+click (open in background). Mouse
-  events now carry the modifiers from the window's own state (osmena).
-- A mouse button held in a page when the window lost focus, or when a
-  keyboard tab switch happened mid-drag, stayed down in that page; the
-  shell now releases it there (osmena).
-- The window redrew continuously, spinning Chromium's message loop each
-  time, while the address bar had focus (osmena).
-- A folder's drop-down list stayed open after a click on the page
-  (osmena).
-- Tabs never showed their page's favicon: the list of icon URLs CEF
-  hands the engine came out empty through the `cef` crate's clone
-  (`docs/upstream-issues.md` C5); it is read through the raw list now.
-- "Add to Chrome" on a Chrome Web Store page crashed the browser.
-  The store calls Chromium's `webstorePrivate` API, which answers with
-  the install dialog modal to the tab's native window; a windowless
-  browser has none and Chromium dereferenced null. Store pages now get
-  a shim in the renderer that routes "Add to Chrome", "Remove from
-  Chrome", and the enable switch to Nautilus's own extension manager,
-  the same path as the puzzle menu; the page is told the dialog was
-  cancelled and the extension appears in the puzzle menu seconds
-  later.
-- Windows: typing into a page produced upper-case letters whatever the
-  Shift and Caps Lock state, and wrong characters for punctuation keys.
-  CEF on Windows reads the character a `Char` key event types from its
-  `windows_key_code` field (as `WM_CHAR` carries it), and Nautilus put the
-  key's virtual-key code there; the `Char` event now carries the
-  character.
-- Windows: key events reached pages with an empty `code` (so a page
-  telling keys apart by position, a game or an editor, saw none of them).
-  CEF derives `code` from the native key code, which Nautilus left at 0;
-  it now carries the key's scan code.
-- macOS: the tab context menu, the page context menu, and the ☰ menu
-  opened along the bottom edge of the window instead of at the pointer
-  (osmena's fix: its menu code mirrored the y coordinate for an AppKit
-  view with its origin at the bottom, but winit's view has its origin at
-  the top).
-
-- macOS: Cmd+Z, Shift+Cmd+Z, Cmd+X, Cmd+C, Cmd+V, Shift+Cmd+V, and
-  Cmd+A in a page now undo, redo, cut, copy, paste, paste as plain
-  text, and select all. Chromium leaves those to the application's Edit
-  menu on macOS, and Nautilus has none; they are now carried out on the
-  focused frame when the page itself did not handle the key.
-- macOS: the application object now implements the protocol CEF
-  requires of it (`CefAppProtocol`: whether `sendEvent:` is on the
-  stack), which Chromium's main-thread message pump consults.
-- Closing the browser after installing an extension in that session
-  crashed inside Chromium's shutdown: the extension manager's hidden
-  window never closed (its delegate answered "cannot close") and CEF
-  shut down with it alive. The window now closes, and shutdown waits
-  for it.
 
 ### Changed
 
