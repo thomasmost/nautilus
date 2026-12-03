@@ -1091,10 +1091,14 @@ The review's fixes, after `bd9960f` (each commit says why):
 Released as build 109 on 2026-12-03 (CI run 47155479140, green on macos-15,
 macos-15-intel and windows-2025); the first push, of `f970354`, failed on
 Windows in `log_rule`'s test, which named files with a backslash there, and
-made no release; `e10c884` fixed it. That run was the first build of Nautilus
-outside the local cargo patch table, so the lock file edited by hand for the
-pin moves is confirmed by CI. Its three package jobs and the release succeeded
-too. On Windows, CI's run at `e10c884` is the first passing run of this work's
+made no release; `e10c884` fixed it. CI's runs of `f970354` (47152045633:
+macos-15 and macos-15-intel green, windows-2025 failed in one test) and of
+`e10c884` (47155479140, green) were the first builds of Nautilus outside the
+local cargo patch table. CI built it outside the patch table in both runs, and
+CI's build and test commands pass no `--locked`; in run 47155479140 no job
+printed cargo's `Locking` line and each compiled the osmena crates at
+`a98be7b`, which is evidence that the lock file agrees with the manifests, not
+a check of it. Its three package jobs and the release succeeded too. On Windows, CI's run at `e10c884` is the first passing run of this work's
 code (build, tests, packaging); the earlier run at `f970354` had failed there
 in that one test. Nobody has run a browser of this work on Windows.
 
@@ -1117,9 +1121,12 @@ stall incident with its length, its phase and its sample.
 **The run log's size.** Measured on 2026-12-03 with nobody at the keyboard. The
 plain bundle for 90 s on four busy sites (a Wikipedia article, Hacker News,
 YouTube, GitHub's explore page), no extension, default `RUST_LOG`: 15,864 bytes
-in 306 lines, 134 of them in the first 10 s and 11 in the last second (the
-quit), none in the 80 s between; 72 lines from osmena's `log` source (7,440
-bytes, 60 of them this engine's debug lines), 68 from the profile. The extension
+in 306 lines. 145 of the lines begin with a time stamp (68 from the profile,
+72 from osmena's `log` source, 4 from `shell`, 1 from `window:1`): 134 of them
+in the first 10 s, 11 in the last second (the quit), none between them. The
+other 161 lines begin with `#`: the two header lines, two snapshots of 79 lines
+each and `# clean exit`. The 72 `log` lines are 7,440 bytes, 59 of them this
+engine's DEBUG lines (target `nautilus_engine`). The extension
 stress run (`ci/side-panel/run.sh pump` on the `test-hooks` bundle, a test
 extension hammering the bridge) for 160 s: 64,512 bytes in 694 lines, about 4.3
 lines a second and about 1.45 MB an hour, 54,393 bytes (84%) from `log`; by
@@ -1358,9 +1365,12 @@ the page-text target below warn.
   at a view's close, in a real run.
 - The other scripted runs: `ci/side-panel/panel.sh groups` and `behavior`,
   `run.sh spike`, `reload`, `zombie`, `stop`, `idle` and `broken`.
-- The lock file's consistency outside the local patch table is confirmed by
-  CI's build of `e10c884` (run 47155479140), the first build of this repository
-  outside the patch table; `cargo metadata --locked` was not run by hand.
+- The lock file outside the local patch table: CI built this repository outside
+  it in both runs (47152045633 at `f970354`, 47155479140 at `e10c884`); CI's
+  build and test commands pass no `--locked`; in run 47155479140 no job printed
+  cargo's `Locking` line and each compiled the osmena crates at `a98be7b`, which
+  is evidence that the lock agreed with the manifests and not a check of it;
+  `cargo metadata --locked` outside the patch table was not run.
 - Windows: CI built, tested and packaged this work at `e10c884` (run
   47155479140); nobody has run a browser of it there, and osmena has no hang
   stacks, system buttons or system windows there.
@@ -1420,8 +1430,12 @@ the page-text target below warn.
   start), not of the death.
 - `reset_input` does not touch media requests or the unresponsive callback.
 - The lock file: `Cargo.lock` was moved to `a98be7b` by editing its five osmena
-  `source` lines by hand, as above (`06fba4f`); CI's build of `e10c884` outside
-  the local patch table passed (run 47155479140).
+  `source` lines by hand, as above (`06fba4f`). CI built this repository outside
+  the local patch table in both runs; CI's build and test commands pass no
+  `--locked`; in run 47155479140 no job printed cargo's `Locking` line and each
+  compiled the osmena crates at `a98be7b`, which is evidence that the lock agreed
+  with the manifests and not a check of it; `cargo metadata --locked` outside the
+  patch table was not run.
 - The source rule (`log_rule.rs`) cannot see what the convention "What a page
   wrote is never recorded" lists as blind: a value named to hide what it holds,
   a `let` before the call, a format built by a macro, a helper that logs
