@@ -403,11 +403,13 @@ under `<dir>` instead, for a second Nautilus beside the first.
   or to the osmena revision. A page's console messages are logged under
   the target `web_page_text`, not the engine's own, so they reach stderr
   only under a filter that names it (`RUST_LOG=info,web_page_text=debug`
-  shows them at their levels). The run log (`diagnostics/run-*.log`) keeps
-  no page console message at debug level, but it does keep a page's
-  `console.warn` and `console.error`, since osmena's recorder keeps every
-  warning and error. Each clean launch checks that the marker of
-  `ci/smoke.html`'s `console.log` is on stderr and in no run log or report.
+  shows them all). A page's warnings and errors are logged at info with
+  "warning: " or "error: " before them, because osmena's recorder keeps
+  every warning and error whatever its target: the run log
+  (`diagnostics/run-*.log`) and the reports hold no page console message.
+  Each clean launch checks that the three lines `ci/smoke.html` writes with
+  `console.log`, `console.warn` and `console.error` are on stderr and that
+  their marker is in no run log or report.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel

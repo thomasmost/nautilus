@@ -9,9 +9,14 @@
 <p>CI opens this page in a packaged build and reads its title back from
 the browser's exit log: a title means the renderer process started from
 the bundle and loaded the page.</p>
-<!-- ci/diagnostics/run.py reads this line from the browser's stderr (present)
+<!-- ci/diagnostics/run.py reads these lines from the browser's stderr (present)
      and from the run log and every report (absent): a page's console text
-     never reaches the run log. The CI smoke test reads only the title. -->
-<script>console.log("nautilus page-console marker 4b1e7c");</script>
+     never reaches the run log, whatever level the page gave it. The CI smoke
+     test reads only the title. -->
+<script>
+console.log("nautilus page-console marker 4b1e7c log");
+console.warn("nautilus page-console marker 4b1e7c warn");
+console.error("nautilus page-console marker 4b1e7c error");
+</script>
 </body>
 </html>

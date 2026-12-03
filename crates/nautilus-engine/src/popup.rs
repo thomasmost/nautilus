@@ -457,15 +457,15 @@ mod native {
                         }
                         return 1;
                     }
-                    let level = match level {
-                        LogSeverity::ERROR | LogSeverity::FATAL => log::Level::Error,
-                        LogSeverity::WARNING => log::Level::Warn,
-                        _ => log::Level::Debug,
-                    };
+                    let (level, said) = crate::page_text_level(match level {
+                        LogSeverity::ERROR | LogSeverity::FATAL => crate::PageSaid::Error,
+                        LogSeverity::WARNING => crate::PageSaid::Warning,
+                        _ => crate::PageSaid::Verbose,
+                    });
                     log::log!(
                         target: crate::PAGE_TEXT_TARGET,
                         level,
-                        "{message} ({}:{line})",
+                        "{said}{message} ({}:{line})",
                         source.map(CefString::to_string).unwrap_or_default()
                     );
                     1

@@ -60,9 +60,35 @@ pub use crate::host::TabHost;
 /// name): page text reaches stderr under a filter that names this target
 /// (`RUST_LOG=web_page_text=info`), and never the run log at debug level.
 /// The recorder also keeps every warning and error whatever its target, so
-/// a page's `console.warn` and `console.error` still reach the run log; that
-/// is osmena's rule, and `CLAUDE.md` says so.
+/// page text is never logged at those levels: see [`page_text_level`].
 pub(crate) const PAGE_TEXT_TARGET: &str = "web_page_text";
+
+/// What a page's console call said its message was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageSaid {
+    /// `console.error`, and Chromium's fatal level.
+    Error,
+    /// `console.warn`.
+    Warning,
+    /// `console.log` and `console.info`.
+    Info,
+    /// `console.debug`.
+    Verbose,
+}
+
+/// The level a page's console message is logged at, and the words put
+/// before it. A page's warning or error is not the browser's: it is logged
+/// at info with the page's own level as a word, because osmena's recorder
+/// writes every warning and error to the run log whatever its target, and
+/// page text is not for that file.
+pub(crate) fn page_text_level(said: PageSaid) -> (log::Level, &'static str) {
+    match said {
+        PageSaid::Error => (log::Level::Info, "error: "),
+        PageSaid::Warning => (log::Level::Info, "warning: "),
+        PageSaid::Info => (log::Level::Info, ""),
+        PageSaid::Verbose => (log::Level::Debug, ""),
+    }
+}
 
 #[cfg(test)]
 mod page_text_target_tests {
@@ -92,6 +118,30 @@ mod page_text_target_tests {
                 "{PAGE_TEXT_TARGET} is taken by the run log at {level}"
             );
         }
+    }
+
+    /// The recorder takes a record at warn or error from any target, so no
+    /// page message may be logged there, whatever the page called it.
+    #[test]
+    fn no_page_message_is_logged_at_a_level_the_recorder_takes_from_any_target() {
+        use super::{PageSaid, page_text_level};
+        for said in [
+            PageSaid::Error,
+            PageSaid::Warning,
+            PageSaid::Info,
+            PageSaid::Verbose,
+        ] {
+            let (level, _) = page_text_level(said);
+            assert!(
+                level > Level::Warn,
+                "a page's {said:?} message is logged at {level}, which the run log keeps"
+            );
+        }
+        // The page's own level is still said, in words.
+        assert_eq!(page_text_level(PageSaid::Error).1, "error: ");
+        assert_eq!(page_text_level(PageSaid::Warning).1, "warning: ");
+        assert_eq!(page_text_level(PageSaid::Info), (Level::Info, ""));
+        assert_eq!(page_text_level(PageSaid::Verbose), (Level::Debug, ""));
     }
 
     #[test]

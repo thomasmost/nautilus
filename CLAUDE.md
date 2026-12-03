@@ -858,12 +858,15 @@ Ninja on `PATH`:
   `records`) writes every record of the engine's crate at debug level to the
   run log, so page text under the engine's target would be in a file kept
   for five runs; the constant's test holds it to the recorder's prefixes.
-  The recorder also takes every warning and error whatever the target, so a
-  page's `console.warn` and `console.error` reach the run log: a known gap,
-  in the status section of 2026-12-03 (Known and left). Stderr shows the
-  lines under `RUST_LOG=web_page_text=info`. `ci/diagnostics/run.py` checks
-  that the marker of `ci/smoke.html`'s `console.log` is on stderr and in no
-  run log or report.
+  The recorder also takes every warning and error whatever the target, so
+  page text is never logged at those levels: `page_text_level` (`lib.rs`)
+  logs a page's `console.warn` and `console.error` at info with the page's
+  level as a word, and its test holds every level to the recorder's rule. A
+  new place that logs what a page wrote uses the constant and that function.
+  Stderr shows the lines under `RUST_LOG=web_page_text=info`.
+  `ci/diagnostics/run.py` checks that the three lines `ci/smoke.html` writes
+  with `console.log`, `console.warn` and `console.error` are on stderr and
+  that their marker is in no run log or report.
 - **Format before every commit:** `cargo fmt --all`. CI fails on formatting
   or clippy warnings.
 - **`AGENTS.md` mirrors this file.** Keep them identical.
@@ -947,8 +950,11 @@ The review's fixes, after `bd9960f` (each commit says why):
 - `2acc52d` a page's console text is logged under `web_page_text`
   (`PAGE_TEXT_TARGET`, `lib.rs`), not the engine's target, which osmena's
   recorder keeps at debug level; the bridge page's and the manager page's
-  messages and the test control's script answers use it too. `ci/smoke.html`
-  logs a marker, and `run.py` checks it on stderr and in no run log or report
+  messages and the test control's script answers use it too. A page's
+  warnings and errors are logged at info (`page_text_level`), since the
+  recorder keeps those levels from any target. `ci/smoke.html` writes a
+  marker with `console.log`, `console.warn` and `console.error`, and
+  `run.py` checks the three on stderr and the marker in no run log or report
   of each clean launch. `RUST_LOG` names `web_page_text` in `run.py`,
   `ci/side-panel/run.sh` (two places) and `phase5.py`.
 - `ab97da5` the contained panic's status text promises no saved report.
@@ -1063,15 +1069,14 @@ pump`, `phase5.py` and the other side-panel runs.
 
 **Known and left**:
 
-- A page's `console.warn` and `console.error` reach the run log. osmena's
-  recorder takes every record at warn and error level whatever its target
-  (`records`, `level <= Warn`), so the target that keeps a page's console
-  messages out of the run log (`web_page_text`, the convention "Page console
-  text has its own target") keeps only the info and debug ones out. Changing
-  the level would change what stderr shows under `RUST_LOG=warn`. The fix
-  belongs in osmena: the recorder could take warnings and errors from its
-  own crates only, or a browser could name the targets it keeps out. Not made
-  here; the owner decides. `run.py` checks the marker of `console.log` only.
+- A page's `console.warn` and `console.error` are logged at info, with the
+  page's level as a word ("warning: ", "error: "), because osmena's recorder
+  takes every record at warn and error level whatever its target (`records`,
+  `level <= Warn`). So `RUST_LOG=warn` alone no longer shows a page's
+  warnings and errors on stderr: name the target
+  (`RUST_LOG=warn,web_page_text=info`). A recorder that let a browser name
+  the targets it keeps out would let them keep their levels; that would be
+  osmena's change and is not made.
 - A view's state after a contained handler panic is left as it was when the
   handler failed, until its tab is reloaded (`guard.rs`'s doc). The Known
   panics here are `RefCell`s borrowed twice, which fail before anything is

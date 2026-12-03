@@ -62,10 +62,13 @@ MARKERS = [
 ]
 PANICKED = "panicked at"
 TEST_HOOK = "TEST HOOK"
-# The console line ci/smoke.html logs (a page's console text, at info). The
-# browser writes it to stderr, and osmena's recorder must keep it out of the
-# run log and every report: a page's text is not for a file kept for five runs.
+# What ci/smoke.html writes to its console, once with each of console.log,
+# console.warn and console.error (the marker followed by the call's name). The
+# browser writes each to stderr, and none may reach the run log or a report:
+# a page's text is not for a file kept for five runs, whatever level the page
+# gave it.
 PAGE_MARKER = "nautilus page-console marker 4b1e7c"
+PAGE_CALLS = ("log", "warn", "error")
 # How long a launch may stay up after its --exit-after before it is killed,
 # which fails it (as ci/side-panel/run.sh).
 ALLOW = 120
@@ -188,13 +191,14 @@ def reopened_line(run_log, name):
 
 
 def page_text_problems(run_log, stderr, reports):
-    """What is wrong with a clean launch's page console text: the marker must
-    be on stderr, and in no run log and no report (`reports`: name and text).
-    Only console.log's marker is checked; a page's warnings and errors are
-    recorded by osmena whatever their target (see CLAUDE.md)."""
+    """What is wrong with a clean launch's page console text: each of the
+    page's three lines (console.log, warn and error) must be on stderr, and
+    the marker in no run log and no report (`reports`: name and text)."""
     problems = []
-    if PAGE_MARKER not in stderr:
-        problems.append("the marker is not on stderr: the page did not load, or its line is filtered")
+    for call in PAGE_CALLS:
+        if "%s %s" % (PAGE_MARKER, call) not in stderr:
+            problems.append(
+                "the page's console.%s line is not on stderr: the page did not load, or its line is filtered" % call)
     if PAGE_MARKER in run_log:
         problems.append("the marker is in the run log")
     for name, text in reports:
@@ -652,7 +656,12 @@ def self_test():
     expect("the reopening is found in the shell's lines", reopened_line(sample_log, "diagnostics"), True)
     expect("another profile's reopening is not this one's", reopened_line(sample_log, "work"), False)
     expect("a clean exit ends the log", ends_cleanly(sample_log), True)
-    marked = "0000000 shell x\n" + PAGE_MARKER + " (smoke.html:1)\n"
+    marked = "0000000 shell x\n" + "".join(
+        "%s %s (smoke.html:1)\n" % (PAGE_MARKER, call) for call in PAGE_CALLS)
+    expect("a page's error line missing from stderr is a problem",
+           len(page_text_problems(sample_log, marked.replace(PAGE_MARKER + " error", "x"), [])), 1)
+    expect("a page's error line in the run log is a problem",
+           len(page_text_problems(sample_log + PAGE_MARKER + " error\n", marked, [])), 1)
     expect("the page's marker on stderr only is clean",
            page_text_problems(sample_log, marked, [("run-x.log", sample_log)]), [])
     expect("a page's marker in the run log is a problem",
@@ -660,8 +669,8 @@ def self_test():
     expect("a page's marker in a report is a problem",
            page_text_problems(sample_log, marked, [("x-wedge.md", "- " + PAGE_MARKER)]),
            ["the marker is in x-wedge.md"])
-    expect("a missing marker on stderr is a problem",
-           len(page_text_problems(sample_log, "0000000 shell x\n", [])), 1)
+    expect("a page that logged nothing is a problem for each of its three lines",
+           len(page_text_problems(sample_log, "0000000 shell x\n", [])), len(PAGE_CALLS))
     expect("a post-mortem with no clean exit does not end cleanly",
            ends_cleanly("0000000 shell     x\n# post-mortem noted\n"), False)
     post = "The run `20261203-120420-96603` (pid 96603) ended without a clean exit.\n\n0000000 shell     Nautilus 0.1.0 started\n"

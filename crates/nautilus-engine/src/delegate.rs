@@ -1871,16 +1871,16 @@ wrap_display_handler! {
             line: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             crate::guard::run("TabDisplayHandler::on_console_message", || {
-                let level = match level {
-                    LogSeverity::ERROR | LogSeverity::FATAL => log::Level::Error,
-                    LogSeverity::WARNING => log::Level::Warn,
-                    LogSeverity::VERBOSE => log::Level::Debug,
-                    _ => log::Level::Info,
-                };
+                let (level, said) = crate::page_text_level(match level {
+                    LogSeverity::ERROR | LogSeverity::FATAL => crate::PageSaid::Error,
+                    LogSeverity::WARNING => crate::PageSaid::Warning,
+                    LogSeverity::VERBOSE => crate::PageSaid::Verbose,
+                    _ => crate::PageSaid::Info,
+                });
                 log::log!(
                     target: crate::PAGE_TEXT_TARGET,
                     level,
-                    "{} ({}:{line})",
+                    "{said}{} ({}:{line})",
                     message.map(CefString::to_string).unwrap_or_default(),
                     source.map(CefString::to_string).unwrap_or_default()
                 );
