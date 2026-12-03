@@ -34,10 +34,13 @@ under ci/diagnostics/out/failed-<time>/. Nobody should type while it runs.
 
 Every launch opens two start URLs: ci/smoke.html with a marker in its query,
 and a data: page whose address carries a marker. The browser's run log and
-every file of its diagnostics folder must hold neither marker, and must name
-each address reduced (the page without its query, the data: page by its
-scheme), which proves the browser saw both. The kill launch is judged the
-same way, with its run log and its post-mortem.
+every file of its diagnostics folder must hold neither marker nor the smoke
+page's title, and must name each address reduced (the page without its query,
+the data: page by its scheme), which proves the browser saw both. A launch
+that ends by --exit-after also has, on stderr, the titles line naming the
+smoke page's title. A saved report's tabs are recorded by id, address and
+title length, never by a quoted title. The kill launch is judged the same way,
+with its run log and its post-mortem.
 """
 
 import glob
@@ -63,6 +66,13 @@ ADDRESS_MARKER = "nautilus-address-marker-7c2d"
 DATA_MARKER = "nautilus-data-marker-7c2d"
 PAGE_WITH_MARKER = PAGE + "?" + ADDRESS_MARKER + "=1"
 DATA_PAGE = "data:text/html,<p>" + DATA_MARKER + "</p>"
+# The smoke page's own title (ci/smoke.html). The browser's titles line on
+# stderr quotes it; no file of a launch's diagnostics folder may hold it, since
+# a tab's title is recorded as its length only (osmena's rule, 2026-12-03).
+SMOKE_TITLE = "Nautilus smoke test"
+# osmena's quit line of --exit-after, which logs the titles under the page-text
+# target: shown on stderr at the default filter, never recorded.
+TITLES_LINE = "--exit-after: the tabs' titles:"
 # The brand's directory under --data-dir; the diagnostics live in its
 # `diagnostics` directory (osmena-core profile.rs, `diagnostics_dir`).
 BRAND_DIR = "Nautilus"
@@ -85,9 +95,9 @@ TEST_HOOK = "TEST HOOK"
 # gave it.
 PAGE_MARKER = "nautilus page-console marker 4b1e7c"
 PAGE_CALLS = ("log", "warn", "error")
-# The text no run log and no report of a launch may hold: the console marker
-# and the two address markers.
-PAGES_MARKERS = (PAGE_MARKER, ADDRESS_MARKER, DATA_MARKER)
+# The text no run log and no report of a launch may hold: the console marker,
+# the two address markers and the smoke page's title.
+PAGES_MARKERS = (PAGE_MARKER, ADDRESS_MARKER, DATA_MARKER, SMOKE_TITLE)
 # How long a launch may stay up after its --exit-after before it is killed,
 # which fails it (as ci/side-panel/run.sh).
 ALLOW = 120
@@ -460,6 +470,11 @@ class Launch:
         problems = page_text_problems(run_log, self.log(), reports)
         check("%s: a page's console text is on stderr, and in no run log or report" % self.name,
               not problems, "; ".join(problems))
+        # --exit-after logs the tabs' titles under the page-text target: on
+        # stderr, and not in the run log (judge_addresses checks that).
+        problems = titles_line_problems(self.log())
+        check("%s: stderr has the titles line, naming the smoke page's title" % self.name,
+              not problems, "; ".join(problems))
 
     def judge_addresses(self):
         """Both start addresses were loaded, reduced in the run log, and neither
@@ -489,18 +504,34 @@ class Launch:
               "; ".join(command for _, command in left))
 
 
-# The snapshot's line for the data: tab (`tab <id> <title> <address>`, the
-# title as osmena's `recorded_title` gives it, the address as `page_address`
-# reduces it, which for a data: address is its scheme alone).
-DATA_TAB_LINE = re.compile(r'^\s*tab \d+ "\((?:untitled|an address)\)" data:\s*$', re.MULTILINE)
+# The snapshot's line for the data: tab, `tab <id> <address> (title: <n>
+# characters)`: the address as `page_address` reduces it (for a data: address,
+# its scheme alone), and the title as its length only.
+DATA_TAB_LINE = re.compile(r'^\s*tab \d+ data: \(title: \d+ characters\)\s*$', re.MULTILINE)
+# A tab line that quotes anything: a title's text, which no recorded line may hold.
+QUOTED_TAB_LINE = re.compile(r'^\s*tab \d+ .*"', re.MULTILINE)
+# The titles line on stderr, which names the smoke page's title in quotes.
+TITLES_NAME_SMOKE = re.compile(re.escape(TITLES_LINE) + r'.*"' + re.escape(SMOKE_TITLE) + r'"')
 
 
 def data_tab_problems(report):
-    """What is wrong with a report's line for the data: tab, or nothing: the
-    title is a placeholder, never the page's text, and the address is data:."""
-    if DATA_TAB_LINE.search(report):
+    """What is wrong with a saved report's tabs: the data: tab must be recorded
+    by its id, its address and its title's length, and no tab line may quote a
+    title."""
+    problems = []
+    if not DATA_TAB_LINE.search(report):
+        problems.append("no tab is recorded as the data: page with its title's length (tab <id> data: (title: <n> characters))")
+    if QUOTED_TAB_LINE.search(report):
+        problems.append("a tab line quotes a title")
+    return problems
+
+
+def titles_line_problems(stderr):
+    """What is wrong with a clean launch's stderr for the titles line, or nothing:
+    the line is there and names the smoke page's title."""
+    if TITLES_NAME_SMOKE.search(stderr):
         return []
-    return ["no tab is recorded as a data: page with the title (untitled) or (an address)"]
+    return ["stderr has no titles line naming the smoke page"]
 
 
 def wedge(work):
@@ -736,14 +767,35 @@ def self_test():
            len(page_text_problems(sample_log, marked.replace(PAGE_MARKER + " error", "x"), [])), 1)
     expect("a page's error line in the run log is a problem",
            len(page_text_problems(sample_log + PAGE_MARKER + " error\n", marked, [])), 1)
-    expect("a data: tab recorded as untitled with address data: is clean",
-           data_tab_problems('  tab 2 "(untitled)" data:\n'), [])
-    expect("a data: tab recorded as an address-like title is clean",
-           data_tab_problems('tab 3 "(an address)" data:\n'), [])
-    expect("a data: tab whose title is its content is a problem",
-           len(data_tab_problems('tab 2 "data:text/html,<p>x</p>" data:\n')), 1)
+    expect("a data: tab recorded by its title's length is clean",
+           data_tab_problems('  tab 2 data: (title: 47 characters)\n'), [])
+    expect("a data: tab recorded with a quoted title is two problems: no length, and a quote",
+           len(data_tab_problems('  tab 2 "(untitled)" data:\n')), 2)
+    expect("a data: tab whose title is its content is a problem (quoted)",
+           data_tab_problems('tab 2 "data:text/html,<p>x</p>" data:\n')[1:], ["a tab line quotes a title"])
     expect("a report with no data: tab is a problem",
-           len(data_tab_problems('tab 1 "Smoke" file:///x/smoke.html\n')), 1)
+           data_tab_problems('tab 1 file:///x/smoke.html (title: 19 characters)\n'),
+           ["no tab is recorded as the data: page with its title's length (tab <id> data: (title: <n> characters))"])
+    expect("a report whose smoke tab quotes its title is a problem",
+           data_tab_problems('tab 1 file:///x/smoke.html (title: 19 characters)\n'
+                             'tab 2 data: (title: 47 characters)\n'
+                             'tab 3 "Nautilus smoke test" file:///x/smoke.html\n'),
+           ["a tab line quotes a title"])
+    expect("the titles line on stderr naming the smoke page is clean",
+           titles_line_problems(
+               "0000200 INFO  osmena_shell::shell --exit-after 18.0s: quitting with 2 tab(s)\n"
+               "INFO  web_page_text --exit-after: the tabs' titles: \"Nautilus smoke test\", \"data:text/html,<p>x</p>\"\n"),
+           [])
+    expect("a launch whose stderr has no titles line is a problem",
+           titles_line_problems("0000200 INFO  osmena_shell::shell --exit-after 18.0s: quitting\n"),
+           ["stderr has no titles line naming the smoke page"])
+    expect("a titles line that does not name the smoke page is a problem",
+           titles_line_problems("INFO  web_page_text --exit-after: the tabs' titles: \"Other\"\n"),
+           ["stderr has no titles line naming the smoke page"])
+    expect("the smoke page's title in a run log is a leak",
+           marker_leaks("0000300 shell x Nautilus smoke test\n", []), ["the run log"])
+    expect("the smoke page's title in a post-mortem is a leak",
+           marker_leaks(sample_log, [("post.md", "- Nautilus smoke test")]), ["post.md"])
     expect("the page's marker on stderr only is clean",
            page_text_problems(sample_log, marked, [("run-x.log", sample_log)]), [])
     expect("a page's marker in the run log is a problem",

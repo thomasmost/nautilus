@@ -32,7 +32,8 @@
 //! accepts); a path other than `log::` or a bare level macro.
 //! `eprintln!` and `format!` print to stderr or to a string and are not
 //! checked. Whether a value is page text is a judgement the rule does not
-//! make: the `ALLOWED` reasons and CLAUDE.md's "What is recorded" record it.
+//! make: the `ALLOWED` reasons and CLAUDE.md's convention "What a page wrote
+//! is never recorded" record it.
 //!
 //! The rule reads the text: comments are blanked, string literals are kept
 //! (the format string is what says what is printed).
@@ -158,7 +159,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "nautilus-engine/src/extensions.rs",
         "command.name",
-        "an extension's command name as its manifest gives it (CLAUDE.md, \"What is recorded\": a command's name is accepted)",
+        "an extension's command name as its manifest gives it (CLAUDE.md, the convention \"What a page wrote is never recorded\": a command's name is accepted)",
     ),
 ];
 
