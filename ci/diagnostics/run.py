@@ -76,9 +76,11 @@ TITLES_LINE = "--exit-after: the tabs' titles:"
 # The brand's directory under --data-dir; the diagnostics live in its
 # `diagnostics` directory (osmena-core profile.rs, `diagnostics_dir`).
 BRAND_DIR = "Nautilus"
-# osmena's test hook reads this variable, which exists only in a build with
-# the `test-hooks` feature. Found in the binary by reading it, never by running it.
-HOOK_MARKER = b"OSMENA_TEST_FAULT"
+# The hooked code's log prefix (osmena-shell's diagnostics/faults.rs prints
+# "TEST HOOK: ..."), which only a `test-hooks` build holds. The variable's name is
+# NOT a marker: osmena's warn_of_faults_asked names OSMENA_TEST_FAULT in every build,
+# so a plain bundle holds it too. Found in the binary by reading it, never by running it.
+HOOK_MARKER = b"TEST HOOK"
 # Text that fails any launch that ends by itself (as ci/side-panel/run.sh).
 MARKERS = [
     "fatal runtime error",
@@ -672,20 +674,24 @@ def stall(work):
 MODES = {"wedge": wedge, "panic": panic, "block": block, "kill": kill, "stall": stall}
 
 
-def bundle_has_test_hooks(path):
-    """Whether the binary carries osmena's test hook: the variable's name, which
-    is compiled in only with `test-hooks`. Read in chunks; nothing is run."""
+def holds_hook_marker(chunks):
+    """Whether the bytes in `chunks` (an iterable of byte strings, read in order)
+    hold HOOK_MARKER, which may straddle two chunks. Pure: nothing is read or run."""
     overlap = len(HOOK_MARKER) - 1
     tail = b""
+    for chunk in chunks:
+        window = tail + chunk
+        if HOOK_MARKER in window:
+            return True
+        tail = window[-overlap:] if overlap else b""
+    return False
+
+
+def bundle_has_test_hooks(path):
+    """Whether the binary carries osmena's test hook (HOOK_MARKER, a string only the
+    hooked code holds). Read in chunks; nothing is run."""
     with open(path, "rb") as binary:
-        while True:
-            chunk = binary.read(1 << 20)
-            if not chunk:
-                return False
-            window = tail + chunk
-            if HOOK_MARKER in window:
-                return True
-            tail = window[-overlap:]
+        return holds_hook_marker(iter(lambda: binary.read(1 << 20), b""))
 
 
 def self_test():
@@ -706,6 +712,16 @@ def self_test():
 
     def expect(name, got, want):
         check("self-test: " + name, got == want, "got %r, want %r" % (got, want))
+
+    # A plain build holds the variable's name (osmena's warn_of_faults_asked), so
+    # the name is no marker; the hooked code holds TEST HOOK, which no plain build does.
+    expect("a plain build's bytes, with the variable's name, hold no hook",
+           holds_hook_marker([b"\x00\x7fELF", b"OSMENA_TEST_FAULT", b"\x00warn"]), False)
+    expect("the hooked code's bytes hold the hook",
+           holds_hook_marker([b"\x00\x7fELF", b"TEST HOOK: an induced fault", b"\x00"]), True)
+    expect("the hook's marker straddling two chunks is found",
+           holds_hook_marker([b"junk TEST", b" HOOK: x"]), True)
+    expect("nothing holds no hook", holds_hook_marker([]), False)
 
     expect("the wedge's fault string is read", fault_spec_is_readable("wedge@4,show@8,save@10"), True)
     expect("the panic's is read", fault_spec_is_readable("panic@4"), True)
