@@ -914,8 +914,7 @@ mod native {
         }
 
         fn report_error(&self, message: String) {
-            log::info!(target: crate::PAGE_TEXT_TARGET, "{message}");
-            log::error!("an extension manager error is under web_page_text");
+            log::error!("{message}");
             self.delegate.push(EngineEvent::EngineError(message));
         }
 

@@ -876,7 +876,9 @@ Ninja on `PATH`:
     any other scheme (`data:`, `javascript:`, `mailto:`, `tel:`) by its scheme
     alone, since its text is what a page composed. Every recorded address goes through
     `logged_address` (text), `logged_url` (a `Url`) or `logged_page_path`
-    (a side panel's relative path), as the whole argument of a log macro
+    (a side panel's page path: an absolute address by its scheme, a relative
+    path without its query and fragment and cut to 120 characters), as the
+    whole argument of a log macro
     (`lib.rs`, `panel.rs`).
   - a page's or an extension's value printed with `{:?}`. A request, event,
     command, call, input or JSON value is printed by `variant_name`, which
@@ -911,19 +913,32 @@ Ninja on `PATH`:
   cannot see: a value whose name hides what it holds; a value bound by a
   `let` before the call, unless its name says what it is; a format string
   built by a macro (reported as unparsed); a line a helper logs for another
-  caller's text (`ExtensionManager::report_error` logs its message at
-  `PAGE_TEXT_TARGET` and a constant line in the run log). `eprintln!` and
+  caller's text (`ExtensionManager::report_error` logs its message at error
+  level, and osmena's `engine error:` line records the same text). `eprintln!` and
   `format!` print to stderr
   or to a string, not to the run log, and the rule does not read them.
-  The rule decides names, not content. What `ALLOWED` accepts, each by hand
-  and with its reason: a file path the user chose (an extension's folder, a
-  profile's data directory); a tab, call, page or view id; a DevTools target
-  id that Chromium reported; an `Asker`, which prints its variant and a tab
-  id; an extension's id, name and command name; a title's character count (the
-  title's text is under `web_page_text`); Chromium's own error strings about an extension, and
-  a renderer's termination text (an extension manager error also goes to an
-  incident report, as an engine error does); a worker instance's token; a
-  profile's name; a switch the user gave in the environment. Two more are
+  The rule decides names, not content. Two lists follow. The first is what
+  `ALLOWED` accepts (`log_rule.rs`), each entry as file, expression, reason;
+  the rule does not check these values. The second is what is recorded
+  because its name does not trigger the rule, judged by hand.
+  - `nautilus-engine/src/delegate.rs`, `{answer}`: the folder a file dialog is answered with: the engine's own choice (`dialog_answer`), a path
+  - `nautilus-engine/src/bridge/hub.rs`, `call.asker`: an `Asker`: its variant and a tab id, never text (transport.rs)
+  - `nautilus-engine/src/bridge/hub.rs`, `{page}`: a page lane's key, a number the lane assigns
+  - `nautilus-engine/src/bridge/state.rs`, `telling.page`: a page lane's key, a number the lane assigns
+  - `nautilus-engine/src/bridge/relay.rs`, `{target}`: a DevTools target id that Chromium reports (`target_id_of`), an identifier, not text
+  - `nautilus-engine/src/bridge/install.rs`, `source.display()`: a file path: an extension's own folder or one of its files, which the user chose to load
+  - `nautilus-engine/src/extensions.rs`, `source.display()`: a file path: the extension folder the user chose to load
+  - `nautilus-engine/src/delegate.rs`, `title.chars().count()`: a count of the characters of a page's title, which is no text: the title itself goes under `web_page_text`
+  - `nautilus-engine/src/extensions.rs`, `command.name`: an extension's command name as its manifest gives it (CLAUDE.md, "What is recorded": a command's name is accepted)
+
+  Recorded because its name does not trigger the rule, judged by hand: an
+  extension's id and name; a command's name where `ALLOWED` does not list it;
+  Chromium's own error strings about an extension, and a renderer's
+  termination text (an extension manager error also goes to an incident
+  report, as an engine error does); a worker's instance token, through
+  `logged_instance`; a profile's name and data directory; a switch the user
+  gave in the environment; tab, call, page and view ids, DevTools target ids,
+  and counts. Two more are
   not page text and are not listed: `guard.rs`'s panic payload (osmena's
   panic report records the same payload), and the lines under
   `#[cfg(feature = "test-hooks")]`, which print a test control's own command
@@ -1298,8 +1313,10 @@ local checkout with the title fix.
   `answered; error {error:?}`, debug), which Chromium or the manager script
   wrote; `guard.rs`'s `{what}`, the panic's payload, which osmena's panic
   report records too. The messages of `ExtensionManager::report_error` are
-  recorded only as a constant line, and written to an incident report with
-  paths and Chromium's strings.
+  recorded in full: the run log holds each at error level (`extensions.rs`),
+  osmena's `engine error:` line holds the same text, and the incident report
+  has it as its summary. They are Chromium's error strings, file paths and
+  extension names.
 - The `TEST HOOK` lines, under `#[cfg(feature = "test-hooks")]`, print a test
   control's own command text and a DevTools method name. They are in the run
   log of a test-hooks build, which is the scripted runs' log, and not in a

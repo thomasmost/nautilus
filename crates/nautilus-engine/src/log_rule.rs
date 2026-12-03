@@ -26,8 +26,10 @@
 //! bound by a `let` before the call, unless its name says what it is; a
 //! format string built by a macro or a `concat!`, which it reports as an
 //! unparsed format rather than passing; a log call made through a helper
-//! that logs on another's behalf (`report_error` in `extensions.rs` is read
-//! only where it logs); a path other than `log::` or a bare level macro.
+//! that logs on another's behalf (`report_error` in `extensions.rs` logs its
+//! `message` argument at error level, a value the rule does not check: it is
+//! Chromium's error text, file paths and extension names, which CLAUDE.md
+//! accepts); a path other than `log::` or a bare level macro.
 //! `eprintln!` and `format!` print to stderr or to a string and are not
 //! checked. Whether a value is page text is a judgement the rule does not
 //! make: the `ALLOWED` reasons and CLAUDE.md's "What is recorded" record it.
