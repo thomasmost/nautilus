@@ -1080,12 +1080,31 @@ The review's fixes, after `bd9960f` (each commit says why):
   not changed; see Known and left).
 
 **Verified** on 2026-12-03, on the Mac (Apple silicon, macOS 15.5, CEF 156
-at `~/.local/share/cef-156`). The last commit that changes code is `b051bbc`
-(the title fix, below, has its own gate). The bundle is built with `cargo
-xtask bundle-mac --features test-hooks`, every launch on a scratch
-`--data-dir`:
+at `~/.local/share/cef-156`). The last commit that changes code is `5bbc00a`
+(the paragraphs on the title fix and on the title decision, below, have
+their own gates). The bundle is built with `cargo xtask bundle-mac
+--features test-hooks`, every launch on a scratch `--data-dir`:
 
-- At `b051bbc`'s code, on a bundle built from it against the local osmena
+- At `5bbc00a`'s code, on a bundle built from it against the local osmena
+  checkout at `bfcf26e` (seven commits past the pinned `ce967e7`; it records
+  no title text): `ci/diagnostics/run.sh` whole, exit 0 with 91 PASS lines
+  and no FAIL. The snapshot and the wedge launch's saved report have `tab 1
+  file:///…/ci/smoke.html (title: 19 characters)` and `tab 2 data: (title: 47
+  characters)`; the report's list of the system's windows shows the browser
+  window by its own title and the two others as `title: 0 characters`; the
+  recorded quit line reads `quitting with 2 tab(s): tab 1 at
+  file:///…/ci/smoke.html (title: 19 characters), tab 2 at data: (title: 47
+  characters)`; stderr has the line `INFO  web_page_text] --exit-after: the
+  tabs' titles: "Nautilus smoke test", "data:text/html,<p>…</p>"`; and a
+  search of every file under each launch's `diagnostics/`, the killed
+  launch's post-mortem included, found none of the four markers (the
+  query's, the `data:` page's, the console's, the smoke page's title). The
+  profile was reopened at 4317 ms; the post-mortem appeared 10.2 s after the
+  kill. Then `python3 -I ci/edit-keys/check.py` exit 0, RESULT PASS;
+  `ci/side-panel/run.sh pump` exit 0, all checks passed; `HOLD=5
+  ci/side-panel/panel.sh panel` exit 0, 173 checks, ALL PASSED; `python3
+  ci/side-panel/phase5.py` exit 0, 76 checks, all passed.
+- Earlier the same day, at `b051bbc`'s code, on a bundle built from it against the local osmena
   checkout at `c8d09ef` (three commits past the pinned `ce967e7`: the title
   rule and the `scrub` cut): `ci/diagnostics/run.sh` whole, exit 0 with 87
   PASS lines and no FAIL. Every launch started with two tabs,
@@ -1204,8 +1223,7 @@ osmena revision that has the change, before any push. Gate: `cargo fmt --all
 3), and `--all-features` (476 and 3); `cargo build --workspace` 0;
 `python3 -I ci/diagnostics/run.py --self-test` exit 0 with `RESULT PASS`;
 `py_compile` of `run.py` 0; `bridge_check.mjs` 0; no `allow(` added. The
-scripted runs have not been re-run since this change: `run.sh`, the plain
-bundle's smoke launch and `panel.sh` are unverified on it.
+scripted runs on this code are the first item under Verified.
 
 **The title fix** (after `c7e132b`, the same day, from a scripted run of
 `ci/diagnostics/run.sh`: a `data:` page's whole content reached every run log and report through
@@ -1226,12 +1244,13 @@ each; `cargo build --workspace` 0; `python3 -I ci/diagnostics/run.py
 `bridge_check.mjs` 0; no `allow(` added; `TEST HOOK` lines 18. The scripted
 runs on this code are the first item under Verified.
 
-**Not run since** `b051bbc`: the plain bundle's smoke launch (`RUST_LOG=warn
+**Not run since** `5bbc00a`: the plain bundle's smoke launch (`RUST_LOG=warn
 --exit-after 8` on `ci/smoke.html`); the five launches of
 `ci/diagnostics/run.sh` each alone; and the packaged smoke test in CI, which
-reads only the title. No scripted run has been made against an osmena that
-this repository pins: the pins are `ce967e7`, and the runs above used the
-local checkout with the title fix.
+reads the smoke page's title from the captured stderr. No scripted run has
+been made against an osmena that this repository pins: the pins are
+`ce967e7`, and the runs above used the local checkout, which records no
+title text.
 
 **Not verified**:
 
