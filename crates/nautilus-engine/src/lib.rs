@@ -108,9 +108,22 @@ pub(crate) fn logged_address(text: &str) -> String {
     }
 }
 
-/// [`logged_address`] for a `Url` that is already parsed.
+/// [`logged_address`] for a `Url` that is already parsed. A location keeps its
+/// address as `page_address` reduces it. A wrapped address (`blob:`,
+/// `view-source:`) keeps the address it wraps, reduced the same way. Any other
+/// scheme keeps its scheme alone: the rest of its text is what a page composed
+/// (a `mailto:` recipient, a `tel:` number), which `page_address` would keep.
 pub(crate) fn logged_url(url: &url::Url) -> String {
-    osmena_core::diagnostics::page_address(url)
+    match url.scheme() {
+        "http" | "https" | "ws" | "wss" | "ftp" | "file" | "about" | "chrome-extension" => {
+            osmena_core::diagnostics::page_address(url)
+        }
+        scheme @ ("blob" | "view-source") => match url::Url::parse(url.path()) {
+            Ok(inner) => format!("{scheme}:{}", logged_url(&inner)),
+            Err(_) => format!("{scheme}:"),
+        },
+        scheme => format!("{scheme}:"),
+    }
 }
 
 /// What [`logged_address`] prints for text that is not an address.
@@ -215,10 +228,16 @@ mod logged_address_tests {
     }
 
     #[test]
-    fn a_mail_address_keeps_its_address_without_its_subject() {
+    fn a_mail_address_keeps_its_scheme_alone_so_no_recipient_is_logged() {
         assert_eq!(
             logged_address("mailto:someone@example.com?subject=secret"),
-            "mailto:someone@example.com"
+            "mailto:"
+        );
+        assert_eq!(logged_address("tel:+15551234567"), "tel:");
+        assert_eq!(logged_address("myapp://open/secret-token?x=1"), "myapp:");
+        assert_eq!(
+            logged_address("blob:mailto:someone@example.com"),
+            "blob:mailto:"
         );
     }
 
