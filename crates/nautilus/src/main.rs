@@ -22,15 +22,33 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    // Started as the exit watcher (`--diagnostics-watcher <run log>`),
+    // this process only waits for the browser to end and writes its
+    // post-mortem. That comes before everything: before Chromium's
+    // helper dispatch, and before any library of Chromium's is loaded.
+    // Making the call is also what lets the shell start a watcher.
+    if let Some(code) = osmena_shell::diagnostics::watch_if_asked() {
+        std::process::exit(code);
+    }
+
     // Chromium's helper processes (renderers, GPU, network, utilities) are
     // this executable run again with Chromium's own arguments. They must be
-    // dispatched before anything else: before the command line is parsed
-    // (clap would reject their arguments), before logging, before windows.
+    // dispatched before anything else of the browser's: before the command
+    // line is parsed (clap would reject their arguments), before logging,
+    // before windows.
     if let Some(code) = nautilus_engine::run_subprocess() {
         std::process::exit(code);
     }
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // The logger is built and handed to the shell, which puts its
+    // recorder's tee in front of it: stderr shows what `RUST_LOG` asks
+    // for, as before, and the run log gets the shell's and the engine's
+    // lines at debug level whatever that is.
+    let logger =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).build();
+    let shown = logger.filter();
+    osmena_shell::diagnostics::install_logger(Box::new(logger), shown);
+
     let cli = Cli::parse();
     // One Chromium for every profile opened in this process; it shuts
     // down when the shell drops the closure, after the last engine.

@@ -18,9 +18,10 @@ name = "nautilus-helper"
 path = "src/helper.rs"
 
 [features]
-# The engine's hooks for scripted runs (see its Cargo.toml); off in every
-# build that is packaged.
-test-hooks = ["nautilus-engine/test-hooks"]
+# The scripted runs' hooks, in no packaged build: the engine's (see
+# nautilus-engine's Cargo.toml) and the shell's induced faults
+# (`OSMENA_TEST_FAULT`, for `ci/diagnostics/`).
+test-hooks = ["nautilus-engine/test-hooks", "osmena-shell/test-hooks"]
 
 [dependencies]
 nautilus-engine = { path = "../nautilus-engine" }
