@@ -57,10 +57,12 @@ pub use crate::host::TabHost;
 /// a record of the engine's own target at debug level, and page text is
 /// not for a file kept for five runs. So this target begins with none of the
 /// prefixes the recorder takes (`osmena_`, this crate's name, the binary's
-/// name): page text reaches stderr under a filter that names this target
-/// (`RUST_LOG=web_page_text=info`), and never the run log at debug level.
-/// The recorder also keeps every warning and error whatever its target, so
-/// page text is never logged at those levels: see [`page_text_level`].
+/// name), so the recorder keeps none of its lines at info or debug. On stderr
+/// its info lines show under the binary's default filter (`info`, in
+/// `main.rs`); `RUST_LOG=warn` hides them, and `RUST_LOG=web_page_text=debug`
+/// adds the debug ones. The recorder also keeps every warning and error
+/// whatever its target, so page text is never logged at those levels: see
+/// [`page_text_level`].
 pub(crate) const PAGE_TEXT_TARGET: &str = "web_page_text";
 
 /// What a page's console call said its message was.
