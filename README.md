@@ -900,12 +900,12 @@ disabled in it. A rerun of a workflow run replaces that run's release.
 
 - **Diagnostics.** A panic in a CEF handler in the browser process is
   contained, and the view's state is left as it was when the handler
-  failed, until its tab is reloaded. The status area says a report was
-  saved: that is so when the recorder wrote a panic report, which it does
-  once per place a panic happens in, per run. It is not so for a second
-  panic at the same place in a run (the first report stands), for a panic
-  in a renderer process (no recorder runs there), or when the recorder
-  could not write a report. A handler in a renderer process (the store's
+  failed, until its tab is reloaded. The status area says the page may
+  need a reload and to see the diagnostics folder for a report; a report
+  exists for the first panic at a place in a run (the recorder writes one
+  per place, per run). A second panic at the same place adds no report, a
+  panic in a renderer process writes none (no recorder runs there), and
+  when the recorder could not write a report none is written. A handler in a renderer process (the store's
   shim, an extension page's bridge) is contained without a report. A side
   panel's page that stops answering gets no bar, and Chromium goes on
   waiting. A drag session's and a media request's release at a renderer's

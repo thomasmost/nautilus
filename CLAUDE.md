@@ -192,8 +192,8 @@ Ninja on `PATH`:
   an engine error (`guard::take_errors`, at most 16 on the thread, the rest
   only counted) that `Engine::drain_events` reports. osmena's panic hook has
   written the panic's report by then, in the browser process, once per place
-  a panic happens in per run; the status area says "a report was saved", which
-  is true only in that case (Known and left, in the status section of
+  a panic happens in per run; the status area says "see the diagnostics folder
+  for a report", which is true in every case (Known and left, in the status section of
   2026-12-03). In a renderer process (`store.rs`, `bridge/pages.rs`) the guard
   contains and nobody is told: `run_subprocess` returns before osmena's logger
   is installed, so the guard's `log::error!` goes nowhere and the default panic
@@ -1037,12 +1037,14 @@ at `~/.local/share/cef-156`), the bundle built with
   first. The profile that reports a handler's panic may not be the one whose
   handler it was. The queue holds 16 messages; a seventeenth is counted by
   `handler panics contained` and its text is dropped.
-- "A report was saved" can be untrue. The panic hook writes one panic report per
-  place a panic happens in per run: a second panic at the same place adds a
-  journal line, and no second report. A panic in a renderer process has no
-  recorder and writes nothing. When the recorder's lock stays busy past its
-  patience, the hook tries a bare report, and writes nothing if that fails. The status-area text is the same in
-  every case. The text is not changed here.
+- The status-area text does not claim a report was saved: it says "see the
+  diagnostics folder for a report" (`guard.rs`, `contained`). A report exists
+  for the first panic at a place in a run, since the panic hook writes one
+  panic report per place a panic happens in, per run. A second panic at the
+  same place adds a journal line and no second report. A panic in a renderer
+  process has no recorder and writes nothing. When the recorder's lock stays
+  busy past its patience, the hook tries a bare report, and writes nothing if
+  that fails.
 - A side panel's page that stops answering gets no bar (`marks_unresponsive`
   answers false for a panel's view, so Chromium goes on waiting).
 - The unresponsive callback is kept for a tab only, answered once by

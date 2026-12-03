@@ -59,7 +59,7 @@ fn contained(name: &'static str, panic: &(dyn Any + Send)) {
     log::error!("{name} panicked and was contained: {what}");
     CAUGHT.with(|caught| caught.set(caught.get() + 1));
     let message = format!(
-        "{name} failed ({what}). The page may need a reload; a report was saved in the diagnostics folder."
+        "{name} failed ({what}). The page may need a reload; see the diagnostics folder for a report."
     );
     ERRORS.with_borrow_mut(|errors| {
         if errors.len() < HELD {
@@ -113,7 +113,12 @@ mod tests {
         let errors = take_errors();
         assert_eq!(errors.len(), 2);
         assert!(errors[0].starts_with("Test::handler failed (borrowed twice)."));
-        assert!(errors[0].contains("a report was saved"));
+        assert!(errors[0].ends_with("see the diagnostics folder for a report."));
+        assert!(
+            !errors[0].contains("was saved"),
+            "no report is promised: {}",
+            errors[0]
+        );
         assert!(take_errors().is_empty(), "an error is reported once");
     }
 
