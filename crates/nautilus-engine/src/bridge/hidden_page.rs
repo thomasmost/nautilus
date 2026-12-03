@@ -84,7 +84,10 @@ impl HiddenPage {
         let devtools = browser
             .host()
             .and_then(|host| host.add_dev_tools_message_observer(Some(&mut observer)));
-        log::debug!("bridge: page {key} opening at {url}");
+        log::debug!(
+            "bridge: page {key} opening at {}",
+            crate::logged_address(url)
+        );
         // Told it is hidden, for good: nothing here needs a frame. A
         // windowless view that is not hidden counts as showing, whoever
         // looks at it: against the surfaces Chromium keeps for hidden

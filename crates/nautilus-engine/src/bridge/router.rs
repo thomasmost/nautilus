@@ -103,6 +103,104 @@ pub(crate) fn unsupported(namespace: &str, method: &str) -> String {
     format!("{namespace}.{method} is not supported.")
 }
 
+/// The `(namespace, method)` pairs the bridge serves, as the router and the
+/// state's own calls match them. A call's function is the extension's text
+/// until one of these reads it, so a recorded line names the function only
+/// when it is listed here (`logged_function`). A pair missing from this list
+/// is only named as unknown in the log; the call is served all the same.
+const SERVED: &[(&str, &str)] = &[
+    ("tabs", "query"),
+    ("tabs", "stripOf"),
+    ("tabs", "get"),
+    ("tabs", "getCurrent"),
+    ("tabs", "create"),
+    ("tabs", "duplicate"),
+    ("tabs", "remove"),
+    ("tabs", "update"),
+    ("tabs", "move"),
+    ("tabs", "highlight"),
+    ("tabs", "discard"),
+    ("tabs", "captureVisibleTab"),
+    ("tabs", "setZoom"),
+    ("tabs", "getZoom"),
+    ("tabs", "getZoomSettings"),
+    ("tabs", "setZoomSettings"),
+    ("tabs", "reload"),
+    ("tabs", "goBack"),
+    ("tabs", "goForward"),
+    ("tabs", "detectLanguage"),
+    ("tabs", "executeScript"),
+    ("tabs", "insertCSS"),
+    ("tabs", "removeCSS"),
+    ("tabs", "group"),
+    ("tabs", "ungroup"),
+    ("windows", "get"),
+    ("windows", "getCurrent"),
+    ("windows", "getLastFocused"),
+    ("windows", "getAll"),
+    ("windows", "create"),
+    ("windows", "update"),
+    ("windows", "remove"),
+    ("tabGroups", "get"),
+    ("tabGroups", "query"),
+    ("tabGroups", "update"),
+    ("tabGroups", "move"),
+    ("commands", "getAll"),
+    ("sidePanel", "getLayout"),
+    ("sidePanel", "getOptions"),
+    ("sidePanel", "setOptions"),
+    ("sidePanel", "getPanelBehavior"),
+    ("sidePanel", "setPanelBehavior"),
+    ("sidePanel", "open"),
+    ("sidePanel", "close"),
+    ("sidePanel", "closeSelf"),
+    ("runtime", "getContexts"),
+    ("runtime", "openPanels"),
+    ("bridge", "listen"),
+    ("bridge", "panels"),
+    ("debugger", "attached"),
+    ("debugger", "detached"),
+];
+
+/// What a recorded line prints in place of a function the bridge does not
+/// serve.
+pub(crate) const UNKNOWN_FUNCTION: &str = "(unknown function)";
+
+/// A call's function as a recorded line prints it: `namespace.method` when
+/// `SERVED` lists the pair, else [`UNKNOWN_FUNCTION`].
+pub(crate) fn logged_function(namespace: &str, method: &str) -> String {
+    if SERVED
+        .iter()
+        .any(|(served, name)| *served == namespace && *name == method)
+    {
+        format!("{namespace}.{method}")
+    } else {
+        UNKNOWN_FUNCTION.to_string()
+    }
+}
+
+#[cfg(test)]
+mod logged_function_tests {
+    use super::{UNKNOWN_FUNCTION, logged_function};
+
+    #[test]
+    fn a_served_function_is_named_and_any_other_text_is_not() {
+        assert_eq!(logged_function("tabs", "query"), "tabs.query");
+        assert_eq!(
+            logged_function("runtime", "openPanels"),
+            "runtime.openPanels"
+        );
+        assert_eq!(logged_function("tabs", "Query"), UNKNOWN_FUNCTION);
+        assert_eq!(logged_function("tabs", "query\nsecret=1"), UNKNOWN_FUNCTION);
+        assert_eq!(
+            logged_function("tabs", "https://x/?token=1"),
+            UNKNOWN_FUNCTION
+        );
+        assert_eq!(logged_function("chrome", "get"), UNKNOWN_FUNCTION);
+        assert_eq!(logged_function("tabs", ""), UNKNOWN_FUNCTION);
+    }
+}
+
 fn not_loaded(id: i64) -> String {
     format!("The tab with id {id} is not loaded.")
 }

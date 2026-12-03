@@ -27,6 +27,12 @@ pub(crate) fn page_url(extension: &str, page: &str) -> Option<Url> {
     (url.scheme() == "chrome-extension" && url.host_str() == Some(extension)).then_some(url)
 }
 
+/// A side panel's page as a recorded log line prints a page that is no
+/// page of the extension: its path, without the query and the fragment.
+pub(crate) fn logged_page_path(page: &str) -> &str {
+    page.split(['?', '#']).next().unwrap_or_default()
+}
+
 /// A view's size in logical pixels.
 pub(crate) fn dip_size(width: u32, height: u32, scale: f32) -> (i32, i32) {
     (
@@ -361,6 +367,17 @@ mod tests {
     use super::*;
 
     const EXT: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    #[test]
+    fn a_panel_page_is_logged_without_its_query_or_fragment() {
+        assert_eq!(
+            logged_page_path("sidepanel.html?tabId=7#x"),
+            "sidepanel.html"
+        );
+        assert_eq!(logged_page_path("/a/b.html"), "/a/b.html");
+        assert_eq!(logged_page_path("#only"), "");
+        assert_eq!(logged_page_path(""), "");
+    }
 
     #[test]
     fn a_panel_page_is_addressed_under_its_extensions_root() {

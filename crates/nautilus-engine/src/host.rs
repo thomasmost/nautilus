@@ -494,7 +494,10 @@ impl TabHostApi for TabHost {
                 self.extensions.track_tab(tab, &browser, view.clone());
                 self.tabs.insert(tab, TabEntry { browser, view });
             }
-            None => log::error!("Chromium could not create a browser for {tab:?} at {url}"),
+            None => log::error!(
+                "Chromium could not create a browser for {tab:?} at {}",
+                crate::logged_url(&url)
+            ),
         }
     }
 
@@ -568,7 +571,10 @@ impl TabHostApi for TabHost {
     fn create_view(&mut self, view: TabId, extension: &str, page: &str) {
         self.sweep();
         let Some(url) = panel::page_url(extension, page) else {
-            log::warn!("extension {extension} has no side panel page at {page:?}");
+            log::warn!(
+                "extension {extension} has no side panel page at {}",
+                crate::panel::logged_page_path(page)
+            );
             self.delegate.push(EngineEvent::TabClosed(view));
             return;
         };
@@ -599,7 +605,10 @@ impl TabHostApi for TabHost {
             context.as_mut(),
         );
         let Some(browser) = browser else {
-            log::error!("Chromium could not create a browser for side panel {view:?} at {url}");
+            log::error!(
+                "Chromium could not create a browser for side panel {view:?} at {}",
+                crate::logged_url(&url)
+            );
             self.sizes.borrow_mut().remove_panel(view);
             self.delegate.push(EngineEvent::TabClosed(view));
             return;
@@ -610,7 +619,7 @@ impl TabHostApi for TabHost {
         if !self.delegate.panel_opened(view, extension, page) {
             log::warn!("side panel {view:?} of {extension} was not asked for by the engine");
         }
-        log::info!("side panel {view:?}: {url}");
+        log::info!("side panel {view:?}: {}", crate::logged_url(&url));
         // The page's calls name their view through `DelegateState::views`
         // (Phase 5's `asker_of`); without this the panel's calls arrive as
         // a worker's.
@@ -1257,7 +1266,11 @@ pub(crate) fn page_command(
         cfg!(target_os = "macos"),
     );
     if let Some(press) = press {
-        log::debug!("tab {}: {command:?} sent as its key", view.label());
+        log::debug!(
+            "tab {}: {} sent as its key",
+            view.label(),
+            osmena_core::diagnostics::variant_name(&command)
+        );
         let release = KeyInput {
             state: KeyState::Up,
             ..press.clone()
@@ -1306,7 +1319,10 @@ pub(crate) fn page_command(
             let url = CefString::from(&frame.url()).to_string();
             match Url::parse(&format!("view-source:{url}")) {
                 Ok(source) => view.delegate.request_tab(tab, source, false),
-                Err(e) => log::warn!("cannot view the source of {url}: {e}"),
+                Err(e) => log::warn!(
+                    "cannot view the source of {}: {e}",
+                    crate::logged_address(&url)
+                ),
             }
         }
         PageCommand::Inspect => devtools::open(&view.delegate, &host, point),

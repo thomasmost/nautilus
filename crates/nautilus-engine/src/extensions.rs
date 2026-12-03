@@ -849,30 +849,51 @@ mod native {
         fn run(&self, script: String, request: Request) {
             let mut inner = self.inner.borrow_mut();
             if !inner.ready {
-                log::debug!("extension manager not ready; queued {request:?}");
+                log::debug!(
+                    "extension manager not ready; queued {}",
+                    osmena_core::diagnostics::variant_name(&request)
+                );
                 inner.queued.push((script, request));
                 return;
             }
             let Some(browser) = inner.browser.clone() else {
-                log::warn!("extension manager has no browser for {request:?}");
+                log::warn!(
+                    "extension manager has no browser for {}",
+                    osmena_core::diagnostics::variant_name(&request)
+                );
                 return;
             };
             // The entry is recorded before the call, under an id of the
             // manager's own: CEF can answer inside the call.
             let id = inner.next_message_id;
             inner.next_message_id += 1;
-            log::debug!("extension manager evaluates {request:?} as message {id}");
+            log::debug!(
+                "extension manager evaluates {} as message {id}",
+                osmena_core::diagnostics::variant_name(&request)
+            );
             inner.pending.insert(id, request);
             // The borrow ends before the host is asked for and the call made.
             drop(inner);
             let Some(host) = browser.host() else {
                 let request = self.inner.borrow_mut().pending.remove(&id);
-                log::warn!("extension manager has no host for {request:?}");
+                log::warn!(
+                    "extension manager has no host for {}",
+                    request.as_ref().map_or_else(
+                        || "none".to_string(),
+                        osmena_core::diagnostics::variant_name
+                    )
+                );
                 return;
             };
             if crate::devtools::evaluate(&host, id, &script).is_none() {
                 let request = self.inner.borrow_mut().pending.remove(&id);
-                log::warn!("extension manager could not evaluate {request:?}");
+                log::warn!(
+                    "extension manager could not evaluate {}",
+                    request.as_ref().map_or_else(
+                        || "none".to_string(),
+                        osmena_core::diagnostics::variant_name
+                    )
+                );
             }
         }
 
@@ -893,7 +914,8 @@ mod native {
         }
 
         fn report_error(&self, message: String) {
-            log::error!("{message}");
+            log::info!(target: crate::PAGE_TEXT_TARGET, "{message}");
+            log::error!("an extension manager error is under web_page_text");
             self.delegate.push(EngineEvent::EngineError(message));
         }
 
@@ -1486,7 +1508,10 @@ mod native {
             };
             let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
             let error = text("error");
-            log::debug!("extension manager {request:?} answered; error {error:?}");
+            log::debug!(
+                "extension manager {} answered; error {error:?}",
+                osmena_core::diagnostics::variant_name(&request)
+            );
             match request {
                 Request::Init => {
                     if let Some(error) = error {

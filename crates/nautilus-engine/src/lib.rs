@@ -90,6 +90,148 @@ pub(crate) fn page_text_level(said: PageSaid) -> (log::Level, &'static str) {
     }
 }
 
+/// The text a recorded log line prints in place of a text that may be an
+/// address with an address that is no more than what
+/// `osmena_core::diagnostics::page_address` keeps: no credentials, no query,
+/// no fragment, and a `data:` or `javascript:` address by its scheme alone.
+/// Text that does not parse as an address gives [`NOT_AN_ADDRESS`], never
+/// the text. Every recorded log line that prints an address, an origin or a
+/// URL-typed value goes through this function or [`logged_url`]; the source
+/// rule in `log_rule.rs` holds the call sites. Its result is for a log line
+/// only: nothing the engine decides reads it.
+pub(crate) fn logged_address(text: &str) -> String {
+    match url::Url::parse(text) {
+        Ok(url) => logged_url(&url),
+        Err(_) => NOT_AN_ADDRESS.to_string(),
+    }
+}
+
+/// [`logged_address`] for a `Url` that is already parsed.
+pub(crate) fn logged_url(url: &url::Url) -> String {
+    osmena_core::diagnostics::page_address(url)
+}
+
+/// What [`logged_address`] prints for text that is not an address.
+pub(crate) const NOT_AN_ADDRESS: &str = "(not an address)";
+
+/// A MIME type as a recorded log line prints it: the text itself when it is
+/// a plain `type/subtype` token (ASCII letters, digits and `!#$&^_.+-`, at
+/// most 127 bytes), else [`UNKNOWN_TYPE`]. A server writes the type, so
+/// parameters such as `; charset=…` are not printed.
+pub(crate) fn mime_token(mime: &str) -> &str {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&byte);
+    let token = mime.len() <= 127
+        && mime.split_once('/').is_some_and(|(kind, subtype)| {
+            !kind.is_empty()
+                && !subtype.is_empty()
+                && kind.bytes().chain(subtype.bytes()).all(plain)
+        });
+    if token { mime } else { UNKNOWN_TYPE }
+}
+
+/// What [`mime_token`] prints for a MIME type that is not a plain token.
+pub(crate) const UNKNOWN_TYPE: &str = "(unknown type)";
+
+#[cfg(test)]
+mod logged_address_tests {
+    use super::{NOT_AN_ADDRESS, UNKNOWN_TYPE, logged_address, mime_token};
+
+    #[test]
+    fn a_plain_mime_type_is_printed_and_anything_else_is_not() {
+        assert_eq!(mime_token("text/csv"), "text/csv");
+        assert_eq!(
+            mime_token("application/vnd.ms-excel"),
+            "application/vnd.ms-excel"
+        );
+        assert_eq!(mime_token("text/html; charset=utf-8"), UNKNOWN_TYPE);
+        assert_eq!(mime_token("text/x-secret?token=1"), UNKNOWN_TYPE);
+        assert_eq!(mime_token("a\nb/c"), UNKNOWN_TYPE);
+        assert_eq!(mime_token("text/"), UNKNOWN_TYPE);
+        assert_eq!(mime_token("/csv"), UNKNOWN_TYPE);
+        assert_eq!(mime_token(""), UNKNOWN_TYPE);
+        let long = format!("text/{}", "a".repeat(124));
+        assert_eq!(mime_token(&long), UNKNOWN_TYPE);
+    }
+
+    #[test]
+    fn a_web_address_keeps_no_credentials_query_or_fragment() {
+        assert_eq!(
+            logged_address("https://user:pw@example.com/a/b?token=1#frag"),
+            "https://example.com/a/b"
+        );
+    }
+
+    #[test]
+    fn a_data_address_keeps_its_scheme_alone() {
+        assert_eq!(logged_address("data:text/csv,a,b,c"), "data:");
+    }
+
+    #[test]
+    fn a_javascript_address_keeps_its_scheme_alone() {
+        assert_eq!(logged_address("javascript:alert(1)"), "javascript:");
+    }
+
+    #[test]
+    fn a_blob_address_keeps_the_wrapped_address_without_its_uuid_query_or_fragment() {
+        assert_eq!(
+            logged_address("blob:https://example.com/uuid"),
+            "blob:https://example.com/uuid"
+        );
+        assert_eq!(
+            logged_address("blob:https://user:pw@example.com/0f3c?x#y"),
+            "blob:https://example.com/0f3c"
+        );
+    }
+
+    #[test]
+    fn a_view_source_address_keeps_the_wrapped_address_without_its_query() {
+        assert_eq!(
+            logged_address("view-source:https://example.com/?q=1"),
+            "view-source:https://example.com/"
+        );
+    }
+
+    #[test]
+    fn a_file_address_keeps_its_path() {
+        assert_eq!(
+            logged_address("file:///Users/x/secret.html"),
+            "file:///Users/x/secret.html"
+        );
+    }
+
+    #[test]
+    fn an_extension_address_keeps_its_id_and_page_without_its_query() {
+        assert_eq!(
+            logged_address("chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html?x=1"),
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html"
+        );
+    }
+
+    #[test]
+    fn about_blank_is_kept() {
+        assert_eq!(logged_address("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn a_mail_address_keeps_its_address_without_its_subject() {
+        assert_eq!(
+            logged_address("mailto:someone@example.com?subject=secret"),
+            "mailto:someone@example.com"
+        );
+    }
+
+    #[test]
+    fn empty_text_and_text_that_is_no_address_give_the_fixed_words() {
+        assert_eq!(logged_address(""), NOT_AN_ADDRESS);
+        let text = logged_address("not an address at all with a secret");
+        assert_eq!(text, NOT_AN_ADDRESS);
+        assert!(!text.contains("secret"));
+    }
+}
+
+#[cfg(test)]
+mod log_rule;
+
 #[cfg(test)]
 mod page_text_target_tests {
     use super::PAGE_TEXT_TARGET;

@@ -195,10 +195,10 @@ impl Hub {
         self.routes.borrow_mut().insert(id, (lane, call.id));
         call.id = id;
         log::debug!(
-            "bridge: {} calls {}.{} ({lane:?}, {:?})",
+            "bridge: call {} of {} calls {} ({lane:?}, {:?})",
+            call.id,
             call.extension,
-            call.namespace,
-            call.method,
+            super::router::logged_function(&call.namespace, &call.method),
             call.asker
         );
         self.sync_panels();
@@ -656,7 +656,8 @@ impl Hub {
                 } => {
                     if let Some(delegate) = self.delegate.upgrade() {
                         log::debug!(
-                            "bridge: {extension} asks the browser for {request:?} (token {token})"
+                            "bridge: {extension} asks the browser for {} (token {token})",
+                            osmena_core::diagnostics::variant_name(&request)
                         );
                         // A panel this opens is expected by the time its
                         // view is asked for (`TabHost::create_view`).
@@ -697,7 +698,8 @@ impl Hub {
                 Effect::EngineRequest { extension, request } => {
                     if let Some(delegate) = self.delegate.upgrade() {
                         log::debug!(
-                            "bridge: the engine asks the browser for {request:?} on behalf of {extension}"
+                            "bridge: the engine asks the browser for {} on behalf of {extension}",
+                            osmena_core::diagnostics::variant_name(&request)
                         );
                         delegate.request_of_engine(&extension, request);
                     }
@@ -716,7 +718,11 @@ impl Hub {
             return;
         };
         if let Err(message) = &result {
-            log::debug!("bridge: call {call} rejects: {message}");
+            log::debug!("bridge: call {call} rejects (the message is under web_page_text)");
+            log::debug!(
+                target: crate::PAGE_TEXT_TARGET,
+                "bridge: call {call} rejected with: {message}"
+            );
         }
         match lane {
             Lane::Worker => self.worker.reply(local, result),

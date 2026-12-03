@@ -383,7 +383,10 @@ impl PageLane {
         // holds it, never a field of the message.
         let url = frame_url(frame);
         let Some(extension) = extension_of(&url) else {
-            log::warn!("a bridge call from {url}, which is no extension page, was dropped");
+            log::warn!(
+                "a bridge call from {}, which is no extension page, was dropped",
+                crate::logged_address(&url)
+            );
             return true;
         };
         // An extension the hub does not serve yet is not dropped here: the
@@ -467,12 +470,16 @@ impl PageLane {
             return true;
         }
         let Some(chromium) = text.as_deref().and_then(report_of) else {
-            log::warn!("a tab report from {url} was dropped: it is not a tab id");
+            log::warn!(
+                "a tab report from {} was dropped: it is not a tab id",
+                crate::logged_address(&url)
+            );
             return true;
         };
         let Some((extension, tab)) = report_source(frame.is_main() != 0, &url, view) else {
             log::warn!(
-                "a tab report from {url} was dropped: it is not the main frame of a bridged extension's page shown as a tab"
+                "a tab report from {} was dropped: it is not the main frame of a bridged extension's page shown as a tab",
+                crate::logged_address(&url)
             );
             return true;
         };

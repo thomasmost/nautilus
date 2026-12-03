@@ -211,7 +211,10 @@ mod native {
                 window.close();
                 return;
             };
-            log::info!("opened the popup of extension {id} at {url}");
+            log::info!(
+                "opened the popup of extension {id} at {}",
+                crate::logged_address(url)
+            );
             if let Some(host) = browser.host() {
                 host.set_focus(1);
             }

@@ -483,7 +483,13 @@ impl Bridge {
                 inner.table.set_target(tab, target);
                 inner.refresh_wanted = true;
             }
-            None => log::warn!("bridge: {tab:?} gave no target id: {parsed}"),
+            None => {
+                log::warn!("bridge: {tab:?} gave no target id");
+                log::info!(
+                    target: crate::PAGE_TEXT_TARGET,
+                    "bridge: {tab:?} gave no target id: {parsed}"
+                );
+            }
         }
     }
 
@@ -1181,7 +1187,11 @@ impl Bridge {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        log::debug!("bridge: {extension} calls {method} ({worker_id})");
+        let (namespace, name) = method.split_once('.').unwrap_or_default();
+        log::debug!(
+            "bridge: {extension} calls {} ({worker_id})",
+            super::router::logged_function(namespace, name)
+        );
         if method == "debugger.attached" || method == "debugger.detached" {
             let debuggee = debuggee_of(call.get("args").and_then(|args| args.get(0)));
             self.debugger_report(
@@ -1278,7 +1288,8 @@ impl Bridge {
                 self.set_debugged(extension, tab, attach, By::Page(std::time::Instant::now()));
             }
             None => log::warn!(
-                "bridge: {extension}: {debuggee:?} is no Nautilus tab in the table; its debugger is not tracked"
+                "bridge: {extension}: {} is no Nautilus tab in the table; its debugger is not tracked",
+                osmena_core::diagnostics::variant_name(&debuggee)
             ),
         }
     }
@@ -1335,8 +1346,9 @@ impl Bridge {
         let current = self.inner.borrow().identities.get(extension).cloned();
         if !reply_due(instance, current.as_deref()) {
             log::debug!(
-                "bridge: {extension}: call {call} of its old worker instance {instance} is not answered (the worker is {})",
-                current.unwrap_or_default()
+                "bridge: {extension}: call {call} of its old worker instance {} is not answered (the worker is {})",
+                logged_instance(instance),
+                logged_instance(current.as_deref().unwrap_or_default())
             );
             return;
         }
@@ -1625,7 +1637,8 @@ impl Bridge {
                     ..
                 } => {
                     log::warn!(
-                        "bridge: {extension}: the debugger of {debuggee:?} is not tracked: {why}"
+                        "bridge: {extension}: the debugger of {} is not tracked: {why}",
+                        osmena_core::diagnostics::variant_name(&debuggee)
                     );
                     self.acknowledge(&extension, &instance, call);
                 }
@@ -1713,7 +1726,8 @@ impl Bridge {
                         self.set_debugged(&extension, tab, attach, by);
                     }
                     None => log::warn!(
-                        "bridge: {extension}: {debuggee:?} is no Nautilus tab in the table; its debugger is not tracked"
+                        "bridge: {extension}: {} is no Nautilus tab in the table; its debugger is not tracked",
+                        osmena_core::diagnostics::variant_name(&debuggee)
                     ),
                 }
                 self.acknowledge(&extension, &instance, call);
@@ -1769,14 +1783,18 @@ impl Bridge {
                                         "bridge: table: {:?} is Chromium tab {} at {}",
                                         row.tab,
                                         row.chromium,
-                                        row.url
+                                        crate::logged_address(&row.url)
                                     );
                                 }
                             }
                             Some(targets)
                         }
                         Err(e) => {
-                            log::warn!("bridge: the helper could not list the targets: {e}");
+                            log::warn!("bridge: the helper could not list the targets");
+                            log::info!(
+                                target: crate::PAGE_TEXT_TARGET,
+                                "bridge: the helper could not list the targets: {e}"
+                            );
                             None
                         }
                     }
@@ -1822,13 +1840,16 @@ impl Bridge {
                 }
                 Ok(other) => {
                     log::warn!(
-                        "bridge: the page {key} has no script ({other}); it is closed and opened again later"
+                        "bridge: the page {key} has no script ({}); it is closed and opened again later",
+                        osmena_core::diagnostics::variant_name(&other)
                     );
                     self.close_relay(key);
                 }
                 Err(e) => {
-                    log::warn!(
-                        "bridge: the page {key} did not answer its check ({e}); it is closed"
+                    log::warn!("bridge: the page {key} did not answer its check; it is closed");
+                    log::info!(
+                        target: crate::PAGE_TEXT_TARGET,
+                        "bridge: the page {key} did not answer its check ({e})"
                     );
                     self.close_relay(key);
                 }
@@ -1851,7 +1872,11 @@ impl Bridge {
                 }
                 Err(e) => {
                     log::warn!(
-                        "bridge: {extension}'s worker did not say who it is ({e}); its relay is closed and opened again, and its debuggers are kept"
+                        "bridge: {extension}'s worker did not say who it is; its relay is closed and opened again, and its debuggers are kept"
+                    );
+                    log::info!(
+                        target: crate::PAGE_TEXT_TARGET,
+                        "bridge: {extension}'s worker did not say who it is ({e})"
                     );
                     self.unreached(&extension);
                     self.close_relay(&extension);
@@ -1868,7 +1893,11 @@ impl Bridge {
                     self.decide_ask(&extension, change, Answered::Unanswered);
                 }
                 Err(e) => {
-                    log::info!("bridge: {extension}'s relay did not answer change {change} ({e})");
+                    log::info!("bridge: {extension}'s relay did not answer change {change}");
+                    log::info!(
+                        target: crate::PAGE_TEXT_TARGET,
+                        "bridge: {extension}'s relay did not answer change {change} ({e})"
+                    );
                     self.decide_ask(&extension, change, Answered::Unanswered);
                 }
             },
@@ -1911,13 +1940,21 @@ impl Bridge {
                 // was reloaded or removed): it is closed, and the next turn
                 // opens it again if it is still wanted.
                 Err(e) => {
-                    log::warn!("bridge: the relay of {key} stopped listening: {e}");
+                    log::warn!("bridge: the relay of {key} stopped listening");
+                    log::info!(
+                        target: crate::PAGE_TEXT_TARGET,
+                        "bridge: the relay of {key} stopped listening: {e}"
+                    );
                     self.close_relay(key);
                 }
             },
             Pending::Reply => {
                 if let Err(e) = value {
-                    log::warn!("bridge: an answer to {key} was lost: {e}");
+                    log::warn!("bridge: an answer to {key} was lost");
+                    log::info!(
+                        target: crate::PAGE_TEXT_TARGET,
+                        "bridge: an answer to {key} was lost: {e}"
+                    );
                 }
             }
             Pending::Deliver(delivery) => self.delivered(key, delivery, &value),
@@ -1953,7 +1990,11 @@ impl Bridge {
             },
             Next::Retry => {
                 log::warn!(
-                    "bridge: {extension}: {label} was not acknowledged ({}); trying once more with a fresh relay",
+                    "bridge: {extension}: {label} was not acknowledged; trying once more with a fresh relay"
+                );
+                log::info!(
+                    target: crate::PAGE_TEXT_TARGET,
+                    "bridge: {extension}: {label} answered {}",
                     describe(outcome)
                 );
                 // Closed here, reopened by the next turn (`reopen`): a
@@ -1967,8 +2008,10 @@ impl Bridge {
                 });
             }
             Next::Abandon { reopen } => {
-                log::warn!(
-                    "bridge: {extension}: {label} dropped: {}",
+                log::warn!("bridge: {extension}: {label} dropped");
+                log::info!(
+                    target: crate::PAGE_TEXT_TARGET,
+                    "bridge: {extension}: {label} answered {}",
                     describe(outcome)
                 );
                 if reopen {
@@ -2015,7 +2058,7 @@ impl Bridge {
                 "bridge: table: {:?} is Chromium tab {} at {}",
                 row.tab,
                 row.chromium,
-                row.url
+                crate::logged_address(&row.url)
             );
         }
         log::info!("bridge: table: {} row(s)", inner.table.rows().len());
@@ -2171,6 +2214,28 @@ fn chromium_label(chromium: Option<i64>) -> String {
 }
 
 /// A delivery's outcome as the log shows it.
+/// A worker instance's token as a recorded line prints it. The bridge's
+/// script makes its token of letters and digits; anything else an extension
+/// wrote in its place is not printed.
+fn logged_instance(instance: &str) -> &str {
+    let token = !instance.is_empty()
+        && instance.len() <= 64
+        && instance.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    if token { instance } else { "(not a token)" }
+}
+
+#[cfg(test)]
+mod logged_instance_tests {
+    use super::logged_instance;
+
+    #[test]
+    fn a_script_token_is_printed_and_other_text_is_not() {
+        assert_eq!(logged_instance("k2j3h4g5f6d7abc1"), "k2j3h4g5f6d7abc1");
+        assert_eq!(logged_instance("x y\nsecret"), "(not a token)");
+        assert_eq!(logged_instance(""), "(not a token)");
+    }
+}
+
 fn describe(value: &Result<Value, String>) -> String {
     match value {
         Ok(value) => value.to_string(),

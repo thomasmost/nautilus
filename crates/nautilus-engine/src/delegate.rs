@@ -975,8 +975,9 @@ impl ViewState {
         };
         let Some(opener) = self.opener() else {
             log::debug!(
-                "{} asked for {url} with no tab to open it; ignored",
-                self.label()
+                "{} asked for {} with no tab to open it; ignored",
+                self.label(),
+                crate::logged_url(&url)
             );
             return;
         };
@@ -1237,13 +1238,15 @@ wrap_permission_handler! {
                 let id = delegate.next_media_request.get();
                 let Some(request) = media_request(id, &origin, requested_permissions) else {
                     log::info!(
-                        "refused media request of {origin} (permissions {requested_permissions:#x})"
+                        "refused media request of {} (permissions {requested_permissions:#x})",
+                        crate::logged_address(&origin)
                     );
                     return 0;
                 };
                 delegate.next_media_request.set(id + 1);
                 log::info!(
-                    "media request {id}: {origin} asks for the {}",
+                    "media request {id}: {} asks for the {}",
+                    crate::logged_address(&origin),
                     request.devices()
                 );
                 // Reported before the callback is kept: a panic here returns
@@ -1669,7 +1672,11 @@ wrap_load_handler! {
                     .map(|f| text(f.url()));
                 let main = main_url.is_some();
                 if let Some(url) = &main_url {
-                    log::debug!("tab {}: load started at {url}", self.view.label());
+                    log::debug!(
+                        "tab {}: load started at {}",
+                        self.view.label(),
+                        crate::logged_address(url)
+                    );
                 }
                 if self.view.focused.get()
                     && main
@@ -1972,8 +1979,9 @@ wrap_request_handler! {
                 match blocked {
                     Some(url) => {
                         log::info!(
-                            "tab {}: blocked navigation to {url}{}",
+                            "tab {}: blocked navigation to {}{}",
                             self.view.label(),
+                            crate::logged_url(&url),
                             if is_redirect != 0 { " (a redirect)" } else { "" }
                         );
                         self.view.report(move |tab| EngineEvent::NavigationBlocked {
@@ -2502,13 +2510,16 @@ wrap_download_handler! {
             crate::guard::run("TabDownloadHandler::on_before_download", || {
                 let suggested = suggested_name.map(CefString::to_string).unwrap_or_default();
                 if let Some(item) = download_item {
-                    // What is being saved and why it is a download, for the log.
+                    // The run log names the download's address and type; the
+                    // suggested name is a page's, and goes to stderr only.
                     log::info!(
-                        "download {:?} ({}, {:?}) from {}",
-                        suggested,
-                        CefString::from(&item.mime_type()),
-                        CefString::from(&item.content_disposition()).to_string(),
-                        CefString::from(&item.url())
+                        "download started from {} ({})",
+                        crate::logged_address(&CefString::from(&item.url()).to_string()),
+                        crate::mime_token(&CefString::from(&item.mime_type()).to_string())
+                    );
+                    log::info!(
+                        target: crate::PAGE_TEXT_TARGET,
+                        "download suggested the name {suggested:?}"
                     );
                 }
                 let Some(callback) = callback else {
@@ -2688,7 +2699,9 @@ wrap_download_image_callback! {
                     Some(image) => self.view.push(EngineEvent::ClipboardImage(image)),
                     None => log::warn!(
                         "cannot copy the image at {}",
-                        image_url.map(CefString::to_string).unwrap_or_default()
+                        crate::logged_address(
+                            &image_url.map(CefString::to_string).unwrap_or_default()
+                        )
                     ),
                 }
             })

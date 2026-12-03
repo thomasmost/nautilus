@@ -1412,7 +1412,10 @@ wrap_display_handler! {
                     return;
                 }
                 self.handled.set(true);
-                log::info!("Chromium opened {url} on its own; moving it to a tab");
+                log::info!(
+                    "Chromium opened {} on its own; moving it to a tab",
+                    crate::logged_url(&url)
+                );
                 let owner = self.owner.borrow().clone();
                 if !owner.is_some_and(|owner| owner.request_tab_without_opener(url)) {
                     log::warn!("no window to show it in");
