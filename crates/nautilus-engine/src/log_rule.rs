@@ -621,6 +621,27 @@ mod tests {
         }
     }
 
+    /// The name `ALLOWED` knows a source file by: the crate, `src`, and the
+    /// file's path under it with `/` between its parts on every system (a
+    /// path's own display has `\` on Windows, which no entry would match).
+    fn label_of(crate_name: &str, under_src: &std::path::Path) -> String {
+        let parts: Vec<String> = under_src
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        format!("{crate_name}/src/{}", parts.join("/"))
+    }
+
+    #[test]
+    fn a_source_file_is_named_with_forward_slashes_on_every_system() {
+        let nested: std::path::PathBuf = ["bridge", "hub.rs"].iter().collect();
+        assert_eq!(label_of("x", &nested), "x/src/bridge/hub.rs");
+        assert_eq!(
+            label_of("x", std::path::Path::new("host.rs")),
+            "x/src/host.rs"
+        );
+    }
+
     /// The sources of the engine and of the binary: every log invocation
     /// that is not under `PAGE_TEXT_TARGET` prints no address, and no page
     /// value with `{:?}`, unless it is in `ALLOWED`.
@@ -642,11 +663,9 @@ mod tests {
                 if file.file_name() == Some(std::ffi::OsStr::new("log_rule.rs")) {
                     continue;
                 }
-                let label = format!(
-                    "{crate_name}/src/{}",
-                    file.strip_prefix(&dir)
-                        .expect("under the source directory")
-                        .display()
+                let label = label_of(
+                    crate_name,
+                    file.strip_prefix(&dir).expect("under the source directory"),
                 );
                 let source = std::fs::read_to_string(&file).expect("a source file");
                 files_read += 1;
