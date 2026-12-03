@@ -1296,7 +1296,7 @@ the page-text target below warn.
 - The state dropped at a real renderer's end, and the media callbacks cancelled
   at a view's close, in a real run.
 - The other scripted runs: `ci/side-panel/panel.sh groups` and `behavior`,
-  `phase5.py`, `run.sh spike`, `reload`, `zombie`, `stop`, `idle` and `broken`.
+  `run.sh spike`, `reload`, `zombie`, `stop`, `idle` and `broken`.
 - The lock file's consistency: `cargo metadata --locked` outside the local
   patch table was not run, for the pin move at `06fba4f` or the one at
   `5c624aa`; this repository's CI, on a push, is the first check.
