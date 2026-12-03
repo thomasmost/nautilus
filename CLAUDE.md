@@ -171,7 +171,10 @@ Ninja on `PATH`:
 - **`run_subprocess` first.** Chromium starts its renderer, GPU, and
   utility processes by running the executable again with `--type=...`.
   `main` calls `osmena_shell::diagnostics::watch_if_asked()` first (the
-  exit watcher's entry, which loads nothing of Chromium's), then
+  exit watcher's entry, which calls nothing of Chromium's; on macOS it runs
+  before `load_framework`, which `run_subprocess` makes its first call, and on
+  Windows the executable's import of Chromium's library is resolved by the
+  loader before `main`, so the watcher's process has the library mapped), then
   `nautilus_engine::run_subprocess()` before anything else (before clap,
   logging, or windows), and exits with the code of whichever returns
   `Some`. The browser's logger is built after both and handed to
@@ -210,9 +213,14 @@ Ninja on `PATH`:
   (`files_over`, `files_seen`), the context menu's point (`MenuPoint`, with
   its time), the popup pause (`popup_pause::standing`), the host's
   `button_flags` (per window host, not per view), and an unanswered renderer
-  (`ViewState::unresponsive_since`). Each fact carries its age and, past what
-  justifies it (`DRAG_STALE`, `FILES_QUIET`, `MENU_STALE`, `PUMP_QUIET` in
-  `facts.rs`), a concern. `TabHost::reset_input` lets go of the buttons
+  (`ViewState::unresponsive_since`). The drag, the hovering files, the menu
+  point and an unanswered renderer carry their age, and past what justifies
+  it (`DRAG_STALE`, `FILES_QUIET`, `MENU_STALE` in `facts.rs`; for an
+  unanswered renderer, its being unanswered) a concern. The popup pause is a
+  concern when no popup widget is open to resume it (it has no owner), with no
+  age; `button_flags` is named, as the buttons the host believes down, with
+  neither age nor concern (`PUMP_QUIET` concerns the engine's pump, not a
+  view). `TabHost::reset_input` lets go of the buttons
   believed down, every pause (`popup_pause::release_all`), the menu point, the
   hovering files, a drag ended with no operation (`end_drag`) and the capture
   lost; it does not touch media requests or the unresponsive callback.
@@ -917,6 +925,8 @@ holds). This repository's side is seven commits on `main`, `5c624aa` to
 - `9ca318d` `engine.rs`: the `Spinning` guard, in `Engine::spin` and
   `Shared::context_at`, so a panic that unwinds out of a spin no longer
   leaves the process's flag set; `PumpScheduler::last_spin` (always on).
+  `Engine::drain_events` reports the contained errors (`guard::take_errors`)
+  to the status area.
 - `21b9b1c` `crates/nautilus-engine/src/facts.rs` (new, pure, and `lib.rs`):
   what a view and the engine report, with ages and concerns.
 - `332f9cc` `delegate.rs`: `ViewState::renderer_ended` (from
@@ -927,8 +937,7 @@ holds). This repository's side is seven commits on `main`, `5c624aa` to
   implemented. `host.rs`: `TabHost::diagnose`, `reset_input`,
   `end_unresponsive`, `reading`. `DragSession` and `MenuPoint` carry their
   times (`delegate.rs`); `input.rs` `buttons_down`; `popup_pause.rs`
-  `standing` and `release_all`; `engine.rs` `Engine::diagnose` and
-  `drain_events` (the contained errors reach the status area there).
+  `standing` and `release_all`; `engine.rs` `Engine::diagnose`.
 - `bd9960f` `ci/diagnostics/run.py` and `run.sh` (new): the five launches
   and `--self-test`; `.gitignore` ignores `ci/diagnostics/out/`.
 

@@ -25,8 +25,12 @@ fn main() -> ExitCode {
     // Started as the exit watcher (`--diagnostics-watcher <run log>`),
     // this process only waits for the browser to end and writes its
     // post-mortem. That comes before everything: before Chromium's
-    // helper dispatch, and before any library of Chromium's is loaded.
-    // Making the call is also what lets the shell start a watcher.
+    // helper dispatch, and before any call into Chromium. On macOS no
+    // Chromium framework is loaded by then (`load_framework` in the
+    // engine runs in `run_subprocess`, after this); on Windows the
+    // library is a load-time import, which the loader resolves before
+    // `main`, so the watcher's process has it mapped but calls none of
+    // it. Making the call is also what lets the shell start a watcher.
     if let Some(code) = osmena_shell::diagnostics::watch_if_asked() {
         std::process::exit(code);
     }
