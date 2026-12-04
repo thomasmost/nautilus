@@ -6,7 +6,7 @@ pages; the model, the egui chrome, and the winit application come from
 with Paladin (Servo). This repository holds only what is Chromium's: the
 engine crate and the binary that brands it.
 
-_Last updated: 2026-12-04 (the memory run's `sleep` mode, `ci/memory/run.sh [live] [released] [minimised] [sleep]`, which puts tabs to sleep and checks the page script where it runs, and the tab sleeping figures in its README paragraph; before that, 2026-12-04, the memory run's `released` mode and its cycle of next-tab switches, `ci/memory/run.sh [live] [released] [minimised]`, the minimised window after the cycle, and its paragraph in the README; before that, 2026-12-04, the memory run's minimised window, `ci/memory/run.sh [live] [minimised]`, and its paragraph in the README; before that, 2026-12-04, the memory run's repaint tally of the idle minute, `ci/memory/run.sh`, and its paragraph after the baseline in the README; before that, 2026-12-04, the memory run, `ci/memory/run.sh`, and its baseline in the README; before that, 2026-12-03, diagnostics, released as build 109: the hand checks not yet performed; what a recorded log line prints is held by the helpers and by `log_rule.rs`, see the convention "What a page wrote is never recorded"; every `wrap_*!` handler method runs under `guard.rs`, held by a test that reads the sources (`guard::source_rule`); `main` calls `osmena_shell::diagnostics::watch_if_asked` first and hands its logger to `install_logger`; `TabHost::diagnose`, `reset_input`, `end_unresponsive` and `Engine::diagnose` over `facts.rs`; `ViewState::renderer_ended`; the `Spinning` guard; `ci/diagnostics/run.sh`; see the conventions "A handler runs under the guard" and "What a view holds is said, aged and dropped", and the status section of 2026-12-03; before that, 2026-12-01, files dragged in from another application are dropped on the page: `EngineInput::FilesHovered`, `FilesLeft`, `FilesDropped` in `host.rs`, see the convention "Drags are carried out within the view"; before that, 2026-11-29, a key the page left alone is told to the shell, `EngineEvent::KeyUnhandled` from `delegate::unhandled_key` with `input::SentKeys`, `INFO.unhandled_keys`, so osmena gives a page a shortcut's key before the browser; see the convention "A key the page left alone is reported" and the status section of 2026-11-29, a page's shortcuts first; before that, the same day, a worker's debugger reports wait for its sessions hello, and a tab is not forgotten by a hello whose probe can predate its attach, `debugger::Debuggers::judge`, see the status section of 2026-11-29, the debugger's order; before that, 2026-11-28, the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, the macOS menu bar's editing commands reach a view that has the keyboard as the keys they stand for, so the page's own handler runs first: `host::page_command`, `input::key_for_command`, the test control's `page_command` and `view_focus`, and `ci/edit-keys/check.py`, see the status section of 2026-11-28, the editing keys; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
+_Last updated: 2026-12-04 (tab sleeping: osmena asks whether a tab behind another may sleep, and `TabHost::ask_sleep` answers from `sleep.rs` (`first_refusal` over what the engine knows, `page_verdict` over the page's answer) and the page script `sleep_check.js`, the question kept on `DelegateState` and settled in `Engine::spin`, `chrome.tabs.discard` as `ExtensionRequest::DiscardTab`; the frame release, a view hidden for 30 s letting its frame go (`ViewState::release_frame`, `popup_pause::release_hidden_frames`) unless it is the active tab of a covered window; `ci/memory/run.sh` measuring both; see the conventions "Whether a tab may sleep is two pure decisions and one question to the page" and "A hidden view's pixels are let go after 30 seconds" and the status section of 2026-12-04, tab sleeping, frame release, redraw cost; before that, 2026-12-04, the memory run's `sleep` mode, `ci/memory/run.sh [live] [released] [minimised] [sleep]`, which puts tabs to sleep and checks the page script where it runs, and the tab sleeping figures in its README paragraph; before that, 2026-12-04, the memory run's `released` mode and its cycle of next-tab switches, `ci/memory/run.sh [live] [released] [minimised]`, the minimised window after the cycle, and its paragraph in the README; before that, 2026-12-04, the memory run's minimised window, `ci/memory/run.sh [live] [minimised]`, and its paragraph in the README; before that, 2026-12-04, the memory run's repaint tally of the idle minute, `ci/memory/run.sh`, and its paragraph after the baseline in the README; before that, 2026-12-04, the memory run, `ci/memory/run.sh`, and its baseline in the README; before that, 2026-12-03, diagnostics, released as build 109: the hand checks not yet performed; what a recorded log line prints is held by the helpers and by `log_rule.rs`, see the convention "What a page wrote is never recorded"; every `wrap_*!` handler method runs under `guard.rs`, held by a test that reads the sources (`guard::source_rule`); `main` calls `osmena_shell::diagnostics::watch_if_asked` first and hands its logger to `install_logger`; `TabHost::diagnose`, `reset_input`, `end_unresponsive` and `Engine::diagnose` over `facts.rs`; `ViewState::renderer_ended`; the `Spinning` guard; `ci/diagnostics/run.sh`; see the conventions "A handler runs under the guard" and "What a view holds is said, aged and dropped", and the status section of 2026-12-03; before that, 2026-12-01, files dragged in from another application are dropped on the page: `EngineInput::FilesHovered`, `FilesLeft`, `FilesDropped` in `host.rs`, see the convention "Drags are carried out within the view"; before that, 2026-11-29, a key the page left alone is told to the shell, `EngineEvent::KeyUnhandled` from `delegate::unhandled_key` with `input::SentKeys`, `INFO.unhandled_keys`, so osmena gives a page a shortcut's key before the browser; see the convention "A key the page left alone is reported" and the status section of 2026-11-29, a page's shortcuts first; before that, the same day, a worker's debugger reports wait for its sessions hello, and a tab is not forgotten by a hello whose probe can predate its attach, `debugger::Debuggers::judge`, see the status section of 2026-11-29, the debugger's order; before that, 2026-11-28, the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, the macOS menu bar's editing commands reach a view that has the keyboard as the keys they stand for, so the page's own handler runs first: `host::page_command`, `input::key_for_command`, the test control's `page_command` and `view_focus`, and `ci/edit-keys/check.py`, see the status section of 2026-11-28, the editing keys; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
 camera is answered through osmena's dialog; popups are browsers
 Chromium creates, so `window.open` keeps its opener; before that blocked sites over Chromium's before-browse
 hook (osmena's list and block page); before that osmena's restored tabs warmed one by one
@@ -46,7 +46,11 @@ to the shell as a `PagePaint::Frame`, and the shell uploads it to a texture
 under the toolbar. `<select>` popups arrive as a second paint element and
 are composed into the frame; while one is open every other tab's view
 is paused (`popup_pause.rs`, C15). A view told it is hidden is shown
-again only through `delegate::show_view` (C16). The chrome's GL
+again only through `delegate::show_view` (C16). A view hidden for 30 s
+lets its frame go (`ViewState::release_frame`, swept from `Engine::spin`
+by `popup_pause::release_hidden_frames`) unless it is the active tab of
+a covered or minimised window, and paints in full when shown again;
+the shell lets its texture go on the same schedule. The chrome's GL
 context is osmena's glutin
 surface (the `glutin` feature of `osmena-engine`).
 
@@ -88,6 +92,10 @@ Ninja on `PATH`:
   reports; `python3 -I ci/diagnostics/run.py --self-test` checks the
   judging on sample text, with no launch and no bundle. Run it after any
   change to a CEF handler, to `guard.rs`, or to the osmena revision.
+  For a change of the osmena revision, run these, each judged by its
+  exit status: `ci/diagnostics/run.sh`, `python3 -I ci/edit-keys/check.py`,
+  `ci/side-panel/run.sh pump`, `HOLD=5 ci/side-panel/panel.sh panel`,
+  `python3 ci/side-panel/phase5.py`, `ci/memory/run.sh`.
 - `ci/memory/run.sh [live] [released] [minimised] [sleep]` (macOS, the
   `test-hooks` bundle; exit 0 good, 1 a check failed, 2 the run could
   not be made): footprints by process kind, the browser's idle CPU and
@@ -286,6 +294,86 @@ Ninja on `PATH`:
   hidden pages) is told it is hidden when it is made and stays so:
   showing, it would count against the tabs' surfaces and against a
   popup widget's painting (C15).
+- **Whether a tab may sleep is two pure decisions and one question to
+  the page.** `sleep.rs` has them: `first_refusal` over a
+  `SleepReading` (what the engine already knows, in this order: a view
+  that is no tab, has no browser or is closing is `Busy`; the
+  developer tools open are `DevTools`; `ViewState::debugged` is
+  `Debugger`; a drag, a pending media request or an unresponsive page
+  is `Busy`; a popup the tab opened still open is `Popup`; a download
+  it started still going or paused is `Download`) and `page_verdict`
+  over the DevTools result of `sleep_check.js`, which
+  `TabHost::ask_sleep` evaluates in the page through
+  `devtools::evaluate` when nothing in the reading refuses. A document
+  in the PDF viewer is `NotAPage` whatever else it says; anything but
+  three booleans (`document`, `audio`, `edits`), or a result with
+  `exceptionDetails`, is `NoAnswer`. The script is a file of its own:
+  one walk through the document and every open shadow root finds the
+  fields and the media; a focused text field holding text is an edit;
+  a control's default is compared as the browser cleans it (on a
+  detached input, at most 500 a question); a single select is judged
+  against the option it starts with. What it does not see is in its
+  head comment and the README's Known limitations. It is checked where
+  it runs, in real pages, by `ci/memory/run.sh sleep`; no test asserts
+  on its text. The question in flight lives on the profile's
+  `DelegateState`: `begin_sleep_ask` records it before the call (CEF
+  can answer inside it), `fail_sleep_ask` ends one that was not sent,
+  `renumber_sleep_ask` moves one CEF sent under another id (two
+  questions that collide on one number both end `NoAnswer`, and any
+  answer under it is dropped), and `forget_sleep_asks`, from
+  `close_tab`, drops a closed tab's. The observer (`SleepObserver`)
+  only notes a result (`sleep_answered`); `Engine::spin` settles
+  (`settle_sleeps`) and schedules the pump while `sleeps_pending`, so
+  a page that has not answered after `sleep::SLEEP_WAIT` is `NoAnswer`
+  in time. Every ask is answered exactly once with
+  `EngineEvent::SleepAnswer` (`end_sleep_ask`), except for a tab that
+  is closed meanwhile. An observer's registration is dropped at the
+  next settle (`sleep_spent`), never inside its own callback. The
+  message id comes from `ExtensionManager::devtools_id`: in the real
+  half the hub's counter, which the screenshots use
+  (`Hub::next_devtools_id`), since a tab's browser carries the
+  bridge's probe and the screenshots too and CEF replaces an id below
+  the browser's next one; in the stub, with no bridge, a counter of
+  its own (never compiled or tested here). Using DevTools this way
+  neither opens the developer tools nor sets `debugged`. Who opened a
+  view is `ViewState::opened_by`, set by `popup_of` for every view
+  `on_before_popup` makes a tab, by script or by a link with a target;
+  it keeps the opener awake while the view is open
+  (`is_open_popup_of`, `popup_pause::open_popups_of`), because
+  `OnBeforePopup` does not say whether the new page kept its
+  `window.opener`. Which tab a download belongs to is
+  `DelegateState::note_download`, called before the early return of
+  `on_download_updated`. Neither is an input hold, so neither joins
+  `diagnose` or `reset_input`. `chrome.tabs.discard` is
+  `ExtensionRequest::DiscardTab` (`router.rs`, `Then::Undefined`;
+  `Answer(Null)` for a deferred tab or no id; an unknown id rejects):
+  the model's rules and this answer, never Chromium's own discard
+  (C11). Tests: `sleep.rs`, the sleep tests of `delegate.rs`,
+  `router.rs`'s two discard tests.
+- **A hidden view's pixels are let go after 30 seconds.**
+  `ViewState::note_hidden` and `note_shown` are the only places that
+  change `hidden` once a view is made, outside tests, and they keep
+  the time (`hidden_since`); `note_covered` is `note_hidden` with
+  `covered` set. `ViewState::release_frame(now)` empties the frame
+  (`Frame::release`) of a view hidden for `FRAME_RELEASE_AFTER` that
+  no debugger keeps painting, that is not paused for a popup widget,
+  that holds no drag, and that is not the active tab of a covered or
+  minimised window (`ViewState::covered`, set by
+  `TabHost::set_covered` through `note_covered` and cleared by a plain
+  hide and by a show: such a tab keeps its frame, even one already
+  hidden behind another, by the owner's decision of 2026-12-04).
+  `popup_pause::release_hidden_frames`, called from `Engine::spin`,
+  looks at every view of the process at most once a second
+  (`sweep_due`) and logs `hidden views' frames released: <n>` at
+  debug. Nothing is told to the shell: `paint_page` hands nothing for
+  an empty frame, and `show_view` invalidates, so the page paints in
+  full when shown; a paint that arrives after the release fills the
+  frame again, and the next sweep lets it go. The shell lets its
+  texture go on the same schedule (osmena's
+  `page::TEXTURE_RELEASE_AFTER`). Tests: `frame.rs`
+  (`a_released_frame_is_empty_and_the_next_paint_is_all_of_it`),
+  `popup_pause.rs` (`the_sweep_is_due_once_a_second_and_not_before`),
+  the release tests of `delegate.rs`.
 - **One `Runtime` per process, an `Engine` per open profile, after
   `run_subprocess`.** CEF is process-global and starts once: `main`
   builds a `nautilus_engine::Runtime` and hands osmena a start closure
@@ -1014,6 +1102,195 @@ A task is complete only when:
   issues Nautilus depends on and the features each one blocks. Add an entry
   when a bug or feature turns out to be upstream; re-check every `C` entry
   on a CEF bump.
+
+## Status and handoff (2026-12-04, tab sleeping, frame release, redraw cost)
+
+The owner's report: a review of the memory of the owner's browser on
+2026-12-03 found 76 tabs, 21 of them live, holding 9.4 GB of footprint;
+about 37 MB of pixels for every hidden live tab in the browser process; and
+the main thread redrawing while nothing changed. Three pieces of work were
+chosen: tab sleeping, the release of hidden tabs' pixels, and the redraw
+cost, the last two of which are mostly osmena's (its status section of the
+same date). This repository's commits are the 30 from `29ee398` to
+`d56894d`, after `45a4eba`, and this one; each phase was reviewed to zero
+issues.
+
+What changed, by file (the conventions "Whether a tab may sleep is two pure
+decisions and one question to the page" and "A hidden view's pixels are let
+go after 30 seconds" say how it hangs together; the CHANGELOG has the
+entries):
+
+- Tab sleeping (`9511376`, `7af39b5`, and the review's `d8bd2b7`, `e5722f1`
+  and `414e976`):
+  - `crates/nautilus-engine/src/sleep.rs` (new): `SleepReading`,
+    `first_refusal`, `page_verdict`, `SLEEP_WAIT`, `spent`, `SCRIPT`.
+  - `sleep_check.js` (new): the page script.
+  - `delegate.rs`: the question in flight on `DelegateState`
+    (`begin_sleep_ask`, `renumber_sleep_ask`, `fail_sleep_ask`,
+    `forget_sleep_asks`, `sleep_answered`, `sleeps_pending`,
+    `settle_sleeps`, `end_sleep_ask`, `sleep_spent`), `SleepObserver`,
+    `note_download` and `downloads_of`, `ViewState::opened_by` and
+    `is_open_popup_of`.
+  - `host.rs`: `TabHost::ask_sleep`, `sleep_reading`, `forget_sleep_asks`
+    called from `close_tab`.
+  - `popup_pause.rs`: `open_popups_of`. `engine.rs`: `Engine::spin` settles
+    the questions and schedules the pump while one is pending. `lib.rs`:
+    `mod sleep`. `guard.rs`: the source rule's floor is 118 handler methods
+    (`SleepObserver`'s is the new one).
+  - `extensions.rs`: `ExtensionManager::devtools_id`, the hub's counter in
+    the real half and a counter of its own in the stub; `bridge/hub.rs`:
+    `Hub::next_devtools_id`; `bridge/router.rs`: the `discard` arm and its
+    two tests; `docs/bridge-protocol.md`: the `discard` row;
+    `ci/side-panel/ext/phase5.js`: a comment on its discard check. Nothing
+    under `bridge/js/` changed, nor the strip's publishing.
+- The frame release (`77425c2`, `8a5da2b`, `626968b`):
+  - `delegate.rs`: `FRAME_RELEASE_AFTER`, `ViewState::hidden_since`,
+    `covered`, `note_hidden`, `note_covered`, `note_shown`, `release_frame`.
+  - `host.rs`: `show`, `hide` and `TabHost::set_covered` through them.
+    `frame.rs`: `Frame::release`. `popup_pause.rs`: `release_hidden_frames`,
+    `sweep_due`. `engine.rs`: the sweep in `Engine::spin`.
+- The measurement: `ci/memory/run.sh` and `run.py` (new, from `29ee398` on,
+  with its `released`, `minimised` and `sleep` modes and `--self-test`), its
+  pages under `ci/memory/pages/` (new), `.gitignore` (`ci/memory/out/`), and
+  the README's entry for it.
+- The pins: `8c5d108` moves them to osmena `d8530b3`, `Cargo.toml`'s four
+  `rev`s and `Cargo.lock`'s five osmena `source` lines, edited by hand as at
+  the earlier bumps: with the local `[patch]` table every cargo command
+  drops those lines, so the lock is restored with
+  `git checkout -- Cargo.lock` before a commit. No build outside the patch
+  table was made, so CI will be the first.
+- The documents: `README.md` (the `ci/memory/run.sh` entry with every
+  record, checklist items 30 to 36, the Known limitations "Tab sleeping" and
+  "A hidden tab's pixels"), `docs/upstream-issues.md` (C22), `CHANGELOG.md`,
+  this file.
+
+**Verified** (2026-12-04, at `d56894d`, built against the local osmena
+checkout at `d8530b3` through the patch table, on the Mac: Apple silicon,
+macOS 15.5, CEF 156 at `~/.local/share/cef-156`):
+
+- `cargo fmt --all --check`: exit 0, no output.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0, and with
+  `--all-features`: exit 0; no warning.
+- `cargo build --workspace`: exit 0, no warning.
+- `cargo test --workspace`: nautilus-engine 501 passed, xtask 3 passed, the
+  two binaries and the doc-tests none; no failure, none ignored. With
+  `--all-features`: nautilus-engine 515 passed, xtask 3 passed; no failure,
+  none ignored.
+- `node ci/side-panel/bridge_check.mjs`: exit 0, `bridge scripts: ok`.
+- `cargo xtask icons`: exit 0, and `git status -s assets/icons` printed
+  nothing.
+- osmena's gate at `d8530b3` the same day was clean (its handoff of this
+  date has its counts), and osmena's CI run 47431497816 is green at that
+  commit on macos-15 and windows-2025.
+
+**Run** (the same day, one at a time, on the bundle built with
+`cargo xtask bundle-mac --features test-hooks`, exit 0; checks are the lines
+beginning `PASS` or `FAIL`):
+
+- `ci/memory/run.sh` (all four modes): exit 0, `RESULT PASS`, 51 passed,
+  none failed.
+- `ci/diagnostics/run.sh`: exit 0, `RESULT PASS`, 91 passed, none failed.
+- `python3 -I ci/edit-keys/check.py`: exit 0, `RESULT PASS`, 31 passed, none
+  failed.
+- `ci/side-panel/run.sh pump`: exit 0, 7 passed, none failed,
+  `RESULT run passed`.
+- `HOLD=5 ci/side-panel/panel.sh panel`: exit 0, 173 passed, none failed,
+  `ALL PASSED`; with the note
+  `Chromium's 'Failed to create API on Chrome object' is in the log 3 time(s)`
+  (see **Known and left**).
+- `python3 ci/side-panel/phase5.py`: the first run exited 1, with 73 passed
+  and 3 failed; its one rerun exited 0 with 76 passed (see **Known and
+  left**).
+- Earlier the same day, on the trees of the review's fixes (their outputs
+  kept, read by their `RESULT` lines): `ci/memory/run.sh sleep` with the old
+  script against the new pages of `e5722f1` and `de0cf7b` gave
+  `RESULT FAIL (6)`, 19 passed and 6 failed (`untouched.html` kept awake,
+  `react.html` and `shadow.html` put to sleep, the renderers falling by
+  eight for seven sleepers), which shows the pages' checks can fail; with
+  the new script, `RESULT PASS` and 25 passed in each of four runs; after
+  `414e976`, `RESULT PASS` and 25 passed once more, and
+  `ci/diagnostics/run.sh` `RESULT PASS` with 91 passed.
+
+The measurement's figures: the README's `ci/memory/run.sh` entry has every
+record (the baseline, the redraw changes, the minimised window, the frame
+release, tab sleeping). The final run's, from the run above:
+
+- `live`, 8 tabs, 7 hidden all along: 858.0 MB of footprint 15 s after the
+  start and 828.0 MB 40 s later; the browser process idle at 0.43 s of CPU
+  over 58 s (0.7% of a core); no frame drawn in the idle minute.
+- `released`, 8 tabs each shown once: the browser process 353.0 MB, then
+  188.0 MB 36 s after the last switch; 7 frames released by the engine and 7
+  textures let go by the window, one per hidden tab.
+- `minimised`: 0.43 s of CPU over 60 s (0.7%); covered at 36,179 ms and
+  uncovered at 129,683 ms, with no tally line between.
+- `sleep`, 13 tabs: 7 put to sleep at about 20 s; the page playing sound,
+  the three with unsaved form edits and the PDF stayed awake at every ask,
+  each with its reason. The whole browser fell from 1121.0 MB to 790.0 MB;
+  the renderers from 606.0 MB in 16 processes to 339.0 MB in 9, 38.1 MB a
+  sleeper.
+
+**Not verified**:
+
+- Anything by hand: the checklist at the end of this section.
+- A download surviving its tab; a popup keeping its opener awake in the real
+  browser; open DevTools keeping a tab awake; an extension's debugger
+  keeping one awake; whether a hidden tab's renderer always answers within
+  two seconds on a loaded machine.
+- A real extension calling `tabs.discard`; whether an extension sees
+  `tabs.onReplaced` for a slept and woken tab before
+  `onUpdated {discarded: true}` (no run looked); a slept tab's id as
+  extensions see it.
+- The renumber arm in a real run: nobody saw the `CEF replaced message id`
+  warning.
+- The stub half of `devtools_id`: no build off macOS and Windows was made.
+- Sleep after the real minutes: `OSMENA_TEST_TAB_SLEEP_SECS` is the only way
+  sleep was ever triggered; no run waited the time set in Settings.
+- Windows: nothing was run there.
+
+**Known and left** (the README's Known limitations, "Tab sleeping" and "A
+hidden tab's pixels", have the rest):
+
+- `phase5.py`'s first run failed three checks of an extension page shown as
+  a tab: "AC3.1 a page's current window is the one showing it", "a page's
+  browser.tabs, windows and tabGroups are chrome's, and
+  browser.tabs.getCurrent is the bridge's" and "sender.tab carries the
+  strip's fields", the last with `index` and `windowId` -1. The rerun passed
+  them. The earlier status sections of this file record the same page checks
+  failing in some runs. This work changed nothing under `bridge/js/` and
+  nothing of the strip's publishing
+  (`git diff --stat 45a4eba HEAD -- crates/nautilus-engine/src/bridge` names
+  `hub.rs`'s id counter and `router.rs`'s `discard` arm only). The cause was
+  not looked into: an intermittent failure seen again, not a pass.
+- The panel run's note, Chromium's "Failed to create API on Chrome object"
+  three times in the log, was seen; nobody checked whether it is new.
+- Chrome's other exemptions (notifications, Picture-in-Picture, serial and
+  the like) are not modelled; the engine is told of the microphone and the
+  camera only.
+- A download whose tab closed stays counted for that dead tab id until it
+  ends.
+- `chrome.tabs.discard` resolves `undefined`, not the tab.
+- Each question costs one walk of every element of the page and at most 500
+  detached inputs.
+- `ci/memory/run.py` has lines past 80 columns: 48 non-comment lines over
+  100, and 25 comment lines over 80, the longest 98; only two of its
+  docstrings were filled to 80 (`d56894d`).
+- Positions: osmena `main` was pushed once, at `d8530b3`, on the owner's
+  word (2026-12-04; CI run 47431497816 green on macos-15 and windows-2025);
+  its documents commit after it, `092cf66`, is not pushed and not pinned.
+  The pins here moved to `d8530b3` in `8c5d108`. Nothing of this repository
+  is pushed: `git log --oneline origin/main..HEAD` gives 36 commits with
+  this one. A push is a release (the next build number) and the owner's
+  decision.
+
+The hand checklist, the README's items 30 to 36; none has been performed:
+
+30. A tab left behind goes to sleep and wakes.
+31. A playing video stays awake.
+32. A half-filled form stays awake.
+33. A tab with DevTools stays awake.
+34. A tab on a call stays awake.
+35. A covered window stops drawing and comes back.
+36. A tab hidden for a minute repaints, and an idle browser is idle.
 
 ## Status and handoff (2026-12-03, diagnostics)
 

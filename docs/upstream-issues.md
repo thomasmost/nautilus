@@ -399,6 +399,33 @@ browser goes on running. `NAUTILUS_CHROMIUM_SWITCHES` cannot do this: it
 only adds names to a list switch and cannot take ours out of
 `disable-blink-features`.
 
+### C22: no way to give a new browser another browser's navigation entries
+
+CEF can read a browser's navigation entries and cannot set them.
+`CefBrowserHost::GetNavigationEntries` hands a snapshot of them to a
+`CefNavigationEntryVisitor` (all of them, or the current one only), and
+`GetVisibleNavigationEntry` returns the current one;
+`CefNavigationEntry` has getters only (`GetURL`, `GetTitle`,
+`HasPostData` and the rest). Nothing in the headers creates a browser
+with a list of entries or adds an entry to one:
+`CefBrowserHost::CreateBrowser` takes a URL, the browser settings, extra
+information and a request context, and `CefBrowserSettings` has no field
+for entries, so a browser starts with the one entry of the URL it is
+created on. The `cef` crate's bindings say the same
+(`ImplBrowserHost::navigation_entries` and `visible_navigation_entry`,
+and no setter). Seen with CEF 156 (2026-12-04), from the headers
+(`cef_browser.h`, `cef_navigation_entry.h`, `internal/cef_types.h`) and
+the bindings of `cef` 156.7.0+156.0.31 for macOS arm64; nothing was run.
+No upstream issue was looked for. **Blocks:** restoring a slept tab's
+Back and Forward history (and a restored session's): a tab that was put
+to sleep and woken has only the page it reloads. **Workaround:** none;
+the loss is stated in the README's limitations, in the "Memory saved"
+chip's popup ("Its Back history and anything typed in it were not
+kept.") and in the note under the settings window's "Tab sleep" row ("It
+reloads when shown and loses its Back history."). Re-check on a CEF bump
+by looking for a call on `CefBrowserHost`, or a field of
+`CefBrowserSettings`, that gives a browser its entries.
+
 ## egui and winit
 
 ### E1: IME is enabled only for egui's own text fields

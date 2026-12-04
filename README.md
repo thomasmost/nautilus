@@ -694,13 +694,33 @@ under `<dir>` instead, for a second Nautilus beside the first.
   page; that the tab on show is never asked about; that every page
   answered; and that the renderer processes fell by exactly one per
   sleeper. This is where the page script (`sleep_check.js`) is checked:
-  in the pages it runs in. **The tab sleeping record.** 2026-12-04,
-  osmena `d8530b3`. The whole browser's footprint was 1139.0 MB at 15 s
-  and 790.0 MB at 47 s, a fall of 349.0 MB, which includes the GPU
-  process settling (244.0 MB -> 165.0 MB). The renderers' footprint, the
-  change the sleeps explain, went from 610.0 MB in 16 processes to 339.0
-  MB in 9, a fall of 271.0 MB; that fall divided by the seven sleepers
-  is 38.7 MB a tab. Not in CI.
+  in the pages it runs in. `--self-test` also runs the judging of the
+  `released`, `minimised` and `sleep` runs on sample text. **The tab
+  sleeping record.** 2026-12-04, osmena `d8530b3`. The whole browser's
+  footprint was 1139.0 MB at 15 s and 790.0 MB at 47 s, a fall of 349.0
+  MB, which includes the GPU process settling (244.0 MB -> 165.0 MB).
+  The renderers' footprint, the change the sleeps explain, went from
+  610.0 MB in 16 processes to 339.0 MB in 9, a fall of 271.0 MB; that
+  fall divided by the seven sleepers is 38.7 MB a tab. **The final
+  run.** 2026-12-04, osmena `d8530b3`, nautilus `d56894d`: all four
+  modes in one `ci/memory/run.sh`, exit 0, RESULT PASS, 51 checks.
+  `live`: total 858.0 MB at 15 s and 828.0 MB 40 s later, browser 181.0
+  MB and 183.0 MB, GPU 178.0 MB and 175.0 MB; idle CPU, browser process,
+  0.43 s over 58 s (0.7% of a core), and no frame drawn in the idle
+  minute. `released`: browser 353.0 MB -> 188.0 MB, with 8 switches, 7
+  frames and 7 textures let go. `minimised`: idle CPU 0.43 s over 60 s
+  (0.7%); the window said it was covered at 36179 ms and uncovered at
+  129683 ms, and no tally line came while covered. `sleep`: the whole
+  browser 1121.0 MB -> 790.0 MB, a fall of 331.0 MB (GPU 232.0 MB ->
+  154.0 MB); the renderers 606.0 MB in 16 processes -> 339.0 MB in 9, a
+  fall of 267.0 MB, 38.1 MB a tab over the seven sleepers. These are
+  this run's figures; the tab sleeping record above is an earlier run's
+  and stands as it was measured. This is one run of each mode. Both idle
+  CPU readings (0.7%) are 0.1 points under the Baseline's lower sample
+  (0.8%) and 2.1 points under its higher one (2.8%), about the 2.0
+  points by which the Baseline's own two samples differ; by the
+  Baseline's noise rule of about 2 points, no improvement in idle CPU is
+  claimed from them. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -1083,7 +1103,57 @@ engine glue. Each item must pass.
     post-mortem is written, and the panel lists the first among its
     incidents.
 
-Items 27 to 29 have not yet been run by hand.
+30. **A tab left behind goes to sleep and wakes.** Set "Tab sleep" to 5
+    minutes in Settings (the default is 15), which makes this item and
+    items 31 to 34 quick to try. Open an article in a second tab, scroll
+    down, switch to the first tab and leave the browser alone for six
+    minutes. The second tab is drawn faint, with its title and icon.
+    Click it: the page loads again from its top, a "Memory saved" chip
+    stands just right of the star, and Back is greyed out. Click the
+    chip: its popup says "This tab was put to sleep in the background,
+    and has been reloaded. The time set in Settings is 5 minutes.", says
+    that its Back history and anything typed in it were not kept, and
+    its "Tab sleep settings…" button opens Settings. Once the page has
+    loaded, follow a link: the chip is gone. Wake another tab the same
+    way and switch away from it and back: its chip is gone too.
+
+31. **A playing video stays awake.** Play a video with its sound on (not
+    muted, its volume not at zero), switch to another tab and wait six
+    minutes: the video goes on playing, and its tab is not faint. Switch
+    back, pause it, switch away again and wait six minutes: now it
+    sleeps.
+
+32. **A half-filled form stays awake.** Type into a text field of a page
+    without submitting it, and leave the text there. Switch to another
+    tab and wait six minutes: the tab is not faint, and the text is
+    still there.
+
+33. **A tab with DevTools stays awake.** Open Inspect on a tab, switch
+    to another tab and wait six minutes: the tab is not faint, and its
+    developer tools are still open.
+
+34. **A tab on a call stays awake.** With a page using the microphone
+    (the recording mark shows on its tab), switch to another tab and
+    wait six minutes: the mark is still there, and the tab is not faint.
+
+35. **A covered window stops drawing and comes back.** Start the browser
+    with `RUST_LOG=osmena_shell::repaint=debug`, with no other Nautilus
+    open (a start is otherwise handed to the one open). Cover its window
+    completely with another application's window for a minute, then
+    uncover it: the page is there at once, never white (the active tab
+    of a covered window keeps its pixels). In the newest `run-….log` of
+    the diagnostics folder, `covered: drawing stopped` is followed by no
+    `frames since the last beat` line until `uncovered: drawing again`.
+    Minimise the window to the Dock and restore it: the same.
+
+36. **A tab hidden for a minute repaints, and an idle browser is idle.**
+    Switch to a tab that has been behind another for a minute or more:
+    say how long it is white before its page shows. Then, started as in
+    item 35, leave the browser untouched for a minute on a still page:
+    the run log's `frames since the last beat` lines for that minute
+    should be absent or name a cause; write down what they name.
+
+Items 27 to 36 have not yet been run by hand.
 
 ## Packaging
 
@@ -1223,7 +1293,17 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   end are not covered by a unit test (they hold CEF objects). Windows has
   no hang stacks and no pointer probes (osmena's limits), and nothing of
   the diagnostics was built or run there.
-- **Tab sleeping.** The check a tab's page answers before it sleeps
+- **Tab sleeping.** A tab is put to sleep only when it has been behind another
+  for the time set in Settings, or when an extension calls
+  `chrome.tabs.discard`, which asks under the same rules (nothing while "Tab
+  sleep" is Off) and resolves `undefined` at once, where Chrome resolves the
+  discarded tab; never because memory is short. There is no list of sites that
+  never sleep and no menu entry that puts a tab to sleep. A woken tab loads its
+  address afresh: it loses its Back and Forward history, its scroll position
+  and anything typed that the check below did not see, and a page reached by a
+  form post is loaded again as a plain request. CEF has no way to give a new
+  browser the old one's history (C22 in `docs/upstream-issues.md`). The check a
+  tab's page answers before it sleeps
   (`crates/nautilus-engine/src/sleep_check.js`) does not see everything, so a
   tab may sleep with something to lose: sound that no audio or video element in
   the page plays (an `Audio` object never put in the page, Web Audio), since
@@ -1231,18 +1311,28 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   without taking the sound over, `CefAudioHandler`); fields and media inside an
   `<iframe>` or a closed shadow root; a field of a page that rewrites the
   field's default as you type (React does), once the field has lost the
-  keyboard; and a `contenteditable` that does not have the keyboard. A page
-  using the microphone or the camera stays awake; the engine is told of those
-  two only, and screen sharing is refused (the entry on the microphone below).
-  Some tabs stay awake though nothing would be lost: one with a field a script
-  or autofill filled; one with a field that has the keyboard and holds text
-  nobody typed; one whose page opened a tab or popup, by script or by a link
-  with a target, for as long as that is open (the engine cannot tell whether
-  the new page kept its `window.opener`); and one whose page does not answer
-  the check within two seconds. A slept tab loses its Back and Forward history,
-  its scroll position, and whatever of the above the check missed. An
-  extension's `chrome.tabs.discard` resolves `undefined` at once, where Chrome
-  resolves the discarded tab.
+  keyboard; and a `contenteditable` that does not have the keyboard. Sound
+  keeps a tab awake only if it is playing when the tab is asked; Chrome counts
+  sound in the last minute too. A page using the microphone or the camera stays
+  awake; the engine is told of those two only, so a connection to any other
+  device, USB or Bluetooth, would not keep a tab awake, and screen sharing is
+  refused (the entry on the microphone below). A PDF never sleeps, nor does a
+  page that is not `http` or `https`, the browser's own pages among them. Some
+  tabs stay awake though nothing would be lost: one with a field a script or
+  autofill filled; one with a field that has the keyboard and holds text nobody
+  typed; one whose page opened a tab or popup, by script or by a link with a
+  target, for as long as that is open (the engine cannot tell whether the new
+  page kept its `window.opener`); one with a download it started still going or
+  paused, since nobody has checked that a download outlives its browser; and
+  one whose page does not answer the check within two seconds.
+- **A hidden tab's pixels.** A tab behind another for 30 s lets its pixels go,
+  in the engine and in the window, and is white when shown again until its page
+  paints (how long is for checklist item 36 to say). The active tab of a
+  covered or minimised window keeps its pixels. The side panel of such a window
+  lets its own go after the same 30 s, and is white at the uncover until it
+  paints. On Windows a window covered by others is not known to be covered
+  (winit reports no occlusion there), so only a minimised one stops drawing;
+  nothing of this was run on Windows.
 
 - A side panel's page holds `runtime.sendMessage` for its first messages
   (the hold in `docs/bridge-protocol.md`). A call whose argument shape
