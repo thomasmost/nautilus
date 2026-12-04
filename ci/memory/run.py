@@ -19,9 +19,9 @@ inside the minimised stretch, and then checks the run log. The checks judge
 the minimise's own pair (`minimised_pair`): the first covered line whose
 uptime lies in the minimised stretch, and the first uncovered line after it.
 The window said it was covered inside that stretch, said it was uncovered
-after, drew no frame while covered, and drew again (a tally line after the
-uncover). A covered and uncovered pair before the minimise, such as a
-start-up cover, is printed as a note and is not judged.
+at or after the restore, drew no frame while covered, and drew again (a
+tally line after the uncover). A covered and uncovered pair before the
+minimise, such as a start-up cover, is printed as a note and is not judged.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -277,6 +277,14 @@ def minimised_pair(text, from_ms, to_ms):
     }
 
 
+def woke_after_restore(uncover_line, to_ms):
+    """True when the uncover line's uptime is at least to_ms (the restore): the window
+    was seen again only once it was restored. A line without an uptime is not judged
+    woken, so False."""
+    at = uptime_of(uncover_line)
+    return at is not None and at >= to_ms
+
+
 def self_test():
     assert parse_footprints(SAMPLE_FOOTPRINT) == {62270: 1936 << 10}, parse_footprints(SAMPLE_FOOTPRINT)
     assert parse_footprints("x [7]: 64-bit  Footprint: 1.5 GB (16384 bytes per page)") == {7: int(1.5 * (1 << 30))}
@@ -377,6 +385,13 @@ def self_test():
     assert uptime_of("0016194 window:1  covered: drawing stopped") == 16194
     assert uptime_of("0086913 log       DEBUG osmena_shell::repaint window 1") == 86913
     assert uptime_of("no uptime here 0016194") is None
+    # The uncover came at or after the restore (`woke_after_restore`): an uncover before the
+    # restore is a window waking while minimised; a line without an uptime is not judged woken.
+    restore_ms = 85000
+    assert woke_after_restore("0086143 window:1  uncovered: drawing again", restore_ms) is True
+    assert woke_after_restore("0085000 window:1  uncovered: drawing again", restore_ms) is True
+    assert woke_after_restore("0040000 window:1  uncovered: drawing again", restore_ms) is False
+    assert woke_after_restore("window:1  uncovered: drawing again", restore_ms) is False
     # The idle minute (from MINIMISE_AT + 5 for IDLE seconds) lies wholly before the restore.
     assert MINIMISE_AT + 5 + IDLE < MINIMISE_AT + RESTORE_AFTER, (MINIMISE_AT, IDLE, RESTORE_AFTER)
     print("self-test passed")
@@ -607,8 +622,8 @@ def live(scratch, base):
 
 def minimised(scratch, base):
     """A minimised window: its idle CPU over IDLE seconds, then that it said it
-    was covered, drew no frame while covered, said it was uncovered after, and
-    drew again. The window is minimised and restored by test faults."""
+    was covered, drew no frame while covered, said it was uncovered at or after
+    the restore, and drew again. The window is minimised and restored by test faults."""
     urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
     restore_at = MINIMISE_AT + RESTORE_AFTER
     exit_after = restore_at + 15
@@ -646,6 +661,12 @@ def minimised(scratch, base):
           "" if pair["uncover_line"] is not None else
           ("no uncovered line after the covered one" if pair["cover_line"] is not None else
            "no covered line to follow"))
+    if pair["uncover_line"] is not None:
+        at = uptime_of(pair["uncover_line"])
+        woke = woke_after_restore(pair["uncover_line"], to_ms)
+        check("minimised: the uncover came at or after the restore", woke,
+              ("the uncover is at %d ms; %s" % (at, stretch)) if at is not None else
+              "the uncover line has no uptime; " + stretch)
     if pair["earlier"]:
         print("-- note: %d covered or uncovered line%s came before the minimise (not judged):" % (
             len(pair["earlier"]), plural(len(pair["earlier"]))), flush=True)

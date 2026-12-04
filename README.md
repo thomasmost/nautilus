@@ -446,9 +446,9 @@ under `<dir>` instead, for a second Nautilus beside the first.
   browser's CPU time over an idle minute inside the minimised stretch,
   and then checks the run log: the window said it was covered inside the
   minimised stretch, drew no frame while covered, said it was uncovered
-  after, and drew again. A covered and uncovered pair before the
-  minimise, such as a start-up cover, is printed as a note and is not
-  judged.
+  at or after the restore, and drew again. A covered and uncovered pair
+  before the minimise, such as a start-up cover, is printed as a note
+  and is not judged.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
   15.5, CEF 156, a 1024x768-point window (the shell's default)). The
   first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
