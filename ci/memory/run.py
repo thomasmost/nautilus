@@ -3,7 +3,7 @@
 
     export CEF_PATH=~/.local/share/cef-156
     cargo xtask bundle-mac --features test-hooks
-    ci/memory/run.sh [live] [minimised]
+    ci/memory/run.sh [live] [released] [minimised]
 
 Serves ci/memory/pages over http://127.0.0.1, launches the bundle on a
 scratch --data-dir with TABS tabs (the last one shown), and prints each
@@ -15,9 +15,16 @@ osmena's log names for them (`osmena_shell::repaint`, debug, on stderr).
 After the second reading it also notes (no check) the frames the engine let
 go of and the textures the window let go of, from the run log and stderr.
 
-With `minimised`, the launch minimises its window through a test fault
-(`minimise@15,restore@85`), reads the browser's CPU time over an idle minute
-inside the minimised stretch, and then checks the run log. The checks judge
+With `released`, the launch's test hook switches the window through its eight
+tabs once (`next@15,...,next@29`), the first footprint is read right after and
+the second 35 s or more after the cycle's last switch; the run log must hold
+every switch and release exactly seven frames and seven textures (the tabs
+hidden by the cycle, not the one on show).
+
+With `minimised`, the launch first makes the same cycle, then minimises its
+window through a test fault (`minimise@35,restore@105`), reads the browser's
+CPU time over an idle minute inside the minimised stretch, and then checks the
+run log. By the end of the stretch its sums must still be seven and seven. The checks judge
 the minimise's own pair (`minimised_pair`): the first covered line whose
 uptime lies in the minimised stretch, and the first uncovered line after it.
 The window said it was covered inside that stretch, said it was uncovered
@@ -63,10 +70,15 @@ SETTLE = 15       # seconds for the pages to load before the first reading
 HIDDEN_FOR = 40   # seconds after SETTLE before the second reading
 IDLE = 60         # seconds of idle over which CPU time is read
 ALLOW = 120       # seconds a launch may outlive its --exit-after
-MINIMISE_AT = 15  # minimised mode: seconds after start the window is minimised
+MINIMISE_AT = 35  # minimised mode: seconds after start the window is minimised (after the cycle)
 RESTORE_AFTER = 70  # minimised mode: seconds minimised before it is restored
+CYCLE_STEP = 2      # released and minimised modes: seconds each tab is shown in the cycle
+CYCLE_LAST = SETTLE + (TABS - 1) * CYCLE_STEP  # the cycle's last next-tab switch: 29 s
+RELEASED_FIRST = CYCLE_LAST + 1       # released: the first reading, right after the cycle
+RELEASED_SECOND = CYCLE_LAST + 36     # released: the second, 35 s or more after the last switch
+RELEASE_EXPECTED = TABS - 1           # released: the tabs hidden by the cycle (the one on show is not)
 
-MODES = ["live", "minimised"]
+MODES = ["live", "released", "minimised"]
 
 failures = 0
 LAUNCHES = []  # every Launch this run made, so an ending run can kill them
@@ -241,6 +253,52 @@ def release_of(text, pattern):
     return total, lines
 
 
+def released_by(text, pattern, until_ms=None):
+    """The sum of the counts `pattern` reads off the lines of `text`, as release_of sums them,
+    but only the lines whose uptime is at most until_ms when a bound is given (a line without an
+    uptime is then left out). With no bound, every line counts."""
+    total = 0
+    for line in text.splitlines():
+        m = pattern.search(line)
+        if not m:
+            continue
+        at = uptime_of(line)
+        if until_ms is not None and (at is None or at > until_ms):
+            continue
+        total += int(m.group(1))
+    return total
+
+
+# The release cycle: next-tab switches the test hook makes in the first window (osmena's
+# `TEST HOOK: switching the first window to its next tab`, a warning, so the run log has it).
+SWITCH_LINE = "TEST HOOK: switching the first window to its next tab"
+
+
+def cycle_fault(start, count, step):
+    """The OSMENA_TEST_FAULT entries of a cycle of `count` next-tab switches, the first at `start`
+    seconds and each later one `step` seconds after the one before."""
+    return ",".join("next@%d" % (start + i * step) for i in range(count))
+
+
+def switch_lines(text):
+    """The lines of a log's text that record a next-tab switch, as they are."""
+    return [line for line in text.splitlines() if SWITCH_LINE in line]
+
+
+def release_problems(frames, textures, switches, switches_expected, hidden):
+    """What is wrong with a release run's counts, as sentences; [] when nothing is. Every switch
+    must be logged; the frames and the textures let go must each be exactly one per hidden tab
+    (a tab shown by the cycle keeps its frame and texture, so the count is not the total)."""
+    problems = []
+    if switches != switches_expected:
+        problems.append("next-tab switches logged: %d, expected %d" % (switches, switches_expected))
+    if frames != hidden:
+        problems.append("frames let go: %d, hidden tabs: %d" % (frames, hidden))
+    if textures != hidden:
+        problems.append("textures let go: %d, hidden tabs: %d" % (textures, hidden))
+    return problems
+
+
 # The journal lines osmena writes when a window is covered or minimised, and
 # when it can be seen again (`BrowserWindow::turn_visibility`).
 COVERED_MARK = "covered: drawing stopped"
@@ -368,7 +426,6 @@ def self_test():
         "0020200 log       DEBUG osmena_shell::repaint window 1: 1 frame since the last beat: 1 for a\n"
         "[2026-12-04T10:00:30Z DEBUG osmena_shell::window] window 1: textures let go, not drawn lately: 3\n"
         "0030100 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 1\n"
-        "0030200 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 0 but not this\n"
     )
     assert release_of(released_text, FRAMES_RELEASED) == (9, [
         "[2026-12-04T10:00:20Z DEBUG nautilus_engine::popup_pause] hidden views' frames released: 7",
@@ -377,11 +434,48 @@ def self_test():
     assert release_of(released_text, TEXTURES_LET_GO) == (4, [
         "[2026-12-04T10:00:30Z DEBUG osmena_shell::window] window 1: textures let go, not drawn lately: 3",
         "0030100 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 1",
-        "0030200 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 0 but not this",
     ]), release_of(released_text, TEXTURES_LET_GO)
     assert release_of("", FRAMES_RELEASED) == (0, [])
     assert release_of("hidden views' frames released: 12 and more\n", FRAMES_RELEASED)[0] == 12
     assert release_of("hidden views' frames released: x\n", FRAMES_RELEASED) == (0, [])
+    # The release cycle's fault (`cycle_fault`): `count` next-tab switches, the first at `start`
+    # seconds and then every `step`; and the switches the run log holds (`switch_lines`).
+    assert cycle_fault(15, 3, 2) == "next@15,next@17,next@19", cycle_fault(15, 3, 2)
+    assert cycle_fault(15, 1, 2) == "next@15" and cycle_fault(15, 0, 2) == ""
+    switch = "TEST HOOK: switching the first window to its next tab"
+    cycle_log = (
+        "0015000 log WARN osmena_shell::app TEST HOOK: inducing NextTab in profile \"memory\"\n"
+        "0015000 log WARN osmena_shell::app " + switch + "\n"
+        "0017000 log WARN osmena_shell::app TEST HOOK: showing the Diagnostics panel\n"
+        "0017000 log WARN osmena_shell::app " + switch + "\n"
+    )
+    assert len(switch_lines(cycle_log)) == 2 and all(switch in line for line in switch_lines(cycle_log))
+    assert switch_lines("") == []
+    # The sums by the end of a stretch (`released_by`): every line when no bound is given, else
+    # the lines whose uptime is at most the bound; a line without an uptime is left out of a sum
+    # that has a bound.
+    sums = (
+        "0016000 log DEBUG nautilus_engine::popup_pause hidden views' frames released: 2\n"
+        "0030000 log DEBUG nautilus_engine::popup_pause hidden views' frames released: 5\n"
+        "0031000 log DEBUG osmena_shell::window window 1: textures let go, not drawn lately: 1\n"
+        "hidden views' frames released: 9\n"
+    )
+    assert released_by(sums, FRAMES_RELEASED) == 16
+    assert released_by(sums, FRAMES_RELEASED, 29999) == 2
+    assert released_by(sums, FRAMES_RELEASED, 30000) == 7, "the bound is included"
+    assert released_by(sums, TEXTURES_LET_GO, 30000) == 0 and released_by(sums, TEXTURES_LET_GO) == 1
+    # The judgement of a release run's counts (`release_problems`): each named, none when right.
+    assert release_problems(7, 7, 8, 8, 7) == []
+    assert release_problems(8, 7, 8, 8, 7) == ["frames let go: 8, hidden tabs: 7"]
+    assert release_problems(7, 6, 7, 8, 7) == [
+        "next-tab switches logged: 7, expected 8", "textures let go: 6, hidden tabs: 7"]
+    # The cycle's timing: it ends before the minimise, the first reading is right after it, the
+    # second at least 35 s after its last switch, and seven tabs are hidden of eight.
+    assert CYCLE_LAST == 29 and RELEASED_FIRST == CYCLE_LAST + 1, (CYCLE_LAST, RELEASED_FIRST)
+    assert CYCLE_LAST < MINIMISE_AT, (CYCLE_LAST, MINIMISE_AT)
+    assert RELEASED_SECOND - CYCLE_LAST >= 35, (RELEASED_SECOND, CYCLE_LAST)
+    assert RELEASE_EXPECTED == TABS - 1 == 7
+    assert cycle_fault(SETTLE, TABS, CYCLE_STEP).count("next@") == TABS
     # The minimise's own pair (`minimised_pair`): the first covered line whose uptime is in
     # [from, to), the first uncovered line after it. Earlier marks are a note, not judged.
     tally_before = "0016000 log DEBUG osmena_shell::repaint window 1: 3 frames since the last beat: 3 for launch.rs:9\n"
@@ -687,15 +781,62 @@ def live(scratch, base):
     judge_exit(launch, status, "live")
 
 
+def released(scratch, base):
+    """Every tab shown once, then the frames and textures let go. The test hook switches the
+    window through its tabs once (CYCLE_STEP seconds on each, the last switch back to the tab the
+    run started on), so each tab paints and the window draws it. The first footprint is read right
+    after the cycle (the tab on show and seven just hidden) and the second RELEASED_SECOND - CYCLE_LAST
+    seconds after its last switch, past the 30 s wait. The run log must hold every switch, and the
+    frames and the textures let go, exactly one each per hidden tab."""
+    urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
+    exit_after = RELEASED_SECOND + 15
+    launch = Launch(scratch, "released", urls, exit_after, env={
+        "OSMENA_TEST_FAULT": cycle_fault(SETTLE, TABS, CYCLE_STEP)})
+    launch.until(RELEASED_FIRST)
+    first = reading(launch.data, "%d tabs, each shown once, %d s after start (%d hidden)" % (
+        TABS, RELEASED_FIRST, RELEASE_EXPECTED))
+    renderers = first.get("renderer", (0, 0))[0]
+    check("released: a renderer per tab", renderers >= TABS, "%d renderers for %d tabs" % (renderers, TABS))
+    check("released: a browser process", first.get("browser", (0, 0))[0] == 1)
+    launch.until(RELEASED_SECOND)
+    second = reading(launch.data, "the same, %d s after the cycle's last switch" % (RELEASED_SECOND - CYCLE_LAST))
+    if "browser" in first and "browser" in second:
+        before, after = first["browser"][1], second["browser"][1]
+        check("released: the browser's footprint is lower at the second reading", after < before,
+              "%s -> %s" % (mb(before), mb(after)))
+        print("   browser fall: %s; divided by %d hidden tabs (an average of a difference, not a cost "
+              "per tab): %s" % (mb(before - after), RELEASE_EXPECTED, mb((before - after) / RELEASE_EXPECTED)))
+    status = launch.wait()
+    judge_exit(launch, status, "released")
+    log = launch.run_log()
+    switches = switch_lines(log)
+    print("-- next-tab switches, as the run log has them (%d):" % len(switches), flush=True)
+    for line in switches:
+        print("   " + line.rstrip("\n"), flush=True)
+    for pattern, name in ((FRAMES_RELEASED, "frames released by the engine"),
+                          (TEXTURES_LET_GO, "textures let go by the window")):
+        total, lines = release_of(log, pattern)
+        print("-- %s (run log): %d in %d line%s" % (name, total, len(lines), plural(len(lines))), flush=True)
+        for line in lines:
+            print("   " + line.rstrip("\n"), flush=True)
+    problems = release_problems(released_by(log, FRAMES_RELEASED), released_by(log, TEXTURES_LET_GO),
+                                len(switches), TABS, RELEASE_EXPECTED)
+    check("released: every switch was logged, and the frames and textures let go are the hidden tabs, "
+          "once each", not problems, "; ".join(problems) or "%d switches, %d frames, %d textures" % (
+              len(switches), released_by(log, FRAMES_RELEASED), released_by(log, TEXTURES_LET_GO)))
+
+
 def minimised(scratch, base):
     """A minimised window: its idle CPU over IDLE seconds, then that it said it
     was covered, drew no frame while covered, said it was uncovered at or after
-    the restore, and drew again. The window is minimised and restored by test faults."""
+    the restore, and drew again. The window is minimised and restored by test faults,
+    after the same cycle as `released`, so every tab has painted before the minimise."""
     urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
     restore_at = MINIMISE_AT + RESTORE_AFTER
     exit_after = restore_at + 15
     launch = Launch(scratch, "minimised", urls, exit_after, env={
-        "OSMENA_TEST_FAULT": "minimise@%d,restore@%d" % (MINIMISE_AT, restore_at)})
+        "OSMENA_TEST_FAULT": "%s,minimise@%d,restore@%d" % (
+            cycle_fault(SETTLE, TABS, CYCLE_STEP), MINIMISE_AT, restore_at)})
     idle_from = MINIMISE_AT + 5
     launch.until(idle_from)
     before = cpu_seconds(launch.proc.pid)
@@ -753,10 +894,20 @@ def minimised(scratch, base):
           "%d tally line%s after it, %d naming the uncover" % (len(drew), plural(len(drew)), named))
     for line in drew[:5]:
         print("   " + line.rstrip("\n"), flush=True)
+    # By the end of the stretch: the covered tab on show kept its frame and texture, so the sums
+    # are those of the hidden tabs alone.
+    switches = switch_lines(log)
+    frames_by_end = released_by(log, FRAMES_RELEASED, to_ms)
+    textures_by_end = released_by(log, TEXTURES_LET_GO, to_ms)
+    problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS, RELEASE_EXPECTED)
+    check("minimised: by the end of the stretch every switch was logged, and the frames and textures "
+          "let go are the hidden tabs, once each (the covered tab on show kept both)", not problems,
+          "; ".join(problems) or "%d switches, %d frames, %d textures by %d ms" % (
+              len(switches), frames_by_end, textures_by_end, to_ms))
     judge_exit(launch, status, "minimised")
 
 
-RUNS = {"live": live, "minimised": minimised}
+RUNS = {"live": live, "released": released, "minimised": minimised}
 
 
 def stop_launches():
