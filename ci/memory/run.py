@@ -160,6 +160,27 @@ def tally_lines(text):
     return [line for line in text.splitlines() if TALLY_LINE.search(line)]
 
 
+# A run log's file name: run-<stamp>-<pid>.log, and -2, -3 ... for its later
+# parts (osmena's `run_log_name` and `Part` in osmena-shell's run_log.rs).
+RUN_LOG_NAME = re.compile(r"^run-\d+-\d+-(\d+)(?:-(\d+))?\.log$")
+
+
+def run_log_parts(names, pid):
+    """The file names among `names` that are the run log of the browser
+    with `pid`, in order: its first part, then -2, -3 and so on."""
+    parts = []
+    for name in names:
+        m = RUN_LOG_NAME.match(name)
+        if m and int(m.group(1)) == pid:
+            parts.append((int(m.group(2) or 1), name))
+    return [name for _, name in sorted(parts)]
+
+
+def plural(count):
+    """The ending that goes after a noun for `count` of it: "" for one."""
+    return "" if count == 1 else "s"
+
+
 def tally_of(lines):
     """(beats, frames, {cause: count}) over the repaint tally lines of
     `lines`. A beat is one tally line, and its frames are its leading count.
@@ -233,6 +254,18 @@ def self_test():
         "a, b": 1, "launch.rs:9 for pending": 2,
     }), tally_of(tally)
     assert tally_of(tally[2:3]) == (0, 0, {}), "a line without the tally's form is not counted"
+    # A launch's run log is its first part, then -2, -3 ... (osmena's run_log.rs):
+    # only the parts of the launch's own pid, in order, whatever else is there.
+    assert run_log_parts([
+        "run-20261204-101010-4242-2.log", "run-20261204-101010-4242.log",
+        "run-20261204-101010-99.log", "x.log", "run-20261204-101010-4242-10.log",
+        "run-20261204-101010-4242-9.log", "run-20261204-101010-4242-post-mortem.md",
+    ], 4242) == [
+        "run-20261204-101010-4242.log", "run-20261204-101010-4242-2.log",
+        "run-20261204-101010-4242-9.log", "run-20261204-101010-4242-10.log",
+    ], run_log_parts([], 4242)
+    assert run_log_parts([], 4242) == []
+    assert [plural(n) for n in (0, 1, 2)] == ["s", "", "s"]
     print("self-test passed")
     return 0
 
@@ -380,15 +413,16 @@ class Launch:
             return f.read()
 
     def run_log(self):
-        """The text of this launch's run log, or ''."""
+        """The text of this launch's run log (every part, in order), or ''.
+        It is in <data>/Nautilus/diagnostics/, named by the browser's pid."""
         folder = os.path.join(self.data, "Nautilus", "diagnostics")
         if not os.path.isdir(folder):
             return ""
-        logs = sorted(n for n in os.listdir(folder) if n.startswith("run-") and n.endswith(".log"))
-        if not logs:
-            return ""
-        with open(os.path.join(folder, logs[-1]), "r", errors="replace") as f:
-            return f.read()
+        text = []
+        for name in run_log_parts(os.listdir(folder), self.proc.pid):
+            with open(os.path.join(folder, name), "r", errors="replace") as f:
+                text.append(f.read())
+        return "".join(text)
 
 
 def judge_exit(launch, status, name):
@@ -438,7 +472,12 @@ def live(scratch, base):
     lines = tally_lines(launch.text())
     idle = lines[tallied:]
     check("live: the repaint tally was written", bool(lines),
-          "%d tally lines in the whole log" % len(lines))
+          "%d tally line%s in the whole log" % (len(lines), plural(len(lines))))
+    # The run log is written at the same tally, through the browser's logger
+    # on request (RUST_LOG asks for the target): the tally must be there too.
+    in_run_log = tally_lines(launch.run_log())
+    check("live: the repaint tally is in the run log", bool(in_run_log),
+          "%d tally line%s in the run log" % (len(in_run_log), plural(len(in_run_log))))
     if not idle:
         print("-- repaint tally: no frame was drawn in the idle minute", flush=True)
     else:

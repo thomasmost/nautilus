@@ -433,7 +433,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   and again 40 s later, then the browser process's CPU time over an
   idle minute, then the repaint tally of that minute: the frames the browser
   drew while idle and the causes osmena's log names for them (the lines of
-  `osmena_shell::repaint`, read from the run's output). It also prints, for the browser process and for the GPU
+  `osmena_shell::repaint`, read from the browser's output), and it checks
+  that the tally reached the run log. It also prints, for the browser process and for the GPU
   process, each one's whole footprint divided over the seven hidden tabs
   (`footprint / hidden tabs`). That quotient is not a cost per tab: it
   includes the process's fixed cost. It bounds only the average that
@@ -452,19 +453,32 @@ under `<dir>` instead, for a second Nautilus beside the first.
   core (1.64 s over 58 s), and 0.8% in the run just before it (0.47 s
   over 59 s), so a difference under about 2 points between runs may be
   noise; these are two samples, not a spread.
-  **After the repaint tally** (2026-12-04, osmena `bd90146`, the tally
-  written at debug under `osmena_shell::repaint`; the same 8 tabs and window
-  as the baseline). Idle CPU, browser process: 0.7% of a core (0.38 s over
-  58 s) in the second run, with 1.2% (0.69 s over 59 s) in the first run
-  just before it (baseline 2.8% and 0.8%). Frames drawn in the idle minute:
-  0 in both runs, so the tally wrote no line in either minute, and no cause
-  was named for any frame. Both runs' idle CPU lies inside the baseline's
-  own range of 0.8% to 2.8%, so this result is not distinguishable from the
-  baseline and shows no improvement in idle CPU. The baseline did not count
-  frames, so these runs show no change in frames either: they show that an
-  idle minute drew none. The start-up's tally line, one in each run's whole
-  log, shows the target and the line format were found. The tally names no
-  cause this phase did not address. Not in CI.
+  **After the redraw changes** (2026-12-04, osmena `1e8d267`, the same 8 tabs
+  and window as the baseline; the changes are the spinner, the hidden views'
+  paints, the context made current only when it is not, and the menu bar built
+  on a change). The second run's footprints were browser 194.0 MB, GPU 186.0 MB,
+  renderers 428.0 MB in 10 processes, utilities 48.0 MB in 2 processes, total
+  856.0 MB at the second reading, 40 s after the first (the first reading, 15 s
+  after the start, was 879.0 MB in total). No change in memory
+  is claimed from these two runs. Idle CPU, browser process: 0.9% of a core
+  (0.50 s over 58 s) in the second run, and 1.0% (0.58 s over 58 s) in the first
+  run just before it. The baseline's two samples are 2.8% (1.64 s over 58 s)
+  and 0.8% (0.47 s over 59 s). The first run lies inside that range, 0.2 points
+  above the lower sample and 1.8 points below the higher; the second lies inside
+  it, 0.1 points above the lower and 1.9 points below the higher. Every
+  difference is under the baseline's noise rule of about 2 points, so these runs
+  show no improvement in idle CPU, and no change of any size either way. The
+  idle minute drew frames in the first run: 3 beats drew 43 frames, 27 with no
+  cause named, 14 for the repaint request at `egui-0.34.3/src/context.rs:525`
+  and 2 for "engine: page painted". The second run drew none (0 frames in the
+  idle minute, to about a second at each edge). The tally names the 14 frames
+  only by egui's own source line, not by a `chrome.rs` or `launch.rs` line or
+  an engine event, so the caller is not identified; whether the spinner is
+  that caller is not established, and the 27 unnamed frames are not
+  identified. The tally is written on request: a one-off launch with
+  `RUST_LOG=info` had none in its browser log or its run log, and the two full
+  runs had theirs in both (the first 5 lines in the whole log, 3 of them in the
+  idle minute; the second 3 lines, all before it). Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
