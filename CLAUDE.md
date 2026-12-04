@@ -1112,7 +1112,8 @@ redrawing while nothing changed. Three pieces of work were chosen: tab
 sleeping, the release of hidden tabs' pixels, and the redraw cost, the last two
 of which are mostly osmena's (its status section of the same date). This
 repository's commits are the 30 from `29ee398` to `d56894d`, after `45a4eba`,
-and this one; each phase was reviewed to zero issues.
+and the documents commits from `88984bb` on; each phase was reviewed to zero
+issues.
 
 What changed, by file (the conventions "Whether a tab may sleep is two pure
 decisions and one question to the page" and "A hidden view's pixels are let go
@@ -1270,8 +1271,10 @@ hidden tab's pixels", have the rest):
   (2026-12-04; CI run 47431497816 green on macos-15 and windows-2025); its
   documents commit after it, `092cf66`, is not pushed and not pinned. The pins
   here moved to `d8530b3` in `8c5d108`. Nothing of this repository is pushed:
-  `git log --oneline origin/main..HEAD` gives 36 commits with this one. A push
-  is a release (the next build number) and the owner's decision.
+  `git log --oneline origin/main..HEAD` gives the five commits of 2026-12-03
+  from `b5ef366` to `45a4eba`, this work's 30, and the documents commits from
+  `88984bb` on. A push is a release (the next build number) and the owner's
+  decision.
 
 The hand checklist, the README's items 30 to 36; none has been performed:
 
