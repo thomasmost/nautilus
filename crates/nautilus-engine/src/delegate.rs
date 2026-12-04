@@ -3053,7 +3053,7 @@ mod tests {
         painted(&tab);
         let start = Instant::now();
         tab.note_hidden(start);
-        tab.note_covered(start + Duration::from_secs(1));
+        tab.note_covered(start + FRAME_RELEASE_AFTER - Duration::from_secs(1));
         assert!(tab.covered.get());
         let long_after = start + FRAME_RELEASE_AFTER * 4;
         assert!(
@@ -3061,11 +3061,13 @@ mod tests {
             "the window's tab keeps it however long"
         );
         assert!(!tab.frame.borrow().is_empty());
-        tab.note_hidden(long_after);
+        // Behind another tab again: the first hide stands, so the frame
+        // is released at that very instant, not a second later.
+        tab.note_hidden(start + FRAME_RELEASE_AFTER);
         assert!(!tab.covered.get(), "behind another again");
         assert!(
-            tab.release_frame(long_after),
-            "hidden since the first hide, long ago"
+            tab.release_frame(start + FRAME_RELEASE_AFTER),
+            "hidden since the first hide, 30 s before the cover ended"
         );
     }
 
@@ -3077,13 +3079,37 @@ mod tests {
         painted(&tab);
         let start = Instant::now();
         tab.note_covered(start);
+        assert!(tab.hidden.get(), "a covered view is hidden");
+        assert!(tab.covered.get());
         assert!(
             !tab.release_frame(start + FRAME_RELEASE_AFTER * 2),
             "covered"
         );
-        tab.note_shown();
-        tab.note_hidden(start + FRAME_RELEASE_AFTER * 2);
-        assert!(!tab.release_frame(start + FRAME_RELEASE_AFTER * 2));
+        // A plain hide with no show in between: the wait began at the
+        // cover, so it is over at this instant.
+        tab.note_hidden(start + FRAME_RELEASE_AFTER);
+        assert!(!tab.covered.get(), "behind another now");
+        assert!(
+            tab.release_frame(start + FRAME_RELEASE_AFTER),
+            "hidden since the cover, 30 s before"
+        );
+
+        // A second view covered at the same instant and plain-hidden a
+        // second short of the release: the wait runs from the cover, so it
+        // is not yet released at the hide and is released at the instant
+        // the cover's wait ends.
+        let second = view(&delegate, TabId(6));
+        painted(&second);
+        second.note_covered(start);
+        second.note_hidden(start + FRAME_RELEASE_AFTER - Duration::from_secs(1));
+        assert!(
+            !second.release_frame(start + FRAME_RELEASE_AFTER - Duration::from_secs(1)),
+            "a second short of the cover's wait"
+        );
+        assert!(
+            second.release_frame(start + FRAME_RELEASE_AFTER),
+            "the cover's wait ends 30 s after the cover, not after the hide"
+        );
     }
 
     /// A paint that arrives after the release (a debugger's, or one in

@@ -15,22 +15,27 @@ osmena's log names for them (`osmena_shell::repaint`, debug, on stderr).
 After the second reading it also notes (no check) the frames the engine let
 go of and the textures the window let go of, from the run log and stderr.
 
-With `released`, the launch's test hook switches the window through its eight
-tabs once (`next@15,...,next@29`), the first footprint is read right after and
-the second 35 s or more after the cycle's last switch; the run log must hold
-every switch and release exactly seven frames and seven textures (the tabs
-hidden by the cycle, not the one on show).
+With `released`, the launch's test hook switches the window through its
+eight tabs once (`next@15,...,next@29`), the first footprint is read right
+after and the second 35 s or more after the cycle's last switch. The run log
+must hold every switch, and by the second reading its sums must be exactly
+seven frames and seven textures (the tabs hidden by the cycle, not the one
+on show). Release lines after that reading are printed as notes, not
+counted.
 
 With `minimised`, the launch first makes the same cycle, then minimises its
-window through a test fault (`minimise@35,restore@105`), reads the browser's
-CPU time over an idle minute inside the minimised stretch, and then checks the
-run log. By the end of the stretch its sums must still be seven and seven. The checks judge
-the minimise's own pair (`minimised_pair`): the first covered line whose
-uptime lies in the minimised stretch, and the first uncovered line after it.
-The window said it was covered inside that stretch, said it was uncovered
-at or after the restore, drew no frame while covered, and drew again (a
-tally line after the uncover). A covered and uncovered pair before the
-minimise, such as a start-up cover, is printed as a note and is not judged.
+window through a test fault (`minimise@35,restore@129`). The idle minute
+(IDLE_FROM to IDLE_FROM + IDLE, 64 to 124 s) starts after the last possible
+release and ends before the restore, so it is inside the minimised stretch
+and clear of the releases. The checks read the browser's CPU time over that
+minute and then judge the run log. By the end of the stretch its sums must
+still be seven and seven. The checks judge the minimise's own pair
+(`minimised_pair`): the first covered line whose uptime lies in the
+minimised stretch, and the first uncovered line after it. The window said it
+was covered inside that stretch, said it was uncovered at or after the
+restore, drew no frame while covered, and drew again (a tally line after the
+uncover). A covered and uncovered pair before the minimise, such as a
+start-up cover, is printed as a note and is not judged.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -71,9 +76,17 @@ HIDDEN_FOR = 40   # seconds after SETTLE before the second reading
 IDLE = 60         # seconds of idle over which CPU time is read
 ALLOW = 120       # seconds a launch may outlive its --exit-after
 MINIMISE_AT = 35  # minimised mode: seconds after start the window is minimised (after the cycle)
-RESTORE_AFTER = 70  # minimised mode: seconds minimised before it is restored
 CYCLE_STEP = 2      # released and minimised modes: seconds each tab is shown in the cycle
 CYCLE_LAST = SETTLE + (TABS - 1) * CYCLE_STEP  # the cycle's last next-tab switch: 29 s
+# The engine's FRAME_RELEASE_AFTER (delegate.rs): a hidden view's frame goes
+# after this long.
+RELEASE_WAIT = 30
+# Seconds for the sweep and the beat after that wait, and a margin.
+RELEASE_SLACK = 5
+# minimised: the idle minute starts after the last possible release (64 s),
+# and the window is restored after it, with the same slack (129 s).
+IDLE_FROM = CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK
+RESTORE_AT = IDLE_FROM + IDLE + RELEASE_SLACK
 RELEASED_FIRST = CYCLE_LAST + 1       # released: the first reading, right after the cycle
 RELEASED_SECOND = CYCLE_LAST + 36     # released: the second, 35 s or more after the last switch
 RELEASE_EXPECTED = TABS - 1           # released: the tabs hidden by the cycle (the one on show is not)
@@ -286,9 +299,16 @@ def switch_lines(text):
 
 
 def release_problems(frames, textures, switches, switches_expected, hidden):
-    """What is wrong with a release run's counts, as sentences; [] when nothing is. Every switch
-    must be logged; the frames and the textures let go must each be exactly one per hidden tab
-    (a tab shown by the cycle keeps its frame and texture, so the count is not the total)."""
+    """What is wrong with a release run's counts, as sentences; [] when nothing
+    is. Every switch must be logged, and the frames and the textures let go must
+    each be exactly one per hidden tab (a tab shown by the cycle keeps its frame
+    and texture, so the count is not the total).
+
+    The check is exact on purpose, and it can miss a release in two ways. A tab
+    whose first paint lands after its 2 s on show has no frame when it is
+    hidden, so the count is 6. A paint that arrives after a release refills the
+    frame, and the next sweep releases it again, so the count is 8. Either one
+    fails the check; neither is hidden by a looser bound."""
     problems = []
     if switches != switches_expected:
         problems.append("next-tab switches logged: %d, expected %d" % (switches, switches_expected))
@@ -528,8 +548,15 @@ def self_test():
     assert woke_after_restore("0085000 window:1  uncovered: drawing again", restore_ms) is True
     assert woke_after_restore("0040000 window:1  uncovered: drawing again", restore_ms) is False
     assert woke_after_restore("window:1  uncovered: drawing again", restore_ms) is False
-    # The idle minute (from MINIMISE_AT + 5 for IDLE seconds) lies wholly before the restore.
-    assert MINIMISE_AT + 5 + IDLE < MINIMISE_AT + RESTORE_AFTER, (MINIMISE_AT, IDLE, RESTORE_AFTER)
+    # The idle minute starts after the last possible release: the last tab is
+    # hidden at CYCLE_LAST, its frame goes RELEASE_WAIT later, and RELEASE_SLACK
+    # covers the sweep and the beat. It starts after the minimise and ends before
+    # the restore.
+    assert IDLE_FROM == CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK, (IDLE_FROM, CYCLE_LAST)
+    assert IDLE_FROM > CYCLE_LAST + RELEASE_WAIT, (IDLE_FROM, CYCLE_LAST, RELEASE_WAIT)
+    assert MINIMISE_AT < IDLE_FROM, (MINIMISE_AT, IDLE_FROM)
+    assert IDLE_FROM + IDLE < RESTORE_AT, (IDLE_FROM, IDLE, RESTORE_AT)
+    assert RESTORE_AT == IDLE_FROM + IDLE + RELEASE_SLACK, (RESTORE_AT, IDLE_FROM, IDLE)
     print("self-test passed")
     return 0
 
@@ -787,7 +814,7 @@ def released(scratch, base):
     run started on), so each tab paints and the window draws it. The first footprint is read right
     after the cycle (the tab on show and seven just hidden) and the second RELEASED_SECOND - CYCLE_LAST
     seconds after its last switch, past the 30 s wait. The run log must hold every switch, and the
-    frames and the textures let go, exactly one each per hidden tab."""
+    frames and the textures let go by the second reading, exactly one each per hidden tab."""
     urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
     exit_after = RELEASED_SECOND + 15
     launch = Launch(scratch, "released", urls, exit_after, env={
@@ -819,11 +846,24 @@ def released(scratch, base):
         print("-- %s (run log): %d in %d line%s" % (name, total, len(lines), plural(len(lines))), flush=True)
         for line in lines:
             print("   " + line.rstrip("\n"), flush=True)
-    problems = release_problems(released_by(log, FRAMES_RELEASED), released_by(log, TEXTURES_LET_GO),
-                                len(switches), TABS, RELEASE_EXPECTED)
-    check("released: every switch was logged, and the frames and textures let go are the hidden tabs, "
-          "once each", not problems, "; ".join(problems) or "%d switches, %d frames, %d textures" % (
-              len(switches), released_by(log, FRAMES_RELEASED), released_by(log, TEXTURES_LET_GO)))
+    # The sums stop at the second reading: a release after it (the browser's
+    # exit, or a paint that refilled a frame) is a note, not a count.
+    to_ms = RELEASED_SECOND * 1000
+    late = [line for line in log.splitlines()
+            if (FRAMES_RELEASED.search(line) or TEXTURES_LET_GO.search(line))
+            and (uptime_of(line) is None or uptime_of(line) > to_ms)]
+    if late:
+        print("-- note: %d release line%s after %d ms, or with no uptime, not counted:" % (
+            len(late), plural(len(late)), to_ms), flush=True)
+        for line in late:
+            print("   " + line.rstrip("\n"), flush=True)
+    frames_by_end = released_by(log, FRAMES_RELEASED, to_ms)
+    textures_by_end = released_by(log, TEXTURES_LET_GO, to_ms)
+    problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS, RELEASE_EXPECTED)
+    check("released: every switch was logged, and by the second reading the frames and textures let go "
+          "are the hidden tabs, once each", not problems, "; ".join(problems) or
+          "%d switches, %d frames, %d textures by %d ms" % (
+              len(switches), frames_by_end, textures_by_end, to_ms))
 
 
 def minimised(scratch, base):
@@ -832,12 +872,12 @@ def minimised(scratch, base):
     the restore, and drew again. The window is minimised and restored by test faults,
     after the same cycle as `released`, so every tab has painted before the minimise."""
     urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
-    restore_at = MINIMISE_AT + RESTORE_AFTER
+    restore_at = RESTORE_AT
     exit_after = restore_at + 15
     launch = Launch(scratch, "minimised", urls, exit_after, env={
         "OSMENA_TEST_FAULT": "%s,minimise@%d,restore@%d" % (
             cycle_fault(SETTLE, TABS, CYCLE_STEP), MINIMISE_AT, restore_at)})
-    idle_from = MINIMISE_AT + 5
+    idle_from = IDLE_FROM
     launch.until(idle_from)
     before = cpu_seconds(launch.proc.pid)
     began = time.monotonic()
