@@ -40,6 +40,7 @@ mod mac_app;
 mod panel;
 mod popup;
 mod popup_pause;
+mod sleep;
 mod store;
 // A scripted run's control: only in a build made for one.
 #[cfg(feature = "test-hooks")]

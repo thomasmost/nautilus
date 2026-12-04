@@ -305,6 +305,33 @@ impl TabHost {
         }
     }
 
+    /// What `sleep::first_refusal` needs to know about `tab`.
+    fn sleep_reading(&self, tab: TabId) -> crate::sleep::SleepReading {
+        let Some(entry) = self.tabs.get(tab) else {
+            return crate::sleep::SleepReading::default();
+        };
+        let view = &entry.view;
+        let host = entry.browser.host();
+        crate::sleep::SleepReading {
+            tab: host.is_some() && !view.is_panel() && !view.closing.get() && !view.gone.get(),
+            dev_tools: host.as_ref().is_some_and(|host| host.has_dev_tools() != 0),
+            debugged: view.debugged.get(),
+            // A cell that cannot be read is in use: count it as held.
+            dragging: view.drag.try_borrow().map_or(true, |drag| drag.is_some()),
+            media_requests: view
+                .media_requests
+                .try_borrow()
+                .map_or(1, |held| held.len()),
+            unresponsive: view.unresponsive_since.get().is_some()
+                || view
+                    .unresponsive_callback
+                    .try_borrow()
+                    .map_or(true, |held| held.is_some()),
+            popups: crate::popup_pause::open_popups_of(&self.delegate, tab),
+            downloads: self.delegate.downloads_of(tab),
+        }
+    }
+
     /// What `diagnose` reads for `view`, as plain values. A borrow taken
     /// elsewhere is named as unreadable rather than waited for, and a
     /// popup pause that cannot be read counts as open, so no concern is
@@ -543,6 +570,7 @@ impl TabHostApi for TabHost {
             }
             self.delegate.unregister_view(tab);
             self.extensions.untrack_tab(tab);
+            self.delegate.forget_sleep_asks(tab);
             entry.view.closing.set(true);
             // A button pressed in this tab is released nowhere (the
             // shell delivers a release only to the tab that got the
@@ -1067,6 +1095,45 @@ impl TabHostApi for TabHost {
             callback.cont(permissions);
         } else {
             callback.cancel();
+        }
+    }
+
+    fn ask_sleep(&self, tab: TabId) {
+        use osmena_core::{SleepRefusal, SleepVerdict};
+        let refuse = |why: SleepRefusal| {
+            log::debug!("tab {}: stays awake, {}", tab.0, why.reason());
+            self.delegate.push(EngineEvent::SleepAnswer {
+                tab,
+                verdict: SleepVerdict::Refused(why),
+            });
+        };
+        if let Some(why) = crate::sleep::first_refusal(&self.sleep_reading(tab)) {
+            return refuse(why);
+        }
+        let Some(host) = self.tabs.get(tab).and_then(|entry| entry.browser.host()) else {
+            return refuse(SleepRefusal::Busy);
+        };
+        // Nothing the engine knows keeps it awake: ask the page about
+        // sound and edited fields. The answer comes to the observer, is
+        // settled in the engine's turn, and is NoAnswer after two seconds.
+        let id = self.extensions.devtools_id();
+        let mut observer = crate::delegate::SleepObserver::new(Rc::downgrade(&self.delegate));
+        let registration = host.add_dev_tools_message_observer(Some(&mut observer));
+        self.delegate
+            .begin_sleep_ask(id, tab, Instant::now(), registration);
+        match crate::devtools::evaluate(&host, id, crate::sleep::SCRIPT) {
+            Some(sent) if sent == id => {}
+            // With a bridge the id comes from the counter the screenshots
+            // share (`Hub::next_devtools_id`), so CEF never replaces it and
+            // this arm does not run. With no bridge the id is 0 and CEF
+            // numbers the message itself; an answer that CEF gives inside
+            // the call is then dropped, and the tab ends `NoAnswer` after
+            // the wait (`ExtensionManager::devtools_id`).
+            Some(sent) => {
+                log::warn!("tab {}: CEF replaced message id {id} with {sent}", tab.0);
+                self.delegate.renumber_sleep_ask(id, sent);
+            }
+            None => self.delegate.fail_sleep_ask(id),
         }
     }
 

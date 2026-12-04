@@ -560,6 +560,13 @@ impl osmena_engine::Engine for Engine {
         cef::do_message_loop_work();
         // A view hidden for `FRAME_RELEASE_AFTER` gives its frame back.
         crate::popup_pause::release_hidden_frames(Instant::now());
+        // Sleep questions whose page answered, or that have waited long
+        // enough (`sleep::SLEEP_WAIT`), are answered here.
+        self.delegate.settle_sleeps(Instant::now());
+        if self.delegate.sleeps_pending() {
+            // Come back within the wait even if nothing else asks for a turn.
+            self.shared.pump.schedule(50);
+        }
         // Strips held for a tab's id, and answers held for a strip.
         self.extensions.tick_bridge();
         self.shared.pump.after_spin(started.elapsed());

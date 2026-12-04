@@ -308,6 +308,15 @@ mod stub {
 
         pub(crate) fn tick_bridge(&self) {}
 
+        /// No bridge here, so no other user of a tab's DevTools channel:
+        /// 0 asks CEF for the browser's next id. An answer CEF gives
+        /// inside the call arrives before the question is moved to that
+        /// id and is dropped; the tab then stays awake as `NoAnswer`,
+        /// which is the safe side.
+        pub(crate) fn devtools_id(&self) -> i32 {
+            0
+        }
+
         pub(crate) fn release_bridge(&self) {}
 
         pub(crate) fn strip_changed(&self, _windows: &[osmena_engine::WindowStrip<'_>]) {}
@@ -990,6 +999,12 @@ mod native {
         /// open (`Bridge::reopen`). The engine calls this on its turn.
         pub(crate) fn poll_bridge(&self) {
             self.bridge.reopen();
+        }
+
+        /// The next DevTools message id for a tab's browser, from the hub's
+        /// counter that screenshots share (`Hub::next_devtools_id`).
+        pub(crate) fn devtools_id(&self) -> i32 {
+            self.hub.next_devtools_id()
         }
 
         /// Called after CEF's work on every turn: strips held for a tab's

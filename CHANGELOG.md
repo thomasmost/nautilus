@@ -10,6 +10,18 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Added
 
+- Tab sleeping. A tab left in the background for the time set in
+  Settings ("Tab sleep": 5, 10, 15 or 30 minutes, or Off; 15 to begin
+  with) is put to sleep: its page is closed and its memory given back,
+  and it stays in the strip, drawn faint, with its address, title and
+  icon. Click it and it reloads, with a "Memory saved" chip beside the
+  address bar. A tab stays awake while it is the one on show, plays
+  sound, uses the microphone or the camera, has the developer tools or
+  an extension's debugger attached, has edited form fields, is
+  downloading, has a popup it opened still open, or shows a page that
+  is not a web page. A tab that slept has lost its Back and Forward
+  history, its scroll position and anything typed that the check
+  missed.
 - Diagnostics. Nautilus keeps a run log and writes a report when the
   browser freezes or panics, when a tab's page crashes or stops
   answering, and when it finds input held that nothing released, in

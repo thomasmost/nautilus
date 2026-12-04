@@ -758,8 +758,7 @@ impl Hub {
             self.reply(call, Err(CAPTURE_FAILED.to_string()));
             return;
         };
-        let id = self.last_capture.get() + 1;
-        self.last_capture.set(id);
+        let id = self.next_devtools_id();
         self.captures.borrow_mut().insert(
             id,
             Capture {
@@ -779,6 +778,16 @@ impl Hub {
             self.captured(id, false, &[]);
         }
         (self.nudge)();
+    }
+
+    /// The next DevTools message id for a tab's browser. Screenshots and
+    /// the sleep question share the counter: CEF keeps a caller's id only
+    /// while it is not below the browser's next one, and nothing here
+    /// handles an id it replaced for a screenshot.
+    pub(crate) fn next_devtools_id(&self) -> i32 {
+        let id = self.last_capture.get() + 1;
+        self.last_capture.set(id);
+        id
     }
 
     /// Answers the DevTools results that came in, and fails the screenshots

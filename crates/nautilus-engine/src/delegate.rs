@@ -16,30 +16,32 @@ use cef::rc::Rc as _;
 use cef::{
     BeforeDownloadCallback, Browser, CefString, CefStringList, CefStringUserfree, Client,
     ContextMenuHandler, ContextMenuMediaType, ContextMenuParams, CursorInfo, CursorType,
-    DialogHandler, DisplayHandler, DownloadHandler, DownloadImageCallback, DownloadItem,
-    DownloadItemCallback, DragData, DragOperationsMask, Errorcode, FileDialogCallback,
-    FileDialogMode, FindHandler, Frame as CefFrame, Image, ImplBeforeDownloadCallback,
-    ImplBinaryValue, ImplBrowser, ImplBrowserHost, ImplClient, ImplContextMenuHandler,
-    ImplContextMenuParams, ImplDialogHandler, ImplDisplayHandler, ImplDownloadHandler,
-    ImplDownloadImageCallback, ImplDownloadItem, ImplDragData, ImplFileDialogCallback,
-    ImplFindHandler, ImplFrame, ImplImage, ImplKeyboardHandler, ImplLifeSpanHandler,
-    ImplLoadHandler, ImplMediaAccessCallback, ImplPermissionHandler, ImplRenderHandler,
-    ImplRequest, ImplRequestContext, ImplRequestHandler, ImplRunContextMenuCallback, KeyEvent,
-    KeyEventType, KeyboardHandler, LifeSpanHandler, LoadHandler, LogSeverity, MediaAccessCallback,
-    MenuModel, PaintElementType, PermissionHandler, ProcessId, ProcessMessage, Rect, RenderHandler,
-    Request, RequestContext, RequestHandler, RunContextMenuCallback, ScreenInfo, TerminationStatus,
-    TransitionType, UnresponsiveProcessCallback, WindowOpenDisposition, WrapClient,
-    WrapContextMenuHandler, WrapDialogHandler, WrapDisplayHandler, WrapDownloadHandler,
+    DevToolsMessageObserver, DialogHandler, DisplayHandler, DownloadHandler, DownloadImageCallback,
+    DownloadItem, DownloadItemCallback, DragData, DragOperationsMask, Errorcode,
+    FileDialogCallback, FileDialogMode, FindHandler, Frame as CefFrame, Image,
+    ImplBeforeDownloadCallback, ImplBinaryValue, ImplBrowser, ImplBrowserHost, ImplClient,
+    ImplContextMenuHandler, ImplContextMenuParams, ImplDevToolsMessageObserver, ImplDialogHandler,
+    ImplDisplayHandler, ImplDownloadHandler, ImplDownloadImageCallback, ImplDownloadItem,
+    ImplDragData, ImplFileDialogCallback, ImplFindHandler, ImplFrame, ImplImage,
+    ImplKeyboardHandler, ImplLifeSpanHandler, ImplLoadHandler, ImplMediaAccessCallback,
+    ImplPermissionHandler, ImplRenderHandler, ImplRequest, ImplRequestContext, ImplRequestHandler,
+    ImplRunContextMenuCallback, KeyEvent, KeyEventType, KeyboardHandler, LifeSpanHandler,
+    LoadHandler, LogSeverity, MediaAccessCallback, MenuModel, PaintElementType, PermissionHandler,
+    ProcessId, ProcessMessage, Rect, Registration, RenderHandler, Request, RequestContext,
+    RequestHandler, RunContextMenuCallback, ScreenInfo, TerminationStatus, TransitionType,
+    UnresponsiveProcessCallback, WindowOpenDisposition, WrapClient, WrapContextMenuHandler,
+    WrapDevToolsMessageObserver, WrapDialogHandler, WrapDisplayHandler, WrapDownloadHandler,
     WrapDownloadImageCallback, WrapFindHandler, WrapKeyboardHandler, WrapLifeSpanHandler,
     WrapLoadHandler, WrapPermissionHandler, WrapRenderHandler, WrapRequestHandler, wrap_client,
-    wrap_context_menu_handler, wrap_dialog_handler, wrap_display_handler, wrap_download_handler,
-    wrap_download_image_callback, wrap_find_handler, wrap_keyboard_handler, wrap_life_span_handler,
-    wrap_load_handler, wrap_permission_handler, wrap_render_handler, wrap_request_handler,
+    wrap_context_menu_handler, wrap_dev_tools_message_observer, wrap_dialog_handler,
+    wrap_display_handler, wrap_download_handler, wrap_download_image_callback, wrap_find_handler,
+    wrap_keyboard_handler, wrap_life_span_handler, wrap_load_handler, wrap_permission_handler,
+    wrap_render_handler, wrap_request_handler,
 };
 use osmena_core::{
     BlockedSites, Cursor, DownloadPolicy, DownloadReport, DownloadState, EditState, EngineEvent,
     ExtensionReply, ExtensionRequest, ExtensionSource, LoadState, Media, MediaKind, MediaRequest,
-    Misspelling, PageContext, PendingTab, RgbaImage, TabId,
+    Misspelling, PageContext, PendingTab, RgbaImage, SleepRefusal, SleepVerdict, TabId,
 };
 use url::Url;
 
@@ -83,6 +85,14 @@ pub(crate) const ENGINE_TOKEN: u64 = 1 << 63;
 /// enough that flipping between two tabs never repaints from nothing.
 pub(crate) const FRAME_RELEASE_AFTER: Duration = Duration::from_secs(30);
 
+/// A question to a tab's page about its sleep, not yet answered.
+struct SleepAsk {
+    tab: TabId,
+    started: Instant,
+    /// The DevTools observer that hears the answer; `None` in tests.
+    observer: Option<Registration>,
+}
+
 /// Shared by every tab of one profile: the event queue and the tabs page
 /// content asked for.
 #[derive(Default)]
@@ -119,6 +129,17 @@ pub(crate) struct DelegateState {
     /// The callback that cancels, pauses or resumes each download that
     /// is going, by Chromium's id for it.
     downloads: RefCell<HashMap<u32, DownloadItemCallback>>,
+    /// The tab each running download was started from, by Chromium's
+    /// download id: a tab with one is not put to sleep, since nobody has
+    /// checked that a download outlives its browser.
+    download_tabs: RefCell<HashMap<u32, TabId>>,
+    /// Sleep questions in flight, by DevTools message id.
+    sleep_asks: RefCell<HashMap<i32, SleepAsk>>,
+    /// Their results as the observers heard them, for the next turn.
+    sleep_results: RefCell<Vec<(i32, bool, Vec<u8>)>>,
+    /// Observers no longer needed, dropped a turn later and never inside
+    /// their own callback.
+    sleep_spent: RefCell<Vec<Registration>>,
     /// The sites the profile blocks, as the shell last said; a
     /// main-frame navigation to one is cancelled in `on_before_browse`.
     blocked: RefCell<BlockedSites>,
@@ -222,6 +243,132 @@ impl DelegateState {
 
     pub(crate) fn push(&self, event: EngineEvent) {
         self.events.borrow_mut().push_back(event);
+    }
+
+    /// A download changed: `running` while it is in progress or paused.
+    pub(crate) fn note_download(&self, id: u32, tab: Option<TabId>, running: bool) {
+        let mut tabs = self.download_tabs.borrow_mut();
+        match tab {
+            Some(tab) if running => {
+                tabs.insert(id, tab);
+            }
+            _ => {
+                tabs.remove(&id);
+            }
+        }
+    }
+
+    /// How many downloads started from `tab` are still going.
+    pub(crate) fn downloads_of(&self, tab: TabId) -> usize {
+        self.download_tabs
+            .borrow()
+            .values()
+            .filter(|owner| **owner == tab)
+            .count()
+    }
+
+    /// A sleep question for `tab` is about to be sent under `id`.
+    /// Recorded before the call: CEF can answer inside it.
+    pub(crate) fn begin_sleep_ask(
+        &self,
+        id: i32,
+        tab: TabId,
+        now: Instant,
+        observer: Option<Registration>,
+    ) {
+        self.sleep_asks.borrow_mut().insert(
+            id,
+            SleepAsk {
+                tab,
+                started: now,
+                observer,
+            },
+        );
+    }
+
+    /// CEF sent the question under another id than the one asked for.
+    pub(crate) fn renumber_sleep_ask(&self, from: i32, to: i32) {
+        let mut asks = self.sleep_asks.borrow_mut();
+        if let Some(ask) = asks.remove(&from) {
+            asks.insert(to, ask);
+        }
+    }
+
+    /// The question could not be sent: the tab stays awake.
+    pub(crate) fn fail_sleep_ask(&self, id: i32) {
+        let ask = self.sleep_asks.borrow_mut().remove(&id);
+        if let Some(ask) = ask {
+            self.end_sleep_ask(ask, SleepVerdict::Refused(SleepRefusal::NoAnswer));
+        }
+    }
+
+    /// The tab is closing: its questions end with nobody to tell.
+    pub(crate) fn forget_sleep_asks(&self, tab: TabId) {
+        let mut asks = self.sleep_asks.borrow_mut();
+        let ids: Vec<i32> = asks
+            .iter()
+            .filter(|(_, ask)| ask.tab == tab)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut spent = self.sleep_spent.borrow_mut();
+        for id in ids {
+            if let Some(observer) = asks.remove(&id).and_then(|ask| ask.observer) {
+                spent.push(observer);
+            }
+        }
+    }
+
+    /// A DevTools result arrived on a browser with a question in flight.
+    /// Called from the observer's callback, so it only notes the result:
+    /// every observer on a browser hears every result, and one that is
+    /// not a question's is dropped here.
+    pub(crate) fn sleep_answered(&self, id: i32, success: bool, result: &[u8]) {
+        if self.sleep_asks.borrow().contains_key(&id) {
+            self.sleep_results
+                .borrow_mut()
+                .push((id, success, result.to_vec()));
+        }
+    }
+
+    /// Whether any sleep question is waiting for its answer or its time.
+    pub(crate) fn sleeps_pending(&self) -> bool {
+        !self.sleep_asks.borrow().is_empty()
+    }
+
+    /// The engine's turn: answer the questions whose result is in, and
+    /// those that have waited `sleep::SLEEP_WAIT`.
+    pub(crate) fn settle_sleeps(&self, now: Instant) {
+        drop(std::mem::take(&mut *self.sleep_spent.borrow_mut()));
+        let results = std::mem::take(&mut *self.sleep_results.borrow_mut());
+        for (id, success, result) in results {
+            let ask = self.sleep_asks.borrow_mut().remove(&id);
+            if let Some(ask) = ask {
+                self.end_sleep_ask(ask, crate::sleep::page_verdict(success, &result));
+            }
+        }
+        let late: Vec<i32> = self
+            .sleep_asks
+            .borrow()
+            .iter()
+            .filter(|(_, ask)| crate::sleep::spent(ask.started, now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in late {
+            let ask = self.sleep_asks.borrow_mut().remove(&id);
+            if let Some(ask) = ask {
+                self.end_sleep_ask(ask, SleepVerdict::Refused(SleepRefusal::NoAnswer));
+            }
+        }
+    }
+
+    fn end_sleep_ask(&self, ask: SleepAsk, verdict: SleepVerdict) {
+        if let Some(observer) = ask.observer {
+            self.sleep_spent.borrow_mut().push(observer);
+        }
+        self.push(EngineEvent::SleepAnswer {
+            tab: ask.tab,
+            verdict,
+        });
     }
 
     /// The profile's browsers are created in `context` from now on.
@@ -647,6 +794,10 @@ pub(crate) struct ViewState {
     held: RefCell<Vec<HeldEvent>>,
     /// For a popup's view: who opened it, until its browser exists.
     popup: Cell<Option<PopupRequest>>,
+    /// The tab whose page opened this view as a popup; `None` for every
+    /// other view. Kept for the view's life: a tab with an open popup is
+    /// not put to sleep, since the popup's `window.opener` would die.
+    opened_by: Cell<Option<TabId>>,
     /// The native window the tab belongs to, which a popup of this tab
     /// belongs to as well.
     pub parent: cef::sys::cef_window_handle_t,
@@ -753,6 +904,12 @@ impl ViewState {
     /// tab's popup widget is open (`popup_pause`).
     pub(crate) fn wants_hidden(&self) -> bool {
         self.paused.get() || (self.hidden.get() && !self.debugged.get())
+    }
+
+    /// Whether this view is a popup that `tab`'s page opened and that is
+    /// still open.
+    pub(crate) fn is_open_popup_of(&self, tab: TabId) -> bool {
+        self.opened_by.get() == Some(tab) && !self.gone.get() && !self.closing.get()
     }
 
     /// `TabHost::hide`, or a view made hidden: the wait for the frame's
@@ -913,6 +1070,7 @@ impl ViewState {
             tab: Cell::new(Some(tab)),
             held: RefCell::new(Vec::new()),
             popup: Cell::new(None),
+            opened_by: Cell::new(None),
             parent,
             delegate,
             dip_size: Cell::new(dip_size),
@@ -990,6 +1148,7 @@ impl ViewState {
         ViewState {
             tab: Cell::new(None),
             popup: Cell::new(Some(PopupRequest { opener, background })),
+            opened_by: Cell::new(Some(opener)),
             ..ViewState::new(
                 opener,
                 self.delegate.clone(),
@@ -1104,6 +1263,32 @@ struct TabHandlers {
     keyboard: KeyboardHandler,
     dialog: DialogHandler,
     view: Rc<ViewState>,
+}
+
+// Hears every DevTools result on a tab's browser and notes the sleep
+// question's among them (`DelegateState::sleep_answered`). Modelled on
+// `CaptureObserver` (`bridge/hub.rs`).
+wrap_dev_tools_message_observer! {
+    pub(crate) struct SleepObserver {
+        delegate: Weak<DelegateState>,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_id: ::std::os::raw::c_int,
+            success: ::std::os::raw::c_int,
+            result: Option<&[u8]>,
+        ) {
+            crate::guard::run("SleepObserver::on_dev_tools_method_result", || {
+                let Some(delegate) = self.delegate.upgrade() else {
+                    return;
+                };
+                delegate.sleep_answered(message_id, success != 0, result.unwrap_or_default());
+            })
+        }
+    }
 }
 
 /// Empty the folder a pending load left for the next file dialog.
@@ -2688,6 +2873,11 @@ wrap_download_handler! {
                     }
                 };
                 drop(displaced);
+                self.view.delegate.note_download(
+                    id,
+                    self.view.tab(),
+                    matches!(state, DownloadState::InProgress | DownloadState::Paused),
+                );
                 let Ok(url) = Url::parse(&url_text) else {
                     return;
                 };
@@ -2861,7 +3051,9 @@ mod tests {
     };
     use crate::panel::PanelNotice;
     use cef::WindowOpenDisposition;
-    use osmena_core::{EngineEvent, ExtensionReply, ExtensionRequest, TabId, WindowId};
+    use osmena_core::{
+        EngineEvent, ExtensionReply, ExtensionRequest, SleepRefusal, SleepVerdict, TabId, WindowId,
+    };
     use std::cell::Cell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -3131,6 +3323,134 @@ mod tests {
             "the next due sweep lets it go again"
         );
         assert!(tab.frame.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_popup_remembers_who_opened_it_until_it_is_gone() {
+        let delegate = Rc::new(DelegateState::default());
+        let opener = view(&delegate, TabId(5));
+        let popup = opener.popup_of(TabId(5), false);
+        assert!(popup.is_open_popup_of(TabId(5)));
+        assert!(!popup.is_open_popup_of(TabId(6)));
+        assert!(
+            !opener.is_open_popup_of(TabId(5)),
+            "a tab is not its own popup"
+        );
+        popup.gone.set(true);
+        assert!(!popup.is_open_popup_of(TabId(5)));
+    }
+
+    #[test]
+    fn a_tabs_running_downloads_are_counted_until_they_end() {
+        let delegate = DelegateState::default();
+        delegate.note_download(11, Some(TabId(5)), true);
+        delegate.note_download(12, Some(TabId(5)), true);
+        delegate.note_download(13, Some(TabId(6)), true);
+        assert_eq!(delegate.downloads_of(TabId(5)), 2);
+        delegate.note_download(11, Some(TabId(5)), false);
+        assert_eq!(delegate.downloads_of(TabId(5)), 1);
+        delegate.note_download(12, None, true);
+        assert_eq!(
+            delegate.downloads_of(TabId(5)),
+            0,
+            "a view with no tab owns nothing"
+        );
+        assert_eq!(delegate.downloads_of(TabId(6)), 1);
+    }
+
+    fn sleep_answers(delegate: &DelegateState) -> Vec<(TabId, SleepVerdict)> {
+        delegate
+            .drain()
+            .into_iter()
+            .filter_map(|event| match event {
+                EngineEvent::SleepAnswer { tab, verdict } => Some((tab, verdict)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const MAY: &[u8] =
+        br#"{"result":{"type":"object","value":{"audio":false,"edits":false,"document":false}}}"#;
+
+    #[test]
+    fn a_pages_answer_becomes_the_tabs_verdict_at_the_next_turn() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.sleep_answered(1_000_001, true, MAY);
+        assert!(
+            sleep_answers(&delegate).is_empty(),
+            "not inside the callback"
+        );
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::May)]
+        );
+        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        assert!(sleep_answers(&delegate).is_empty(), "answered once");
+    }
+
+    #[test]
+    fn a_result_for_another_question_is_not_this_ones() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.sleep_answered(1, true, MAY);
+        delegate.sleep_answered(1_000_009, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert!(sleep_answers(&delegate).is_empty());
+    }
+
+    #[test]
+    fn a_page_that_does_not_answer_in_time_is_no_answer() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.settle_sleeps(asked + crate::sleep::SLEEP_WAIT - Duration::from_millis(1));
+        assert!(sleep_answers(&delegate).is_empty());
+        delegate.settle_sleeps(asked + crate::sleep::SLEEP_WAIT);
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::Refused(SleepRefusal::NoAnswer))]
+        );
+        // The page's answer, too late.
+        delegate.sleep_answered(1_000_001, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_secs(5));
+        assert!(sleep_answers(&delegate).is_empty());
+    }
+
+    #[test]
+    fn a_question_cef_renumbered_is_answered_under_its_new_number() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.renumber_sleep_ask(1_000_001, 1_000_040);
+        delegate.sleep_answered(1_000_040, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::May)]
+        );
+    }
+
+    #[test]
+    fn a_question_that_could_not_be_sent_and_a_closed_tabs_question() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.fail_sleep_ask(1_000_001);
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::Refused(SleepRefusal::NoAnswer))]
+        );
+        delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
+        delegate.forget_sleep_asks(TabId(6));
+        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        assert!(
+            sleep_answers(&delegate).is_empty(),
+            "the tab is gone: nobody to tell"
+        );
     }
 
     fn view(delegate: &Rc<DelegateState>, tab: TabId) -> ViewState {

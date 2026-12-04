@@ -178,6 +178,26 @@ pub(crate) fn release_all() {
     }
 }
 
+/// How many popups opened by `tab`'s page, in the profile of `delegate`,
+/// are still open. The list is the process's, and tab ids are a
+/// profile's, so the profile is told by its delegate.
+pub(crate) fn open_popups_of(
+    delegate: &Rc<crate::delegate::DelegateState>,
+    tab: osmena_core::TabId,
+) -> usize {
+    let views: Vec<Rc<ViewState>> = STATE.with_borrow(|state| {
+        state
+            .views
+            .iter()
+            .filter_map(|tracked| tracked.view.upgrade())
+            .collect()
+    });
+    views
+        .iter()
+        .filter(|view| Rc::ptr_eq(&view.delegate, delegate) && view.is_open_popup_of(tab))
+        .count()
+}
+
 /// The browser `id` is closing: its view paints no more, and a pause
 /// held for its popup widget ends.
 pub(crate) fn forget(id: c_int) {

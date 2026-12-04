@@ -1,0 +1,270 @@
+//! Whether a tab may be put to sleep: the pure half.
+//!
+//! The model asks through `TabHost::ask_sleep` for a live tab behind
+//! another. What the engine already knows about the view is a
+//! `SleepReading`, and `first_refusal` says whether that alone keeps the
+//! tab awake. If not, `SCRIPT` is evaluated in the page and
+//! `page_verdict` reads its answer; a page that has not answered after
+//! `SLEEP_WAIT` is `NoAnswer`. The host and the delegate do the asking
+//! (`host.rs`, `delegate.rs`); nothing here touches the engine.
+
+use std::time::{Duration, Instant};
+
+use osmena_core::{SleepRefusal, SleepVerdict};
+
+/// The script evaluated in the page: `{ audio, edits }`.
+pub(crate) const SCRIPT: &str = include_str!("sleep_check.js");
+
+/// How long the page has to answer.
+pub(crate) const SLEEP_WAIT: Duration = Duration::from_secs(2);
+
+/// What the engine knows about a view the moment it is asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SleepReading {
+    /// The host has a tab's view under the id, with a browser, not
+    /// closing. A side panel's view is not one.
+    pub tab: bool,
+    /// The developer tools are open on it.
+    pub dev_tools: bool,
+    /// An extension's debugger is attached.
+    pub debugged: bool,
+    /// A drag started on it is still held.
+    pub dragging: bool,
+    /// Requests for the microphone or the camera not yet answered.
+    pub media_requests: usize,
+    /// Its page has stopped answering and the user has not said what to do.
+    pub unresponsive: bool,
+    /// Popups it opened that are still open.
+    pub popups: usize,
+    /// Downloads it started that are still going.
+    pub downloads: usize,
+}
+
+/// The reason, if any, that the engine keeps the tab awake without
+/// asking its page.
+pub(crate) fn first_refusal(view: &SleepReading) -> Option<SleepRefusal> {
+    if !view.tab {
+        return Some(SleepRefusal::Busy);
+    }
+    if view.dev_tools {
+        return Some(SleepRefusal::DevTools);
+    }
+    if view.debugged {
+        return Some(SleepRefusal::Debugger);
+    }
+    if view.dragging || view.media_requests > 0 || view.unresponsive {
+        return Some(SleepRefusal::Busy);
+    }
+    if view.popups > 0 {
+        return Some(SleepRefusal::Popup);
+    }
+    if view.downloads > 0 {
+        return Some(SleepRefusal::Download);
+    }
+    None
+}
+
+/// The verdict from the page's answer to `SCRIPT`: `result` is the
+/// DevTools result of `Runtime.evaluate` as CEF hands it over. Anything
+/// but three booleans (a failed call, a script that threw, a page that
+/// replaced the DOM's classes) is no answer: the tab stays awake.
+pub(crate) fn page_verdict(success: bool, result: &[u8]) -> SleepVerdict {
+    let refused = SleepVerdict::Refused;
+    if !success {
+        return refused(SleepRefusal::NoAnswer);
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(result).unwrap_or_default();
+    if parsed.get("exceptionDetails").is_some() {
+        return refused(SleepRefusal::NoAnswer);
+    }
+    let value = parsed.get("result").and_then(|r| r.get("value"));
+    let flag = |name: &str| value.and_then(|v| v.get(name)).and_then(|f| f.as_bool());
+    match (flag("document"), flag("audio"), flag("edits")) {
+        (Some(true), _, _) => refused(SleepRefusal::NotAPage),
+        (Some(false), Some(true), _) => refused(SleepRefusal::Audio),
+        (Some(false), Some(false), Some(true)) => refused(SleepRefusal::FormEdits),
+        (Some(false), Some(false), Some(false)) => SleepVerdict::May,
+        _ => refused(SleepRefusal::NoAnswer),
+    }
+}
+
+/// Whether a question asked at `started` has waited long enough.
+pub(crate) fn spent(started: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(started) >= SLEEP_WAIT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet() -> SleepReading {
+        SleepReading {
+            tab: true,
+            ..SleepReading::default()
+        }
+    }
+
+    #[test]
+    fn a_quiet_tab_is_refused_by_nothing_the_engine_knows() {
+        assert_eq!(first_refusal(&quiet()), None);
+    }
+
+    #[test]
+    fn a_view_that_is_no_tab_is_busy() {
+        assert_eq!(
+            first_refusal(&SleepReading::default()),
+            Some(SleepRefusal::Busy)
+        );
+    }
+
+    #[test]
+    fn each_thing_the_engine_knows_keeps_the_tab_awake_for_its_own_reason() {
+        let cases = [
+            (
+                SleepReading {
+                    dev_tools: true,
+                    ..quiet()
+                },
+                SleepRefusal::DevTools,
+            ),
+            (
+                SleepReading {
+                    debugged: true,
+                    ..quiet()
+                },
+                SleepRefusal::Debugger,
+            ),
+            (
+                SleepReading {
+                    dragging: true,
+                    ..quiet()
+                },
+                SleepRefusal::Busy,
+            ),
+            (
+                SleepReading {
+                    media_requests: 1,
+                    ..quiet()
+                },
+                SleepRefusal::Busy,
+            ),
+            (
+                SleepReading {
+                    unresponsive: true,
+                    ..quiet()
+                },
+                SleepRefusal::Busy,
+            ),
+            (
+                SleepReading {
+                    popups: 1,
+                    ..quiet()
+                },
+                SleepRefusal::Popup,
+            ),
+            (
+                SleepReading {
+                    downloads: 2,
+                    ..quiet()
+                },
+                SleepRefusal::Download,
+            ),
+        ];
+        for (reading, why) in cases {
+            assert_eq!(first_refusal(&reading), Some(why), "{reading:?}");
+        }
+    }
+
+    #[test]
+    fn open_developer_tools_are_the_reason_given_before_any_other() {
+        let everything = SleepReading {
+            tab: true,
+            dev_tools: true,
+            debugged: true,
+            dragging: true,
+            media_requests: 1,
+            unresponsive: true,
+            popups: 1,
+            downloads: 1,
+        };
+        assert_eq!(first_refusal(&everything), Some(SleepRefusal::DevTools));
+    }
+
+    fn answer(value: &str) -> Vec<u8> {
+        format!(r#"{{"result":{{"type":"object","value":{value}}}}}"#).into_bytes()
+    }
+
+    const QUIET: &str = r#"{"audio":false,"edits":false,"document":false}"#;
+
+    #[test]
+    fn a_page_with_nothing_to_lose_may_sleep() {
+        assert_eq!(page_verdict(true, &answer(QUIET)), SleepVerdict::May);
+    }
+
+    #[test]
+    fn sound_and_edits_keep_the_tab_awake_and_sound_is_named_first() {
+        let refused = |value: &str| page_verdict(true, &answer(value));
+        assert_eq!(
+            refused(r#"{"audio":true,"edits":false,"document":false}"#),
+            SleepVerdict::Refused(SleepRefusal::Audio)
+        );
+        assert_eq!(
+            refused(r#"{"audio":false,"edits":true,"document":false}"#),
+            SleepVerdict::Refused(SleepRefusal::FormEdits)
+        );
+        assert_eq!(
+            refused(r#"{"audio":true,"edits":true,"document":false}"#),
+            SleepVerdict::Refused(SleepRefusal::Audio)
+        );
+    }
+
+    #[test]
+    fn a_document_in_the_viewer_is_not_a_page_whatever_else_is_said() {
+        assert_eq!(
+            page_verdict(
+                true,
+                &answer(r#"{"audio":false,"edits":false,"document":true}"#)
+            ),
+            SleepVerdict::Refused(SleepRefusal::NotAPage)
+        );
+        assert_eq!(
+            page_verdict(
+                true,
+                &answer(r#"{"audio":true,"edits":true,"document":true}"#)
+            ),
+            SleepVerdict::Refused(SleepRefusal::NotAPage)
+        );
+    }
+
+    #[test]
+    fn anything_but_three_booleans_is_no_answer() {
+        let none = SleepVerdict::Refused(SleepRefusal::NoAnswer);
+        assert_eq!(page_verdict(false, &answer(QUIET)), none);
+        assert_eq!(page_verdict(true, b"not json"), none);
+        assert_eq!(page_verdict(true, b""), none);
+        assert_eq!(
+            page_verdict(true, &answer(r#"{"audio":false,"edits":false}"#)),
+            none
+        );
+        assert_eq!(
+            page_verdict(true, &answer(r#"{"audio":false,"document":false}"#)),
+            none
+        );
+        assert_eq!(
+            page_verdict(
+                true,
+                &answer(r#"{"audio":"no","edits":false,"document":false}"#)
+            ),
+            none
+        );
+        let threw = br#"{"result":{"type":"object"},"exceptionDetails":{"text":"Uncaught"}}"#;
+        assert_eq!(page_verdict(true, threw), none);
+    }
+
+    #[test]
+    fn a_question_is_spent_after_the_wait() {
+        let asked = Instant::now();
+        assert!(!spent(asked, asked + SLEEP_WAIT - Duration::from_millis(1)));
+        assert!(spent(asked, asked + SLEEP_WAIT));
+    }
+}
