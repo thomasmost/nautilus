@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use osmena_core::{SleepRefusal, SleepVerdict};
 
-/// The script evaluated in the page: `{ audio, edits }`.
+/// The script evaluated in the page: `{ audio, edits, document }`, with
+/// the DevTools console's Command Line API in scope
+/// (`devtools::evaluate_with_command_line_api`). A `beforeunload` handler
+/// is reported as an edit.
 pub(crate) const SCRIPT: &str = include_str!("sleep_check.js");
 
 /// How long the page has to answer.
@@ -38,12 +41,29 @@ pub(crate) struct SleepReading {
     /// still open. Each keeps it awake: the engine cannot tell whether a
     /// popup kept its `window.opener`, and if it did, that would die.
     pub popups: usize,
+    /// It is itself such a popup, adopted as a tab, and the view that
+    /// opened it is still open: asleep, it would come back without its
+    /// `window.opener`, and the opener's handle on it would read closed.
+    /// A popup whose opener is gone may sleep.
+    pub opener_open: bool,
     /// Downloads it started that are still going.
     pub downloads: usize,
 }
 
 /// The reason, if any, that the engine keeps the tab awake without
-/// asking its page.
+/// asking its page. The first that applies, in this order:
+/// 1. a view that is no tab, has no browser or is closing: `Busy`;
+/// 2. its developer tools open: `DevTools`;
+/// 3. an extension's debugger attached: `Debugger`;
+/// 4. a drag held, a media request unanswered or a page that stopped
+///    answering: `Busy`;
+/// 5. a popup it opened still open, or its own opener still open:
+///    `Popup`;
+/// 6. a download it started still going: `Download`.
+///
+/// Taken when the question is asked, and again when the page's answer
+/// would let it sleep (`DelegateState::settle_sleeps`), so what started
+/// while the page was answering still keeps it awake.
 pub(crate) fn first_refusal(view: &SleepReading) -> Option<SleepRefusal> {
     if !view.tab {
         return Some(SleepRefusal::Busy);
@@ -57,7 +77,7 @@ pub(crate) fn first_refusal(view: &SleepReading) -> Option<SleepRefusal> {
     if view.dragging || view.media_requests > 0 || view.unresponsive {
         return Some(SleepRefusal::Busy);
     }
-    if view.popups > 0 {
+    if view.popups > 0 || view.opener_open {
         return Some(SleepRefusal::Popup);
     }
     if view.downloads > 0 {
@@ -166,6 +186,13 @@ mod tests {
             ),
             (
                 SleepReading {
+                    opener_open: true,
+                    ..quiet()
+                },
+                SleepRefusal::Popup,
+            ),
+            (
+                SleepReading {
                     downloads: 2,
                     ..quiet()
                 },
@@ -187,9 +214,61 @@ mod tests {
             media_requests: 1,
             unresponsive: true,
             popups: 1,
+            opener_open: true,
             downloads: 1,
         };
         assert_eq!(first_refusal(&everything), Some(SleepRefusal::DevTools));
+    }
+
+    /// A sign-in popup adopted as a tab and left behind its opener: asleep,
+    /// it would reload without `window.opener` and the opener's handle on it
+    /// would read closed. Once the opener is gone, nothing holds it.
+    #[test]
+    fn a_popup_whose_opener_is_still_open_stays_awake() {
+        let popup = SleepReading {
+            opener_open: true,
+            ..quiet()
+        };
+        assert_eq!(first_refusal(&popup), Some(SleepRefusal::Popup));
+        let orphan = SleepReading {
+            opener_open: false,
+            ..quiet()
+        };
+        assert_eq!(first_refusal(&orphan), None);
+    }
+
+    #[test]
+    fn an_open_opener_comes_after_each_busy_cause_and_before_a_download() {
+        let popup = SleepReading {
+            opener_open: true,
+            ..quiet()
+        };
+        let busy = [
+            SleepReading {
+                dragging: true,
+                ..popup.clone()
+            },
+            SleepReading {
+                media_requests: 1,
+                ..popup.clone()
+            },
+            SleepReading {
+                unresponsive: true,
+                ..popup.clone()
+            },
+        ];
+        for reading in busy {
+            assert_eq!(
+                first_refusal(&reading),
+                Some(SleepRefusal::Busy),
+                "{reading:?}"
+            );
+        }
+        let downloading = SleepReading {
+            downloads: 1,
+            ..popup
+        };
+        assert_eq!(first_refusal(&downloading), Some(SleepRefusal::Popup));
     }
 
     #[test]

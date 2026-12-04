@@ -561,8 +561,12 @@ impl osmena_engine::Engine for Engine {
         // A view hidden for `FRAME_RELEASE_AFTER` gives its frame back.
         crate::popup_pause::release_hidden_frames(Instant::now());
         // Sleep questions whose page answered, or that have waited long
-        // enough (`sleep::SLEEP_WAIT`), are answered here.
-        self.delegate.settle_sleeps(Instant::now());
+        // enough (`sleep::SLEEP_WAIT`), are answered here; a page's yes
+        // is checked against what the engine knows of the tab now.
+        let delegate = &self.delegate;
+        delegate.settle_sleeps(Instant::now(), &|tab| {
+            crate::host::sleep_reading_now(delegate, tab)
+        });
         if self.delegate.sleeps_pending() {
             // Come back within the wait even if nothing else asks for a turn.
             self.shared.pump.schedule(50);

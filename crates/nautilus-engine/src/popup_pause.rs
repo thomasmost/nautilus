@@ -199,6 +199,32 @@ pub(crate) fn open_popups_of(
         .count()
 }
 
+/// The view the tab `tab` of the profile of `delegate` is, with its
+/// browser, while the list has it: from the tab's making or adoption
+/// until its browser closes (`forget`). The list is read outside any
+/// other borrow, and the view's own cells are not touched here.
+pub(crate) fn view_of(
+    delegate: &Rc<crate::delegate::DelegateState>,
+    tab: osmena_core::TabId,
+) -> Option<(Rc<ViewState>, Browser)> {
+    STATE.with_borrow(|state| {
+        state.views.iter().find_map(|tracked| {
+            let view = tracked.view.upgrade()?;
+            (Rc::ptr_eq(&view.delegate, delegate) && view.tab() == Some(tab))
+                .then(|| (view, tracked.browser.clone()))
+        })
+    })
+}
+
+/// Whether the tab `tab` of the profile of `delegate` has a view that is
+/// open: on the list, neither gone nor closing.
+pub(crate) fn is_open(
+    delegate: &Rc<crate::delegate::DelegateState>,
+    tab: osmena_core::TabId,
+) -> bool {
+    view_of(delegate, tab).is_some_and(|(view, _)| !view.gone.get() && !view.closing.get())
+}
+
 /// The browser `id` is closing: its view paints no more, and a pause
 /// held for its popup widget ends.
 pub(crate) fn forget(id: c_int) {

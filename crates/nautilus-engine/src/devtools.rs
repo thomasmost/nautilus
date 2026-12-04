@@ -4,7 +4,8 @@
 //! waiting for them like for any browser.
 //!
 //! Also here: `evaluate`, the DevTools call the engine runs scripts in
-//! its own hidden pages with.
+//! its own hidden pages with, and `evaluate_with_command_line_api`, the
+//! same with the console's Command Line API, for the sleep question.
 
 use std::rc::Rc;
 
@@ -24,6 +25,28 @@ use crate::delegate::DelegateState;
 /// id to use, or 0 for the browser's next one. Returns the id the answer
 /// will carry, or `None` when the call was not sent.
 pub(crate) fn evaluate(host: &BrowserHost, id: i32, expression: &str) -> Option<i32> {
+    evaluate_in(host, id, expression, false)
+}
+
+/// `evaluate` with the DevTools console's Command Line API in scope
+/// (`includeCommandLineAPI`): `getEventListeners` and the rest, which a
+/// page's own scripts never see. For the sleep question alone
+/// (`sleep_check.js` asks for a page's `beforeunload` listeners); the
+/// bridge's scripts run without it.
+pub(crate) fn evaluate_with_command_line_api(
+    host: &BrowserHost,
+    id: i32,
+    expression: &str,
+) -> Option<i32> {
+    evaluate_in(host, id, expression, true)
+}
+
+fn evaluate_in(
+    host: &BrowserHost,
+    id: i32,
+    expression: &str,
+    command_line_api: bool,
+) -> Option<i32> {
     let mut params = cef::dictionary_value_create()?;
     params.set_string(
         Some(&"expression".into()),
@@ -31,6 +54,9 @@ pub(crate) fn evaluate(host: &BrowserHost, id: i32, expression: &str) -> Option<
     );
     params.set_bool(Some(&"awaitPromise".into()), 1);
     params.set_bool(Some(&"returnByValue".into()), 1);
+    if command_line_api {
+        params.set_bool(Some(&"includeCommandLineAPI".into()), 1);
+    }
     let sent =
         host.execute_dev_tools_method(id, Some(&"Runtime.evaluate".into()), Some(&mut params));
     (sent != 0).then_some(sent)

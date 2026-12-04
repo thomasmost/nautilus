@@ -15,20 +15,36 @@
 //   element with the keyboard, followed into open shadow roots, being a
 //   contenteditable, or a text field (a <textarea>, or an <input> of type
 //   text, search, email, url, tel, password or number) holding text.
+//   Also an edit: a `beforeunload` handler, the page's own guard of unsaved
+//   work, which a tab put to sleep never runs (the browser closes it without
+//   asking the page). Looked for on the top window and on every same-origin
+//   frame's window below it, at most MAX_FRAMES windows in all: the
+//   `onbeforeunload` property (which a <body onbeforeunload> attribute and
+//   `document.body.onbeforeunload` set too: they are the window's handler),
+//   and the listeners `getEventListeners` reports, the DevTools console's
+//   function, there because the engine evaluates this with the Command Line
+//   API (`devtools::evaluate_with_command_line_api`). Without that function
+//   only the property is seen; a frame it refuses is passed over.
 // - document: the tab shows the browser's own viewer of a PDF, not a page.
 // What it does not see: sound that no media element in the page plays (a
-// `new Audio()` never attached, Web Audio); anything inside an <iframe> or
-// a closed shadow root; a field of a page that keeps defaultValue in step
-// with the value (React) once the field has lost the keyboard; a
-// contenteditable without the keyboard. What it sees though nobody typed
-// (the safe side: the tab stays awake): a field a script or autofill filled
-// through .value; a field with the keyboard holding text.
+// `new Audio()` never attached, Web Audio); form fields and media inside an
+// <iframe> or a closed shadow root; a cross-origin frame's `beforeunload`
+// handler; unsaved work a page guards with no `beforeunload` handler at all
+// (or registers only once the user starts to leave); a page that defines a
+// global `getEventListeners` of its own, which hides the console's; a field
+// of a page that keeps defaultValue in step with the value (React) once the
+// field has lost the keyboard; a contenteditable without the keyboard. What
+// it sees though nobody typed (the safe side: the tab stays awake): a field
+// a script or autofill filled through .value; a field with the keyboard
+// holding text; a page that keeps a `beforeunload` handler with nothing
+// unsaved (some do, for analytics), which never sleeps.
 //
 // Cost: one walk visits every element of the page once, those of each open
 // shadow root too, as a querySelectorAll('*') would; a field of a type the
 // browser cleans costs one input element more, never attached, and past
 // PROBES of them the default is taken as it is (which can only keep the
-// tab awake).
+// tab awake). The look for a `beforeunload` handler visits at most
+// MAX_FRAMES windows and stops at the first handler.
 (() => {
   const viewer = document.contentType === 'application/pdf';
   // The walk: the form fields and the media elements of the document and of
@@ -145,5 +161,61 @@
           (active instanceof HTMLInputElement && TEXT.has(active.type))) &&
           active.value !== '')),
   );
-  return { audio, edits: typing || fields.some(edited), document: viewer };
+  // A `beforeunload` handler on a window: its property, or a listener the
+  // console's `getEventListeners` reports. Nothing here throws out.
+  const guards = (win) => {
+    try {
+      if (typeof win.onbeforeunload === 'function') {
+        return true;
+      }
+    } catch (e) {
+      return false;
+    }
+    try {
+      if (typeof getEventListeners === 'function') {
+        const listeners = getEventListeners(win);
+        const unload = listeners && listeners.beforeunload;
+        return Array.isArray(unload) && unload.length > 0;
+      }
+    } catch (e) {
+      // A window the function refuses: its property was read above.
+    }
+    return false;
+  };
+  // The top window, then the frames below it, breadth first, while a
+  // frame's document can be read (a cross-origin frame's throws).
+  const MAX_FRAMES = 50;
+  const unloadGuard = () => {
+    const windows = [window];
+    for (let i = 0; i < windows.length; i += 1) {
+      if (guards(windows[i])) {
+        return true;
+      }
+      let count = 0;
+      try {
+        count = windows[i].frames.length;
+      } catch (e) {
+        count = 0;
+      }
+      for (let j = 0; j < count && windows.length < MAX_FRAMES; j += 1) {
+        try {
+          const child = windows[i].frames[j];
+          if (child.document) {
+            windows.push(child);
+          }
+        } catch (e) {
+          // Cross-origin: not seen.
+        }
+      }
+    }
+    return false;
+  };
+  let unsaved = false;
+  try {
+    unsaved = unloadGuard();
+  } catch (e) {
+    // Not expected: the walk catches its own. Unsure is awake.
+    unsaved = true;
+  }
+  return { audio, edits: typing || unsaved || fields.some(edited), document: viewer };
 })()

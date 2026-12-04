@@ -269,6 +269,17 @@ impl DelegateState {
 
     /// A sleep question for `tab` is about to be sent under `id`.
     /// Recorded before the call: CEF can answer inside it.
+    ///
+    /// One question per tab is in flight. A question still pending for
+    /// `tab` is dropped first, with nobody told: the model asks again only
+    /// once it has ended its own earlier ask (a show or a navigation clears
+    /// `Tab::asking_sleep`), so it waits for one answer, the new
+    /// question's. Answering the old one, even `NoAnswer`, would clear the
+    /// new ask's flag in the model and make it ignore the new answer; and
+    /// a result the old one's page gives, from before the show or the
+    /// navigation, must not count as the new one's. Its result, waiting
+    /// or late, is dropped with it (`sleep_answered` notes only results
+    /// under an id still asked).
     pub(crate) fn begin_sleep_ask(
         &self,
         id: i32,
@@ -276,6 +287,24 @@ impl DelegateState {
         now: Instant,
         observer: Option<Registration>,
     ) {
+        let older: Vec<(i32, SleepAsk)> = {
+            let mut asks = self.sleep_asks.borrow_mut();
+            let ids: Vec<i32> = asks
+                .iter()
+                .filter(|(_, ask)| ask.tab == tab)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| asks.remove(&id).map(|ask| (id, ask)))
+                .collect()
+        };
+        if !older.is_empty() {
+            self.sleep_results
+                .borrow_mut()
+                .retain(|(id, _, _)| !older.iter().any(|(old, _)| old == id));
+            let mut spent = self.sleep_spent.borrow_mut();
+            spent.extend(older.into_iter().filter_map(|(_, ask)| ask.observer));
+        }
         self.sleep_asks.borrow_mut().insert(
             id,
             SleepAsk {
@@ -361,13 +390,46 @@ impl DelegateState {
 
     /// The engine's turn: answer the questions whose result is in, and
     /// those that have waited `sleep::SLEEP_WAIT`.
-    pub(crate) fn settle_sleeps(&self, now: Instant) {
+    ///
+    /// A page's answer that would let its tab sleep is checked against a
+    /// fresh reading first: `reread` is asked for the tab's reading now
+    /// (`host::sleep_reading_now` in the engine), and what
+    /// `sleep::first_refusal` finds in it wins, since a download, a popup,
+    /// a debugger, a drag, a media request or the developer tools can
+    /// have started while the page was answering. `reread` is called with
+    /// no borrow of this state held. When it finds no view, the tab was
+    /// closed meanwhile: the question ends with nobody told, as
+    /// `forget_sleep_asks` ends a closed tab's.
+    pub(crate) fn settle_sleeps(
+        &self,
+        now: Instant,
+        reread: &dyn Fn(TabId) -> Option<crate::sleep::SleepReading>,
+    ) {
         drop(std::mem::take(&mut *self.sleep_spent.borrow_mut()));
         let results = std::mem::take(&mut *self.sleep_results.borrow_mut());
         for (id, success, result) in results {
             let ask = self.sleep_asks.borrow_mut().remove(&id);
-            if let Some(ask) = ask {
-                self.end_sleep_ask(ask, crate::sleep::page_verdict(success, &result));
+            let Some(ask) = ask else {
+                continue;
+            };
+            let verdict = crate::sleep::page_verdict(success, &result);
+            if verdict != SleepVerdict::May {
+                self.end_sleep_ask(ask, verdict);
+                continue;
+            }
+            match reread(ask.tab) {
+                None => self.drop_sleep_ask(ask),
+                Some(reading) => match crate::sleep::first_refusal(&reading) {
+                    None => self.end_sleep_ask(ask, SleepVerdict::May),
+                    Some(why) => {
+                        log::debug!(
+                            "tab {}: stays awake after its page's answer, {}",
+                            ask.tab.0,
+                            why.reason()
+                        );
+                        self.end_sleep_ask(ask, SleepVerdict::Refused(why));
+                    }
+                },
             }
         }
         let late: Vec<i32> = self
@@ -385,14 +447,18 @@ impl DelegateState {
         }
     }
 
-    fn end_sleep_ask(&self, ask: SleepAsk, verdict: SleepVerdict) {
+    /// A question ends with nobody to tell: its observer goes at the
+    /// next settle.
+    fn drop_sleep_ask(&self, ask: SleepAsk) {
         if let Some(observer) = ask.observer {
             self.sleep_spent.borrow_mut().push(observer);
         }
-        self.push(EngineEvent::SleepAnswer {
-            tab: ask.tab,
-            verdict,
-        });
+    }
+
+    fn end_sleep_ask(&self, ask: SleepAsk, verdict: SleepVerdict) {
+        let tab = ask.tab;
+        self.drop_sleep_ask(ask);
+        self.push(EngineEvent::SleepAnswer { tab, verdict });
     }
 
     /// The profile's browsers are created in `context` from now on.
@@ -938,6 +1004,12 @@ impl ViewState {
     /// that did not, so every such popup keeps `tab` awake.
     pub(crate) fn is_open_popup_of(&self, tab: TabId) -> bool {
         self.opened_by.get() == Some(tab) && !self.gone.get() && !self.closing.get()
+    }
+
+    /// The tab whose page opened this view, if one did
+    /// (`sleep::SleepReading::opener_open` asks whether it is still open).
+    pub(crate) fn opened_by(&self) -> Option<TabId> {
+        self.opened_by.get()
     }
 
     /// `TabHost::hide`, or a view made hidden: the wait for the frame's
@@ -3408,6 +3480,144 @@ mod tests {
     const MAY: &[u8] =
         br#"{"result":{"type":"object","value":{"audio":false,"edits":false,"document":false}}}"#;
 
+    const EDITED: &[u8] =
+        br#"{"result":{"type":"object","value":{"audio":false,"edits":true,"document":false}}}"#;
+
+    /// A tab the engine knows nothing against, as the re-read finds it.
+    fn quiet_reading() -> crate::sleep::SleepReading {
+        crate::sleep::SleepReading {
+            tab: true,
+            ..crate::sleep::SleepReading::default()
+        }
+    }
+
+    /// The engine's turn, with every tab still open and quiet.
+    fn settle(delegate: &DelegateState, now: Instant) {
+        delegate.settle_sleeps(now, &|_| Some(quiet_reading()));
+    }
+
+    /// A tab asked about again before its first question was answered:
+    /// the first ends with nobody told, and its page's answer, however
+    /// late, is never taken for the second's.
+    #[test]
+    fn a_second_question_for_a_tab_ends_the_first_and_takes_none_of_its_answer() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        // The first page's answer is in, not yet settled.
+        delegate.sleep_answered(1_000_001, true, MAY);
+        delegate.begin_sleep_ask(1_000_002, TabId(5), asked, None);
+        assert_eq!(
+            delegate.sleep_asks.borrow().len(),
+            1,
+            "one question per tab in flight"
+        );
+        assert!(
+            sleep_answers(&delegate).is_empty(),
+            "the first question is not answered: the model waits for the second's"
+        );
+        settle(&delegate, asked + Duration::from_millis(50));
+        assert!(
+            sleep_answers(&delegate).is_empty(),
+            "the first page's waiting answer is dropped with its question"
+        );
+        // And one that comes after the second was asked.
+        delegate.sleep_answered(1_000_001, true, MAY);
+        settle(&delegate, asked + Duration::from_millis(60));
+        assert!(
+            sleep_answers(&delegate).is_empty(),
+            "the first page's late answer is dropped too"
+        );
+        assert!(delegate.sleeps_pending(), "the second still waits");
+        delegate.sleep_answered(1_000_002, true, EDITED);
+        settle(&delegate, asked + Duration::from_millis(70));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::Refused(SleepRefusal::FormEdits))],
+            "the second question gets its own page's answer, once"
+        );
+        settle(&delegate, asked + Duration::from_secs(10));
+        assert!(sleep_answers(&delegate).is_empty(), "answered once");
+    }
+
+    #[test]
+    fn a_second_question_leaves_another_tabs_question_alone() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
+        delegate.begin_sleep_ask(1_000_003, TabId(5), asked, None);
+        delegate.sleep_answered(1_000_002, true, MAY);
+        settle(&delegate, asked + Duration::from_millis(50));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(6), SleepVerdict::May)]
+        );
+    }
+
+    /// The page said yes, but while it answered the tab started something
+    /// the engine refuses for (here a download): the refusal wins.
+    #[test]
+    fn a_yes_that_a_fresh_reading_refuses_is_a_refusal() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.sleep_answered(1_000_001, true, MAY);
+        let reread = std::cell::Cell::new(0);
+        delegate.settle_sleeps(asked + Duration::from_millis(50), &|tab| {
+            reread.set(reread.get() + 1);
+            assert_eq!(tab, TabId(5));
+            Some(crate::sleep::SleepReading {
+                downloads: 1,
+                ..quiet_reading()
+            })
+        });
+        assert_eq!(reread.get(), 1, "read again once, for the yes");
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::Refused(SleepRefusal::Download))]
+        );
+        assert!(!delegate.sleeps_pending());
+    }
+
+    /// Only a yes is read again: a page's own refusal and a question that
+    /// ran out of time are answered as they are.
+    #[test]
+    fn only_a_yes_is_read_again() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
+        delegate.sleep_answered(1_000_001, true, EDITED);
+        delegate.settle_sleeps(asked + crate::sleep::SLEEP_WAIT, &|_| {
+            panic!("a refusal is not read again")
+        });
+        let mut answers = sleep_answers(&delegate);
+        answers.sort_by_key(|(tab, _)| tab.0);
+        assert_eq!(
+            answers,
+            vec![
+                (TabId(5), SleepVerdict::Refused(SleepRefusal::FormEdits)),
+                (TabId(6), SleepVerdict::Refused(SleepRefusal::NoAnswer)),
+            ]
+        );
+    }
+
+    /// The tab's view went while its page answered: it was closed, and a
+    /// closed tab's question ends with nobody to tell.
+    #[test]
+    fn a_yes_for_a_view_that_is_gone_is_answered_to_nobody() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.sleep_answered(1_000_001, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_millis(50), &|_| None);
+        assert!(sleep_answers(&delegate).is_empty());
+        assert!(!delegate.sleeps_pending(), "the question is over");
+        settle(&delegate, asked + Duration::from_secs(10));
+        assert!(sleep_answers(&delegate).is_empty(), "and stays so");
+    }
+
     #[test]
     fn a_pages_answer_becomes_the_tabs_verdict_at_the_next_turn() {
         let delegate = DelegateState::default();
@@ -3426,13 +3636,13 @@ mod tests {
             delegate.sleeps_pending(),
             "still pending after the answer, until the turn settles it"
         );
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_millis(50));
         assert!(!delegate.sleeps_pending(), "settled at the turn");
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(5), SleepVerdict::May)]
         );
-        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        settle(&delegate, asked + Duration::from_secs(10));
         assert!(sleep_answers(&delegate).is_empty(), "answered once");
     }
 
@@ -3443,7 +3653,7 @@ mod tests {
         delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
         delegate.sleep_answered(1, true, MAY);
         delegate.sleep_answered(1_000_009, true, MAY);
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_millis(50));
         assert!(sleep_answers(&delegate).is_empty());
     }
 
@@ -3452,16 +3662,19 @@ mod tests {
         let delegate = DelegateState::default();
         let asked = Instant::now();
         delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
-        delegate.settle_sleeps(asked + crate::sleep::SLEEP_WAIT - Duration::from_millis(1));
+        settle(
+            &delegate,
+            asked + crate::sleep::SLEEP_WAIT - Duration::from_millis(1),
+        );
         assert!(sleep_answers(&delegate).is_empty());
-        delegate.settle_sleeps(asked + crate::sleep::SLEEP_WAIT);
+        settle(&delegate, asked + crate::sleep::SLEEP_WAIT);
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(5), SleepVerdict::Refused(SleepRefusal::NoAnswer))]
         );
         // The page's answer, too late.
         delegate.sleep_answered(1_000_001, true, MAY);
-        delegate.settle_sleeps(asked + Duration::from_secs(5));
+        settle(&delegate, asked + Duration::from_secs(5));
         assert!(sleep_answers(&delegate).is_empty());
     }
 
@@ -3472,7 +3685,7 @@ mod tests {
         delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
         delegate.renumber_sleep_ask(1_000_001, 1_000_040);
         delegate.sleep_answered(1_000_040, true, MAY);
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_millis(50));
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(5), SleepVerdict::May)]
@@ -3503,8 +3716,8 @@ mod tests {
         // An answer under that number can be either tab's page's: no tab
         // gets it.
         delegate.sleep_answered(1_000_002, true, MAY);
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
-        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        settle(&delegate, asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_secs(10));
         assert!(
             sleep_answers(&delegate).is_empty(),
             "an answer under the shared number is dropped"
@@ -3524,8 +3737,8 @@ mod tests {
             delegate.sleep_results.borrow().is_empty(),
             "the waiting answer is discarded by the renumbering"
         );
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
-        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        settle(&delegate, asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_secs(10));
         let mut answers = sleep_answers(&delegate);
         answers.sort_by_key(|(tab, _)| tab.0);
         assert_eq!(
@@ -3546,7 +3759,7 @@ mod tests {
         delegate.renumber_sleep_ask(1_000_001, 1_000_001);
         assert!(sleep_answers(&delegate).is_empty(), "nothing is ended");
         delegate.sleep_answered(1_000_001, true, MAY);
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_millis(50));
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(5), SleepVerdict::May)]
@@ -3561,7 +3774,7 @@ mod tests {
         delegate.renumber_sleep_ask(1_000_001, 1_000_002);
         assert!(sleep_answers(&delegate).is_empty(), "nothing is ended");
         delegate.sleep_answered(1_000_002, true, MAY);
-        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        settle(&delegate, asked + Duration::from_millis(50));
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(6), SleepVerdict::May)]
@@ -3580,7 +3793,7 @@ mod tests {
         );
         delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
         delegate.forget_sleep_asks(TabId(6));
-        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        settle(&delegate, asked + Duration::from_secs(10));
         assert!(
             sleep_answers(&delegate).is_empty(),
             "the tab is gone: nobody to tell"

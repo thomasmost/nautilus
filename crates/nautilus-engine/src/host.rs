@@ -305,31 +305,13 @@ impl TabHost {
         }
     }
 
-    /// What `sleep::first_refusal` needs to know about `tab`.
+    /// What `sleep::first_refusal` needs to know about `tab`, when the
+    /// question is asked.
     fn sleep_reading(&self, tab: TabId) -> crate::sleep::SleepReading {
         let Some(entry) = self.tabs.get(tab) else {
             return crate::sleep::SleepReading::default();
         };
-        let view = &entry.view;
-        let host = entry.browser.host();
-        crate::sleep::SleepReading {
-            tab: host.is_some() && !view.is_panel() && !view.closing.get() && !view.gone.get(),
-            dev_tools: host.as_ref().is_some_and(|host| host.has_dev_tools() != 0),
-            debugged: view.debugged.get(),
-            // A cell that cannot be read is in use: count it as held.
-            dragging: view.drag.try_borrow().map_or(true, |drag| drag.is_some()),
-            media_requests: view
-                .media_requests
-                .try_borrow()
-                .map_or(1, |held| held.len()),
-            unresponsive: view.unresponsive_since.get().is_some()
-                || view
-                    .unresponsive_callback
-                    .try_borrow()
-                    .map_or(true, |held| held.is_some()),
-            popups: crate::popup_pause::open_popups_of(&self.delegate, tab),
-            downloads: self.delegate.downloads_of(tab),
-        }
+        reading_of(&self.delegate, tab, &entry.view, &entry.browser)
     }
 
     /// What `diagnose` reads for `view`, as plain values. A borrow taken
@@ -442,6 +424,52 @@ impl TabHost {
             .view
             .report(move |tab| EngineEvent::CursorChanged { tab, cursor });
     }
+}
+
+/// What `sleep::first_refusal` needs to know about the tab `tab`, whose
+/// view and browser these are. Every cell is read with `try_borrow`, and
+/// one that cannot be read counts as held.
+fn reading_of(
+    delegate: &Rc<DelegateState>,
+    tab: TabId,
+    view: &ViewState,
+    browser: &Browser,
+) -> crate::sleep::SleepReading {
+    let host = browser.host();
+    crate::sleep::SleepReading {
+        tab: host.is_some() && !view.is_panel() && !view.closing.get() && !view.gone.get(),
+        dev_tools: host.as_ref().is_some_and(|host| host.has_dev_tools() != 0),
+        debugged: view.debugged.get(),
+        // A cell that cannot be read is in use: count it as held.
+        dragging: view.drag.try_borrow().map_or(true, |drag| drag.is_some()),
+        media_requests: view
+            .media_requests
+            .try_borrow()
+            .map_or(1, |held| held.len()),
+        unresponsive: view.unresponsive_since.get().is_some()
+            || view
+                .unresponsive_callback
+                .try_borrow()
+                .map_or(true, |held| held.is_some()),
+        popups: crate::popup_pause::open_popups_of(delegate, tab),
+        opener_open: view
+            .opened_by()
+            .is_some_and(|opener| crate::popup_pause::is_open(delegate, opener)),
+        downloads: delegate.downloads_of(tab),
+    }
+}
+
+/// A fresh reading of the tab `tab` of the profile of `delegate`, taken
+/// in the engine's turn when its page's answer would let it sleep
+/// (`DelegateState::settle_sleeps`): the view is found on the process's
+/// list of views (`popup_pause::view_of`), since the turn has no host.
+/// `None` when the tab has no view any more.
+pub(crate) fn sleep_reading_now(
+    delegate: &Rc<DelegateState>,
+    tab: TabId,
+) -> Option<crate::sleep::SleepReading> {
+    let (view, browser) = crate::popup_pause::view_of(delegate, tab)?;
+    Some(reading_of(delegate, tab, &view, &browser))
 }
 
 /// What a page may do with files dragged in from another application:
@@ -1114,14 +1142,17 @@ impl TabHostApi for TabHost {
             return refuse(SleepRefusal::Busy);
         };
         // Nothing the engine knows keeps it awake: ask the page about
-        // sound and edited fields. The answer comes to the observer, is
-        // settled in the engine's turn, and is NoAnswer after two seconds.
+        // sound, edited fields and a `beforeunload` handler. The answer
+        // comes to the observer, is settled in the engine's turn (where a
+        // yes is checked against a fresh reading), and is NoAnswer after
+        // two seconds. A question still pending for the tab is dropped
+        // (`DelegateState::begin_sleep_ask`).
         let id = self.extensions.devtools_id();
         let mut observer = crate::delegate::SleepObserver::new(Rc::downgrade(&self.delegate));
         let registration = host.add_dev_tools_message_observer(Some(&mut observer));
         self.delegate
             .begin_sleep_ask(id, tab, Instant::now(), registration);
-        match crate::devtools::evaluate(&host, id, crate::sleep::SCRIPT) {
+        match crate::devtools::evaluate_with_command_line_api(&host, id, crate::sleep::SCRIPT) {
             Some(sent) if sent == id => {}
             // The id comes from a counter that never hands out a number
             // CEF gives its own messages (`Hub::next_devtools_id` with a
