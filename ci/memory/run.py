@@ -9,7 +9,9 @@ Serves ci/memory/pages over http://127.0.0.1, launches the bundle on a
 scratch --data-dir with TABS tabs (the last one shown), and prints each
 process kind's footprint (macOS's `footprint`, never RSS) once the pages
 have loaded and again after the hidden tabs have been hidden for a while,
-then the browser process's CPU time over an idle minute.
+then the browser process's CPU time over an idle minute, then the repaint
+tally of that minute: the frames the browser drew while idle and the causes
+osmena's log names for them (`osmena_shell::repaint`, debug, on stderr).
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -143,6 +145,51 @@ def page_for(path, pages):
     return fallback
 
 
+TALLY_LINE = re.compile(r"window \d+: (\d+) frames? since the last beat: (.*)$")
+# A part of a tally line starts with a count: "N for <cause>", "N with no cause
+# named", or "and N more". Splitting only before such a start lets a cause
+# hold ", " (osmena writes the causes joined by ", " and does not escape them).
+TALLY_PART_START = r"(?=\d+ for |\d+ with no cause named$|and \d+ more$)"
+TALLY_FOR = re.compile(r"^(\d+) for (.+)$")
+TALLY_UNNAMED = re.compile(r"^\d+ with no cause named$")
+TALLY_MORE = re.compile(r"^and \d+ more$")
+
+
+def tally_lines(text):
+    """The repaint tally lines of a log's text, as they are."""
+    return [line for line in text.splitlines() if TALLY_LINE.search(line)]
+
+
+def tally_of(lines):
+    """(beats, frames, {cause: count}) over the repaint tally lines of
+    `lines`. A beat is one tally line, and its frames are its leading count.
+    A cause is named by what follows "N for " (so it may hold " for ");
+    a line's "N with no cause named" counts under "(no cause named)"; its
+    "and N more" names causes the line did not write, so it counts nothing.
+    Each count is how many of the beat's frames the cause asked for: a frame
+    asked for by two causes counts once under each, so the counts can add to
+    more than the frames."""
+    beats = frames = 0
+    causes = {}
+    for line in lines:
+        m = TALLY_LINE.search(line)
+        if not m:
+            continue
+        beats += 1
+        frames += int(m.group(1))
+        for part in re.split(r", " + TALLY_PART_START, m.group(2)):
+            if TALLY_MORE.match(part):
+                continue
+            if TALLY_UNNAMED.match(part):
+                name = "(no cause named)"
+                count = int(part.split(" ", 1)[0])
+            else:
+                f = TALLY_FOR.match(part)
+                name, count = (f.group(2), int(f.group(1))) if f else ("(unparsed) " + part, 1)
+            causes[name] = causes.get(name, 0) + count
+    return beats, frames, causes
+
+
 def self_test():
     assert parse_footprints(SAMPLE_FOOTPRINT) == {62270: 1936 << 10}, parse_footprints(SAMPLE_FOOTPRINT)
     assert parse_footprints("x [7]: 64-bit  Footprint: 1.5 GB (16384 bytes per page)") == {7: int(1.5 * (1 << 30))}
@@ -169,6 +216,23 @@ def self_test():
     for path in ["/../../etc/passwd", "/..", "/", "/%2e%2e/etc/passwd", "/plain-3.html?q=../x"]:
         served = os.path.realpath(page_for(path, PAGES))
         assert os.path.dirname(served) == real_pages, (path, served)
+    # The repaint tally, in the form osmena writes (`RepaintTally::take_line`,
+    # `BrowserWindow::beat`) behind the log's prefix, as a debug line of stderr.
+    tally = [
+        "[2026-12-04T10:00:00Z DEBUG osmena_shell::repaint] window 1: 3 frames since the last beat: 2 for chrome.rs:5353, 1 for FrameReady, 1 with no cause named",
+        "DEBUG osmena_shell::repaint window 2: 1 frame since the last beat: 1 for input",
+        "[2026-12-04T10:00:01Z INFO  osmena_shell::app] window 3: not a tally line",
+        "[2026-12-04T10:00:02Z DEBUG osmena_shell::repaint] window 1: 9 frames since the last beat: 1 for a, 1 for b, 1 for c, 1 for d, 1 for e, 1 for f, and 3 more",
+        "[2026-12-04T10:00:03Z DEBUG osmena_shell::repaint] window 1: 2 frames since the last beat: 2 for launch.rs:9 for pending",
+        "[2026-12-04T10:00:04Z DEBUG osmena_shell::repaint] window 4: 2 frames since the last beat: 1 for a, b, 1 for c",
+    ]
+    assert tally_of([]) == (0, 0, {}), tally_of([])
+    assert tally_of(tally) == (5, 17, {
+        "chrome.rs:5353": 2, "FrameReady": 1, "(no cause named)": 1, "input": 1,
+        "a": 1, "b": 1, "c": 2, "d": 1, "e": 1, "f": 1,
+        "a, b": 1, "launch.rs:9 for pending": 2,
+    }), tally_of(tally)
+    assert tally_of(tally[2:3]) == (0, 0, {}), "a line without the tally's form is not counted"
     print("self-test passed")
     return 0
 
@@ -287,7 +351,7 @@ class Launch:
         self.out = open(self.log, "wb")
         self.exit_after = exit_after
         full = dict(os.environ)
-        full["RUST_LOG"] = "info,nautilus_engine=debug,osmena_shell=debug"
+        full["RUST_LOG"] = "info,nautilus_engine=debug,osmena_shell=debug,osmena_shell::repaint=debug"
         full.update(env or {})
         self.proc = subprocess.Popen(
             [APP, "--data-dir", self.data, "--profile", "memory",
@@ -359,6 +423,8 @@ def live(scratch, base):
             print("   %s footprint / hidden tabs: %s -> %s" % (
                 kind, mb(first[kind][1] / hidden), mb(second[kind][1] / hidden)))
     before = cpu_seconds(launch.proc.pid)
+    # The tally lines the log holds before the idle minute: the start-up's.
+    tallied = len(tally_lines(launch.text()))
     began = time.monotonic()
     launch.until(SETTLE + HIDDEN_FOR + IDLE)
     after = cpu_seconds(launch.proc.pid)
@@ -367,6 +433,22 @@ def live(scratch, base):
         used = after - before
         print("-- idle CPU, browser process: %.2f s over %.0f s (%.1f%% of a core)" % (
             used, took, 100.0 * used / took), flush=True)
+    # The log is still being written; what is there is read. The idle minute's
+    # tally is the lines past those counted before it began.
+    lines = tally_lines(launch.text())
+    idle = lines[tallied:]
+    check("live: the repaint tally was written", bool(lines),
+          "%d tally lines in the whole log" % len(lines))
+    if not idle:
+        print("-- repaint tally: no frame was drawn in the idle minute", flush=True)
+    else:
+        beats, frames, causes = tally_of(idle)
+        print("-- repaint tally, idle minute: %d beats drew a frame, %d frames in all" % (beats, frames))
+        for name, count in sorted(causes.items(), key=lambda item: -item[1]):
+            print("   %5d  %s" % (count, name))
+        print("   the last %d of them, as the log has them:" % min(10, len(idle)), flush=True)
+        for line in idle[-10:]:
+            print("   " + line.rstrip("\n"), flush=True)
     status = launch.wait()
     judge_exit(launch, status, "live")
 

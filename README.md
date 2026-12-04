@@ -431,13 +431,15 @@ under `<dir>` instead, for a second Nautilus beside the first.
   browser, the GPU process, the renderers, the utilities; never RSS,
   which leaves out compressed and graphics memory) 15 s after the start
   and again 40 s later, then the browser process's CPU time over an
-  idle minute. It also prints, for the browser process and for the GPU
+  idle minute, then the repaint tally of that minute: the frames the browser
+  drew while idle and the causes osmena's log names for them (the lines of
+  `osmena_shell::repaint`, read from the run's output). It also prints, for the browser process and for the GPU
   process, each one's whole footprint divided over the seven hidden tabs
   (`footprint / hidden tabs`). That quotient is not a cost per tab: it
   includes the process's fixed cost. It bounds only the average that
   releasing all seven hidden tabs could free per tab from that one
   process, and it says nothing of the renderers. `--self-test` runs its
-  parsing and its page choice with no launch.
+  parsing (the tally's included) and its page choice with no launch.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
   15.5, CEF 156, a 1024x768-point window (the shell's default)). The
   first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
@@ -449,7 +451,20 @@ under `<dir>` instead, for a second Nautilus beside the first.
   process's was 26.6 MB at both. Idle CPU, browser process: 2.8% of a
   core (1.64 s over 58 s), and 0.8% in the run just before it (0.47 s
   over 59 s), so a difference under about 2 points between runs may be
-  noise; these are two samples, not a spread. Not in CI.
+  noise; these are two samples, not a spread.
+  **After the repaint tally** (2026-12-04, osmena `bd90146`, the tally
+  written at debug under `osmena_shell::repaint`; the same 8 tabs and window
+  as the baseline). Idle CPU, browser process: 0.7% of a core (0.38 s over
+  58 s) in the second run, with 1.2% (0.69 s over 59 s) in the first run
+  just before it (baseline 2.8% and 0.8%). Frames drawn in the idle minute:
+  0 in both runs, so the tally wrote no line in either minute, and no cause
+  was named for any frame. Both runs' idle CPU lies inside the baseline's
+  own range of 0.8% to 2.8%, so this result is not distinguishable from the
+  baseline and shows no improvement in idle CPU. The baseline did not count
+  frames, so these runs show no change in frames either: they show that an
+  idle minute drew none. The start-up's tally line, one in each run's whole
+  log, shows the target and the line format were found. The tally names no
+  cause this phase did not address. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
