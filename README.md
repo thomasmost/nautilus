@@ -456,18 +456,29 @@ under `<dir>` instead, for a second Nautilus beside the first.
   **After the redraw changes** (2026-12-04, osmena `1e8d267`, the same 8 tabs
   and window as the baseline; the changes are the spinner, the hidden views'
   paints, the context made current only when it is not, and the menu bar built
-  on a change). The second run's footprints were browser 194.0 MB, GPU 186.0 MB,
-  renderers 428.0 MB in 10 processes, utilities 48.0 MB in 2 processes, total
-  856.0 MB at the second reading, 40 s after the first (the first reading, 15 s
-  after the start, was 879.0 MB in total). No change in memory
-  is claimed from these two runs. Idle CPU, browser process: 0.9% of a core
+  on a change). The first run's footprints were browser 180.0 MB, GPU 185.0 MB,
+  renderers 452.0 MB in 10 processes, utilities 46.0 MB in 2 processes, total
+  863.0 MB at the first reading (15 s after the start), and browser 258.0 MB,
+  GPU 185.0 MB, renderers 422.0 MB, utilities 46.0 MB, total 911.0 MB at the
+  second, 40 s later; the browser process's footprint divided over the seven
+  hidden tabs was 25.7 MB at the first reading and 36.9 MB at the second. The
+  browser's rise of 78.0 MB between those readings is unexplained: it came in
+  the run whose idle minute drew the 43 frames below, and neither the second
+  run (192.0 to 194.0 MB) nor the baseline (179.0 to 181.0 MB, as the Baseline
+  paragraph states) showed it. The second run's footprints were browser 194.0
+  MB, GPU 186.0 MB, renderers 428.0 MB in 10 processes, utilities 48.0 MB in 2
+  processes, total 856.0 MB at the second reading, 40 s after the first (the
+  first reading, 15 s after the start, was 879.0 MB in total, browser 192.0
+  MB). No change in memory is claimed from these two runs. Idle CPU, browser
+  process: 0.9% of a core
   (0.50 s over 58 s) in the second run, and 1.0% (0.58 s over 58 s) in the first
   run just before it. The baseline's two samples are 2.8% (1.64 s over 58 s)
   and 0.8% (0.47 s over 59 s). The first run lies inside that range, 0.2 points
   above the lower sample and 1.8 points below the higher; the second lies inside
   it, 0.1 points above the lower and 1.9 points below the higher. Every
   difference is under the baseline's noise rule of about 2 points, so these runs
-  show no improvement in idle CPU, and no change of any size either way. The
+  show no improvement in idle CPU, and cannot show a change smaller than about
+  2 points in either direction. The
   idle minute drew frames in the first run: 3 beats drew 43 frames, 27 with no
   cause named, 14 for the repaint request at `egui-0.34.3/src/context.rs:525`
   and 2 for "engine: page painted". The second run drew none (0 frames in the
