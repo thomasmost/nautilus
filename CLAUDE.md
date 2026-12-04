@@ -88,13 +88,13 @@ Ninja on `PATH`:
   reports; `python3 -I ci/diagnostics/run.py --self-test` checks the
   judging on sample text, with no launch and no bundle. Run it after any
   change to a CEF handler, to `guard.rs`, or to the osmena revision.
-- `ci/memory/run.sh [live] [minimised]` (macOS, the `test-hooks` bundle; exit 0 good,
-  1 a check failed, 2 the run could not be made): footprints by process
-  kind, the browser's idle CPU and the repaint tally of the idle minute
-  (the frames drawn while idle, by the causes osmena's log names) on a
-  scratch data directory. Run it
-  before and after any change meant to save memory or redraws, and put
-  the figures in the README's entry. `--self-test` needs no bundle.
+- `ci/memory/run.sh [live] [minimised]` (macOS, the `test-hooks` bundle;
+  exit 0 good, 1 a check failed, 2 the run could not be made):
+  footprints by process kind, the browser's idle CPU and the repaint
+  tally of the idle minute (the frames drawn while idle, by the causes
+  osmena's log names) on a scratch data directory. Run it before and
+  after any change meant to save memory or redraws, and put the figures
+  in the README's entry. `--self-test` needs no bundle.
 - Scripted runs: `RUST_LOG=nautilus_engine=debug` logs a tab's browser
   creation, load start (the address without its query or fragment), loading
   state and the length of its title (the title's text is under `web_page_text`

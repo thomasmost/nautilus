@@ -15,9 +15,13 @@ osmena's log names for them (`osmena_shell::repaint`, debug, on stderr).
 
 With `minimised`, the launch minimises its window through a test fault
 (`minimise@15,restore@85`), reads the browser's CPU time over an idle minute
-inside the minimised stretch, and then checks the run log: the window said
-it was covered, drew no frame while covered, said it was uncovered after,
-and drew again (a tally line after the uncover).
+inside the minimised stretch, and then checks the run log. The checks judge
+the minimise's own pair (`minimised_pair`): the first covered line whose
+uptime lies in the minimised stretch, and the first uncovered line after it.
+The window said it was covered inside that stretch, said it was uncovered
+after, drew no frame while covered, and drew again (a tally line after the
+uncover). A covered and uncovered pair before the minimise, such as a
+start-up cover, is printed as a note and is not judged.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -225,19 +229,6 @@ COVERED_MARK = "covered: drawing stopped"
 UNCOVERED_MARK = "uncovered: drawing again"
 
 
-def covered_stretch(text):
-    """What lies in a log's text between the first COVERED_MARK and the first
-    UNCOVERED_MARK after it; None when either is missing or they are out of
-    order. The lines of the tally are counted in it by the caller."""
-    start = text.find(COVERED_MARK)
-    if start < 0:
-        return None
-    end = text.find(UNCOVERED_MARK, start + len(COVERED_MARK))
-    if end < 0:
-        return None
-    return text[start + len(COVERED_MARK):end]
-
-
 UPTIME = re.compile(r"^(\d{7}) ")
 
 
@@ -246,6 +237,44 @@ def uptime_of(line):
     (osmena's `Recorder::uptime`, seven digits); None for a line without one."""
     m = UPTIME.match(line)
     return int(m.group(1)) if m else None
+
+
+def minimised_pair(text, from_ms, to_ms):
+    """The covered and uncovered pair of the minimise, from a run log's text.
+    The chosen cover is the first line holding COVERED_MARK whose uptime is at
+    least from_ms and less than to_ms; the uncover is the first line holding
+    UNCOVERED_MARK after it. Lines without an uptime are ignored: none is the
+    cover, and none is listed as earlier. Returns a dict:
+      cover_line, uncover_line: the two lines, or None when there is no cover
+        in the bounds, or no uncover after it (then the stretch is open);
+      between, after: the text between the two lines and the text after the
+        uncover (each one line per line, ending in a newline), or None when
+        there is no uncover;
+      earlier: the covered and uncovered lines before the chosen cover, in
+        order, for a note; [] when there is no cover.
+    The lines of the tally are counted in them by the caller."""
+    lines = text.splitlines()
+    cover = None
+    for i, line in enumerate(lines):
+        at = uptime_of(line)
+        if COVERED_MARK in line and at is not None and from_ms <= at < to_ms:
+            cover = i
+            break
+    if cover is None:
+        return {"cover_line": None, "uncover_line": None, "between": None, "after": None, "earlier": []}
+    earlier = [line for line in lines[:cover]
+               if uptime_of(line) is not None and (COVERED_MARK in line or UNCOVERED_MARK in line)]
+    uncover = next((j for j in range(cover + 1, len(lines)) if UNCOVERED_MARK in lines[j]), None)
+    if uncover is None:
+        return {"cover_line": lines[cover], "uncover_line": None, "between": None, "after": None,
+                "earlier": earlier}
+    return {
+        "cover_line": lines[cover],
+        "uncover_line": lines[uncover],
+        "between": "".join(line + "\n" for line in lines[cover + 1:uncover]),
+        "after": "".join(line + "\n" for line in lines[uncover + 1:]),
+        "earlier": earlier,
+    }
 
 
 def self_test():
@@ -303,18 +332,47 @@ def self_test():
     ], run_log_parts([], 4242)
     assert run_log_parts([], 4242) == []
     assert [plural(n) for n in (0, 1, 2)] == ["s", "", "s"]
-    # The minimised stretch: from the journal's "covered" line to the first
-    # "uncovered" line after it, with the tally lines of the two kinds around it.
-    before = "window 1: 3 frames since the last beat: 3 for launch.rs:9\n"
-    during = "window 1: 1 frame since the last beat: 1 for a\n"
-    after = "window 1: 2 frames since the last beat: 2 for uncovered\n"
-    stretch = covered_stretch("start\ncovered: drawing stopped\n" + during + "uncovered: drawing again\n" + after)
-    assert stretch is not None and len(tally_lines(stretch)) == 1, stretch
-    stretch = covered_stretch(before + "covered: drawing stopped\nuncovered: drawing again\n" + after)
-    assert stretch is not None and tally_lines(stretch) == [], stretch
-    assert covered_stretch("covered: drawing stopped\n" + during) is None
-    assert covered_stretch("uncovered: drawing again\n" + during + "covered: drawing stopped\n") is None
-    assert covered_stretch(during + "uncovered: drawing again\n") is None
+    # The minimise's own pair (`minimised_pair`): the first covered line whose uptime is in
+    # [from, to), the first uncovered line after it. Earlier marks are a note, not judged.
+    tally_before = "0016000 log DEBUG osmena_shell::repaint window 1: 3 frames since the last beat: 3 for launch.rs:9\n"
+    cover_at = "0016194 window:1  covered: drawing stopped\n"
+    tally_during = "0030000 log DEBUG osmena_shell::repaint window 1: 1 frame since the last beat: 1 for a\n"
+    uncover_at = "0086913 window:1  uncovered: drawing again\n"
+    tally_after = "0087000 log DEBUG osmena_shell::repaint window 1: 2 frames since the last beat: 2 for uncovered\n"
+    alone = tally_before + cover_at + tally_during + uncover_at + tally_after
+    r = minimised_pair(alone, 15000, 85000)
+    assert uptime_of(r["cover_line"]) == 16194 and uptime_of(r["uncover_line"]) == 86913, r
+    assert tally_lines(r["between"]) == [tally_during.rstrip("\n")], r["between"]
+    assert tally_lines(r["after"]) == [tally_after.rstrip("\n")], r["after"]
+    assert r["earlier"] == [], r["earlier"]
+    # A start-up pair ahead of the minimise's: the minimise's pair is chosen, the start-up pair is
+    # earlier, and a tally line between the start-up pair is not counted as drawn while covered.
+    startup_cover = "0002000 window:1  covered: drawing stopped\n"
+    startup_tally = "0003000 log DEBUG osmena_shell::repaint window 1: 4 frames since the last beat: 4 for startup\n"
+    startup_uncover = "0004000 window:1  uncovered: drawing again\n"
+    r = minimised_pair(startup_cover + startup_tally + startup_uncover + alone, 15000, 85000)
+    assert uptime_of(r["cover_line"]) == 16194 and uptime_of(r["uncover_line"]) == 86913, r
+    assert tally_lines(r["between"]) == [tally_during.rstrip("\n")], r["between"]
+    assert r["earlier"] == [startup_cover.rstrip("\n"), startup_uncover.rstrip("\n")], r["earlier"]
+    # The bounds: from is included, to is not.
+    assert uptime_of(minimised_pair("0015000 window:1  covered: drawing stopped\n" + uncover_at, 15000, 85000)["cover_line"]) == 15000
+    assert minimised_pair("0085000 window:1  covered: drawing stopped\n" + uncover_at, 15000, 85000)["cover_line"] is None
+    # A covered line only before the bounds: none.
+    before_only = "0004000 window:1  covered: drawing stopped\n0005000 window:1  uncovered: drawing again\n" + tally_after
+    r = minimised_pair(before_only, 15000, 85000)
+    assert r["cover_line"] is None and r["uncover_line"] is None and r["between"] is None and r["after"] is None, r
+    assert r["earlier"] == [], r["earlier"]
+    # A covered line in the bounds with no uncover after: the cover is found, the uncover is not.
+    r = minimised_pair(cover_at + tally_during, 15000, 85000)
+    assert uptime_of(r["cover_line"]) == 16194 and r["uncover_line"] is None, r
+    assert r["between"] is None and r["after"] is None, r
+    # Lines without uptimes are ignored: a covered line without one is never the cover, and
+    # no line without one is listed as earlier.
+    no_uptime = "window:1  covered: drawing stopped\nwindow:1  uncovered: drawing again\n"
+    r = minimised_pair(no_uptime + cover_at + uncover_at, 15000, 85000)
+    assert uptime_of(r["cover_line"]) == 16194 and r["earlier"] == [], r
+    r = minimised_pair("window:1  covered: drawing stopped\n" + tally_during, 15000, 85000)
+    assert r["cover_line"] is None, r
     # A run-log line starts with the recorder's uptime in milliseconds, seven digits.
     assert uptime_of("0016194 window:1  covered: drawing stopped") == 16194
     assert uptime_of("0086913 log       DEBUG osmena_shell::repaint window 1") == 86913
@@ -570,24 +628,38 @@ def minimised(scratch, base):
     status = launch.wait()
     # The journal lines and the tally are in the run log (RUST_LOG asks for the tally).
     log = launch.run_log()
-    covered = log.find(COVERED_MARK)
-    uncovered = log.find(UNCOVERED_MARK, covered + len(COVERED_MARK)) if covered >= 0 else -1
-    check("minimised: the window said it was covered", covered >= 0)
-    stretch = covered_stretch(log)
-    check("minimised: the window said it was uncovered, after", stretch is not None)
-    # The stretch judged must be the minimise's: its covered line lies between the minimise and the restore.
-    covered_line = next((line for line in log.splitlines() if COVERED_MARK in line), "")
-    covered_at = uptime_of(covered_line)
-    check("minimised: the covered line is inside the minimised stretch",
-          covered_at is not None and MINIMISE_AT * 1000 <= covered_at < restore_at * 1000,
-          "at %s ms, minimised from %d s to %d s" % (covered_at, MINIMISE_AT, restore_at))
-    for line in log.splitlines():
-        if COVERED_MARK in line or UNCOVERED_MARK in line:
+    from_ms, to_ms = MINIMISE_AT * 1000, restore_at * 1000
+    pair = minimised_pair(log, from_ms, to_ms)
+    stretch = "the minimised stretch is %d to %d ms (minimised at %d s, restored at %d s)" % (
+        from_ms, to_ms, MINIMISE_AT, restore_at)
+    if pair["cover_line"] is None:
+        check("minimised: the window said it was covered inside the minimised stretch", False,
+              "no covered line at an uptime in the stretch; " + stretch)
+        marks = [line for line in log.splitlines() if COVERED_MARK in line or UNCOVERED_MARK in line]
+        print("-- the log's covered and uncovered lines:", flush=True)
+        for line in marks:
             print("   " + line.rstrip("\n"), flush=True)
-    while_covered = tally_lines(stretch or "")
-    check("minimised: no frame was tallied while covered", not while_covered,
+    else:
+        check("minimised: the window said it was covered inside the minimised stretch", True,
+              "covered at %d ms; %s" % (uptime_of(pair["cover_line"]), stretch))
+    check("minimised: the window said it was uncovered, after", pair["uncover_line"] is not None,
+          "" if pair["uncover_line"] is not None else
+          ("no uncovered line after the covered one" if pair["cover_line"] is not None else
+           "no covered line to follow"))
+    if pair["earlier"]:
+        print("-- note: %d covered or uncovered line%s came before the minimise (not judged):" % (
+            len(pair["earlier"]), plural(len(pair["earlier"]))), flush=True)
+        for line in pair["earlier"]:
+            print("   " + line.rstrip("\n"), flush=True)
+    for line in (pair["cover_line"], pair["uncover_line"]):
+        if line is not None:
+            print("   " + line.rstrip("\n"), flush=True)
+    while_covered = tally_lines(pair["between"] or "")
+    check("minimised: no frame was tallied while covered",
+          pair["between"] is not None and not while_covered,
+          "no uncover ends the covered stretch" if pair["between"] is None else
           "%d tally line%s while covered" % (len(while_covered), plural(len(while_covered))))
-    drew = tally_lines(log[uncovered + len(UNCOVERED_MARK):]) if uncovered >= 0 else []
+    drew = tally_lines(pair["after"] or "")
     named = sum("for uncovered" in line for line in drew)
     check("minimised: the window drew again after the uncover", bool(drew),
           "%d tally line%s after it, %d naming the uncover" % (len(drew), plural(len(drew)), named))

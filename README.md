@@ -422,29 +422,33 @@ under `<dir>` instead, for a second Nautilus beside the first.
   name the smoke page's title on stderr (osmena's quit line records each tab
   by its id, address and title's length only). A saved report lists the
   `data:` tab by its length and quotes no title.
-- `ci/memory/run.sh [live] [minimised]` (macOS, the bundle built with `--features
-  test-hooks`; judged by its exit status, never through a pipe; no name
-  runs every mode) — the browser's memory and idle CPU, measured. It
-  serves `ci/memory/pages` over `http://127.0.0.1`, starts the bundle on
-  a scratch data directory with eight tabs (the last one shown), and
-  prints each process kind's footprint from macOS's `footprint` (the
-  browser, the GPU process, the renderers, the utilities; never RSS,
-  which leaves out compressed and graphics memory) 15 s after the start
-  and again 40 s later, then the browser process's CPU time over an
-  idle minute, then the repaint tally of that minute: the frames the browser
-  drew while idle and the causes osmena's log names for them (the lines of
-  `osmena_shell::repaint`, read from the browser's output), and it checks
-  that the tally reached the run log. It also prints, for the browser process and for the GPU
-  process, each one's whole footprint divided over the seven hidden tabs
+- `ci/memory/run.sh [live] [minimised]` (macOS, the bundle built with
+  `--features test-hooks`; judged by its exit status, never through a
+  pipe; no name runs every mode) — the browser's memory and idle CPU,
+  measured. It serves `ci/memory/pages` over `http://127.0.0.1`, starts
+  the bundle on a scratch data directory with eight tabs (the last one
+  shown), and prints each process kind's footprint from macOS's
+  `footprint` (the browser, the GPU process, the renderers, the
+  utilities; never RSS, which leaves out compressed and graphics memory)
+  15 s after the start and again 40 s later, then the browser process's
+  CPU time over an idle minute, then the repaint tally of that minute:
+  the frames the browser drew while idle and the causes osmena's log
+  names for them (the lines of `osmena_shell::repaint`, read from the
+  browser's output), and it checks that the tally reached the run log.
+  It also prints, for the browser process and for the GPU process, each
+  one's whole footprint divided over the seven hidden tabs
   (`footprint / hidden tabs`). That quotient is not a cost per tab: it
   includes the process's fixed cost. It bounds only the average that
   releasing all seven hidden tabs could free per tab from that one
   process, and it says nothing of the renderers. `--self-test` runs its
   parsing (the tally's included) and its page choice with no launch.
-  `minimised` minimises the window with a test fault, reads the browser's
-  CPU time over an idle minute inside the minimised stretch, and then checks
-  the run log: the window said it was covered, drew no frame while covered,
-  said it was uncovered after, and drew again.
+  `minimised` minimises the window with a test fault, reads the
+  browser's CPU time over an idle minute inside the minimised stretch,
+  and then checks the run log: the window said it was covered inside the
+  minimised stretch, drew no frame while covered, said it was uncovered
+  after, and drew again. A covered and uncovered pair before the
+  minimise, such as a start-up cover, is printed as a note and is not
+  judged.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
   15.5, CEF 156, a 1024x768-point window (the shell's default)). The
   first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
@@ -458,65 +462,74 @@ under `<dir>` instead, for a second Nautilus beside the first.
   over 59 s), so a difference under about 2 points between runs may be
   noise; these are two samples, not a spread.
   **After the redraw changes** (2026-12-04, osmena `1e8d267`, the same 8
-  tabs and window as the baseline; the changes are the spinner, the hidden
-  views' paints, the context made current only when it is not, and the
-  menu bar built on a change). The first run's footprints were browser
-  180.0 MB, GPU 185.0 MB, renderers 452.0 MB in 10 processes, utilities
-  46.0 MB in 2 processes, total 863.0 MB at the first reading (15 s after
-  the start), and browser 258.0 MB, GPU 185.0 MB, renderers 422.0 MB,
-  utilities 46.0 MB, total 911.0 MB at the second, 40 s later; the browser
-  process's footprint divided over the seven hidden tabs was 25.7 MB at
-  the first reading and 36.9 MB at the second. The browser's rise of 78.0
-  MB between those readings is unexplained: it came in the run whose idle
-  minute drew the 43 frames below, and neither the second run (192.0 to
-  194.0 MB) nor the baseline (179.0 to 181.0 MB, as the Baseline paragraph
-  states) showed it. The second run's footprints were browser 194.0 MB,
-  GPU 186.0 MB, renderers 428.0 MB in 10 processes, utilities 48.0 MB in 2
-  processes, total 856.0 MB at the second reading, 40 s after the first
-  (the first reading, 15 s after the start, was 879.0 MB in total, browser
-  192.0 MB). No change in memory is claimed from these two runs. Idle CPU,
-  browser process: 0.9% of a core (0.50 s over 58 s) in the second run,
-  and 1.0% (0.58 s over 58 s) in the first run just before it. The
-  baseline's two samples are 2.8% (1.64 s over 58 s) and 0.8% (0.47 s over
-  59 s). The first run lies inside that range, 0.2 points above the lower
-  sample and 1.8 points below the higher; the second lies inside it, 0.1
-  points above the lower and 1.9 points below the higher. Every difference
-  is under the baseline's noise rule of about 2 points, so these runs show
-  no improvement in idle CPU, and cannot show a change smaller than about
-  2 points in either direction. The idle minute drew frames in the first
-  run: 3 beats drew 43 frames, 27 with no cause named, 14 for the repaint
-  request at `egui-0.34.3/src/context.rs:525` and 2 for "engine: page
-  painted". The second run drew none (0 frames in the idle minute, to
-  about a second at each edge). The tally names the 14 frames only by
+  tabs and window as the baseline; the changes are the spinner, the
+  hidden views' paints, the context made current only when it is not,
+  and the menu bar built on a change). The first run's footprints were
+  browser 180.0 MB, GPU 185.0 MB, renderers 452.0 MB in 10 processes,
+  utilities 46.0 MB in 2 processes, total 863.0 MB at the first reading
+  (15 s after the start), and browser 258.0 MB, GPU 185.0 MB, renderers
+  422.0 MB, utilities 46.0 MB, total 911.0 MB at the second, 40 s later;
+  the browser process's footprint divided over the seven hidden tabs was
+  25.7 MB at the first reading and 36.9 MB at the second. The browser's
+  rise of 78.0 MB between those readings is unexplained: it came in the
+  run whose idle minute drew the 43 frames below, and neither the second
+  run (192.0 to 194.0 MB) nor the baseline (179.0 to 181.0 MB, as the
+  Baseline paragraph states) showed it. The second run's footprints were
+  browser 194.0 MB, GPU 186.0 MB, renderers 428.0 MB in 10 processes,
+  utilities 48.0 MB in 2 processes, total 856.0 MB at the second
+  reading, 40 s after the first (the first reading, 15 s after the
+  start, was 879.0 MB in total, browser 192.0 MB). No change in memory
+  is claimed from these two runs. Idle CPU, browser process: 0.9% of a
+  core (0.50 s over 58 s) in the second run, and 1.0% (0.58 s over 58 s)
+  in the first run just before it. The baseline's two samples are 2.8%
+  (1.64 s over 58 s) and 0.8% (0.47 s over 59 s). The first run lies
+  inside that range, 0.2 points above the lower sample and 1.8 points
+  below the higher; the second lies inside it, 0.1 points above the
+  lower and 1.9 points below the higher. Every difference is under the
+  baseline's noise rule of about 2 points, so these runs show no
+  improvement in idle CPU, and cannot show a change smaller than about 2
+  points in either direction. The idle minute drew frames in the first
+  run: 3 beats drew 43 frames, 27 with no cause named, 14 for the
+  repaint request at `egui-0.34.3/src/context.rs:525` and 2 for "engine:
+  page painted". The second run drew none (0 frames in the idle minute,
+  to about a second at each edge). The tally names the 14 frames only by
   egui's own source line, not by a `chrome.rs` or `launch.rs` line or an
   engine event, so the caller is not identified; whether the spinner is
   that caller is not established, and the 27 unnamed frames are not
   identified. The tally is written on request: a one-off launch with
-  `RUST_LOG=info` had none in its browser log or its run log, and the two
-  full runs had theirs in both (the first 5 lines in the whole log, 3 of
-  them in the idle minute; the second 3 lines, all before it).
+  `RUST_LOG=info` had none in its browser log or its run log, and the
+  two full runs had theirs in both (the first 5 lines in the whole log,
+  3 of them in the idle minute; the second 3 lines, all before it).
   **A minimised window** (2026-12-04, osmena `e126bfa`). The browser
   process's idle CPU with its window minimised was 0.54 s over 60 s
-  (0.9%), 0.51 s over 60 s (0.9%), 0.66 s over 60 s (1.1%) and 0.58 s
-  over 60 s (1.0%) in four runs with the same timeline. This session's
-  one `live` run, window in sight, read 0.51 s over 58 s (0.9%). The
-  minimised figures differ from it by 0.0 to 0.2 points, and from the
-  after-redraw figures (1.0% and 0.9%) by 0.2 points at most: none
-  differs by more than the noise rule's 2 points, so no improvement is
-  claimed. Against the baseline's 2.8% they are 1.7 to 1.9 points lower,
-  but the baseline's own two samples differ by 2.0 points, so that is
-  noise too. In each run the window said it was covered at 15.9 to 16.2
-  s, inside the minimised stretch (minimised at 15 s, restored at 85 s);
-  no frame was tallied while covered (0 tally lines in that stretch);
-  the window said it was uncovered at 86.1 to 86.5 s, and drew again,
-  with one tally line after the uncover whose cause is `uncovered`.
-  Unexpected: an earlier minimised run this session, before the check
-  that the covered line lies in the minimised stretch was added, read
-  0.80 s over 60 s (1.3%). Its first covered and uncovered lines came
-  before the minimise at 15 s (its tally lines after the uncover were at
-  12.4 s to 24.4 s), so it did not judge the minimise's stretch; its log
-  went with its scratch directory and the cause is not established. Not
-  in CI.
+  (0.9%) and 0.51 s over 60 s (0.9%) in two earlier runs made while the
+  check was being written, whose output was not kept, and 0.66 s over 60
+  s (1.1%) and 0.58 s over 60 s (1.0%) in the two final runs, which had
+  the same timeline. The checks rest on the two final runs, whose output
+  was kept. In each of them the window said it was covered inside the
+  minimised stretch (minimised at 15 s, restored at 85 s): at 15.9 s and
+  at 16.1 s. Each had 0 tally lines while covered. The window said it
+  was uncovered at 86.1 s and at 86.5 s, and each drew again, with one
+  tally line after the uncover, which names `uncovered` among its
+  causes. This session's one `live` run, window in sight, read 0.51 s
+  over 58 s (0.9%). The minimised figures (1.1%, 1.0%, 0.9% and 0.9%)
+  differ from it by 0.2, 0.1, 0.0 and 0.0 points; from the after-redraw
+  figures (1.0% and 0.9%) by 0.2 points at most; from the baseline's
+  2.8% by 1.7 to 1.9 points; and from the baseline's 0.8% by 0.1 to 0.3
+  points. The baseline's own two samples (2.8% and 0.8%) differ by 2.0
+  points. None differs by more than the noise rule's about 2 points, so
+  no improvement is claimed. The differences from the baseline's 2.8%
+  may be noise too, so no improvement over the baseline is claimed
+  either. Unexpected: an earlier minimised run this session, before the
+  check that the covered line lies in the minimised stretch was added,
+  read 0.80 s over 60 s (1.3%). Its first covered and uncovered lines
+  came before the minimise at 15 s (its tally lines after that uncover
+  were at 12.4 s to 24.4 s), so it did not judge the minimise's stretch;
+  its log went with its scratch directory and the cause is not
+  established. The script now judges the minimise's own pair, the first
+  covered line in the minimised stretch and the first uncovered line
+  after it, and prints an earlier covered or uncovered pair as a note
+  without failing on it. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
