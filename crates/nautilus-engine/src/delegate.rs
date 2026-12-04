@@ -766,6 +766,15 @@ impl ViewState {
         }
     }
 
+    /// `TabHost::set_covered(tab, true)`: hidden as `note_hidden` hides
+    /// it, and marked `covered`, so `release_frame` keeps its frame for
+    /// as long as the cover lasts. A hidden view keeps its first hidden
+    /// time.
+    pub(crate) fn note_covered(&self, now: Instant) {
+        self.note_hidden(now);
+        self.covered.set(true);
+    }
+
     /// `TabHost::show`.
     pub(crate) fn note_shown(&self) {
         self.hidden.set(false);
@@ -3032,6 +3041,49 @@ mod tests {
         tab.covered.set(true);
         tab.note_shown();
         assert!(!tab.covered.get() && !tab.hidden.get());
+    }
+
+    /// A tab already hidden behind another, and then the window's active
+    /// tab by a cover, keeps its frame however long the cover lasts; its
+    /// first hidden time stands, so a later plain hide releases it at once.
+    #[test]
+    fn a_view_already_hidden_behind_another_keeps_its_frame_once_covered() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        let start = Instant::now();
+        tab.note_hidden(start);
+        tab.note_covered(start + Duration::from_secs(1));
+        assert!(tab.covered.get());
+        let long_after = start + FRAME_RELEASE_AFTER * 4;
+        assert!(
+            !tab.release_frame(long_after),
+            "the window's tab keeps it however long"
+        );
+        assert!(!tab.frame.borrow().is_empty());
+        tab.note_hidden(long_after);
+        assert!(!tab.covered.get(), "behind another again");
+        assert!(
+            tab.release_frame(long_after),
+            "hidden since the first hide, long ago"
+        );
+    }
+
+    /// A view covered while shown starts its wait at the cover.
+    #[test]
+    fn a_view_covered_while_shown_waits_from_the_cover() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        let start = Instant::now();
+        tab.note_covered(start);
+        assert!(
+            !tab.release_frame(start + FRAME_RELEASE_AFTER * 2),
+            "covered"
+        );
+        tab.note_shown();
+        tab.note_hidden(start + FRAME_RELEASE_AFTER * 2);
+        assert!(!tab.release_frame(start + FRAME_RELEASE_AFTER * 2));
     }
 
     /// A paint that arrives after the release (a debugger's, or one in

@@ -745,22 +745,18 @@ impl TabHostApi for TabHost {
     }
 
     /// Covered or minimised, for the window's active tab: hidden as any
-    /// tab is, so its page stops rendering, but marked, so it keeps its
-    /// frame (`ViewState::covered`). A tab already hidden behind another
-    /// keeps that plain hide and its wait, whatever the cover says.
-    /// Uncovered, it is shown as `show` shows it.
+    /// tab is, so its page stops rendering, but marked (`ViewState::
+    /// note_covered`), so the engine keeps its frame while the cover
+    /// lasts, even if it was already hidden behind another tab. Uncovered,
+    /// it is shown as `show` shows it.
     fn set_covered(&self, tab: TabId, covered: bool) {
         if !covered {
             self.show(tab);
             return;
         }
-        let Some(entry) = self.tabs.get(tab) else {
-            return;
-        };
-        let behind_another = entry.view.hidden.get() && !entry.view.covered.get();
         self.hide(tab);
-        if !behind_another && let Some(entry) = self.tabs.get(tab) {
-            entry.view.covered.set(true);
+        if let Some(entry) = self.tabs.get(tab) {
+            entry.view.note_covered(Instant::now());
         }
     }
 
