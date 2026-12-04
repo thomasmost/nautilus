@@ -25,7 +25,7 @@ updates section says how); this file keeps everything made on `main` under
   missed. The check does not see sound played outside the page's audio
   and video elements, fields and media inside frames, or a field typed
   into on a page that rewrites the field's default as you type (as React
-  does) once the field has lost the keyboard.
+  does) once the field has lost the keyboard (osmena d8530b3).
 - Diagnostics. Nautilus keeps a run log and writes a report when the
   browser freezes or panics, when a tab's page crashes or stops
   answering, and when it finds input held that nothing released, in
@@ -174,7 +174,11 @@ updates section says how); this file keeps everything made on `main` under
 - A tab that stays hidden behind another for 30 seconds gives back the
   browser process's copy of its page's pixels. When it is shown again it
   paints afresh, so it may be white for a moment. The tab on show keeps
-  its pixels while its window is covered or minimised.
+  its pixels while its window is covered or minimised (osmena d8530b3).
+
+- A window that is fully covered or minimised stops drawing, and a tab
+  loading in the background no longer redraws its window: an idle
+  browser uses less of a core (osmena d8530b3).
 
 - The address bar of an open tab completes what you type to the page
   you visit most, as the Launch Panel's field does: `gi` becomes

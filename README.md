@@ -695,8 +695,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   answered; and that the renderer processes fell by exactly one per
   sleeper. This is where the page script (`sleep_check.js`) is checked:
   in the pages it runs in. **The tab sleeping record.** 2026-12-04,
-  osmena `<short sha>`. The whole browser's footprint was 1139.0 MB at
-  15 s and 790.0 MB at 47 s, a fall of 349.0 MB, which includes the GPU
+  osmena `d8530b3`. The whole browser's footprint was 1139.0 MB at 15 s
+  and 790.0 MB at 47 s, a fall of 349.0 MB, which includes the GPU
   process settling (244.0 MB -> 165.0 MB). The renderers' footprint, the
   change the sleeps explain, went from 610.0 MB in 16 processes to 339.0
   MB in 9, a fall of 271.0 MB; that fall divided by the seven sleepers
