@@ -96,11 +96,12 @@ Ninja on `PATH`:
   shows every tab once through the test hook's next-tab cycle and checks
   that the frames and textures let go are seven each, one per hidden
   tab. `sleep` puts background tabs to sleep on the test hook's 20 s and
-  checks from the run log which sleep and which stay awake, and why. Run
-  `sleep` after any change to `sleep.rs`, `sleep_check.js`,
-  `TabHost::ask_sleep` or the osmena revision. Run it before and after
-  any change meant to save memory or redraws, and put the figures in the
-  README's entry. `--self-test` needs no bundle.
+  checks from the run log which sleep and which stay awake, and why, and
+  that one renderer process went per sleeper. Run `sleep` after any
+  change to `sleep.rs`, `sleep_check.js`, `TabHost::ask_sleep` or the
+  osmena revision. Run it before and after any change meant to save
+  memory or redraws, and put the figures in the README's entry.
+  `--self-test` needs no bundle.
 - Scripted runs: `RUST_LOG=nautilus_engine=debug` logs a tab's browser
   creation, load start (the address without its query or fragment), loading
   state and the length of its title (the title's text is under `web_page_text`

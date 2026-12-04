@@ -675,23 +675,32 @@ under `<dir>` instead, for a second Nautilus beside the first.
   which no run exercises; and one frame's size, so no arithmetic for one
   frame is given. **Tab sleeping.** `sleep` sets the test hook
   `OSMENA_TEST_TAB_SLEEP_SECS=20`, the time a background tab waits, and
-  opens ten tabs: three plain pages, a page playing a quiet tone, one
-  playing it muted, one with the tone loaded and never played, a form
-  with one field changed, the same form untouched, a one-page PDF the
-  server writes, and the tab on show. It reads the footprints 15 s and
-  47 s after the start. It checks from the run log that the six sleepers
-  (the three plain pages, the muted tone, the unplayed tone and the
-  untouched form) were put to sleep; that the playing tone stays awake
-  because it is playing sound, the changed form because a form on it has
-  unsaved edits, and the PDF because it shows a document, not a web
-  page; that the tab on show is never asked about; and that no page
-  failed to answer. Then it prints the footprint the six sleepers gave
-  back. This is where the page script (`sleep_check.js`) is checked, in
-  the pages it runs in. **Tab sleeping** (2026-12-04, osmena
-  `<short sha>`): 304.0 MB given back by six sleeping tabs, 50.7 MB a
-  tab (renderers 516.0 MB -> 276.0 MB, 13 -> 7 processes; the GPU
-  process 197.0 MB -> 130.0 MB; the browser process 189.0 MB -> 194.0
-  MB, which rose by 5.0 MB). Not in CI.
+  opens 13 tabs: three plain pages; a page playing a quiet tone, one
+  playing it muted, and one with the tone loaded and not playing; a form
+  with a field changed, and the same kinds of control untouched,
+  including the controls whose value the browser makes itself (a range
+  or a colour with no value, a date or a number that is not one) and
+  selects whose default is not their first option; a field holding typed
+  text with the keyboard, on a page that rewrites the field's default as
+  it changes (React's way); a changed field inside an open shadow root;
+  an empty field with the keyboard; a PDF the server writes; and the tab
+  on show. It reads the footprints 15 s and 47 s after the start. It
+  checks from the run log that the seven sleepers (the three plain
+  pages, the muted and the unplayed tone, the untouched form and the
+  empty field) were put to sleep; that five stay awake for their
+  reasons: the playing tone because it is playing sound, the changed
+  form, the typed field and the shadow root's field because a form on it
+  has unsaved edits, and the PDF because it shows a document, not a web
+  page; that the tab on show is never asked about; that every page
+  answered; and that the renderer processes fell by exactly one per
+  sleeper. This is where the page script (`sleep_check.js`) is checked:
+  in the pages it runs in. **The tab sleeping record.** 2026-12-04,
+  osmena `<short sha>`. The whole browser's footprint was 1139.0 MB at
+  15 s and 790.0 MB at 47 s, a fall of 349.0 MB, which includes the GPU
+  process settling (244.0 MB -> 165.0 MB). The renderers' footprint, the
+  change the sleeps explain, went from 610.0 MB in 16 processes to 339.0
+  MB in 9, a fall of 271.0 MB; that fall divided by the seven sleepers
+  is 38.7 MB a tab. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -1214,6 +1223,26 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   end are not covered by a unit test (they hold CEF objects). Windows has
   no hang stacks and no pointer probes (osmena's limits), and nothing of
   the diagnostics was built or run there.
+- **Tab sleeping.** The check a tab's page answers before it sleeps
+  (`crates/nautilus-engine/src/sleep_check.js`) does not see everything, so a
+  tab may sleep with something to lose: sound that no audio or video element in
+  the page plays (an `Audio` object never put in the page, Web Audio), since
+  the engine has no way to ask whether a tab is audible (CEF 156 has none
+  without taking the sound over, `CefAudioHandler`); fields and media inside an
+  `<iframe>` or a closed shadow root; a field of a page that rewrites the
+  field's default as you type (React does), once the field has lost the
+  keyboard; and a `contenteditable` that does not have the keyboard. A page
+  using the microphone or the camera stays awake; the engine is told of those
+  two only, and screen sharing is refused (the entry on the microphone below).
+  Some tabs stay awake though nothing would be lost: one with a field a script
+  or autofill filled; one with a field that has the keyboard and holds text
+  nobody typed; one whose page opened a tab or popup, by script or by a link
+  with a target, for as long as that is open (the engine cannot tell whether
+  the new page kept its `window.opener`); and one whose page does not answer
+  the check within two seconds. A slept tab loses its Back and Forward history,
+  its scroll position, and whatever of the above the check missed. An
+  extension's `chrome.tabs.discard` resolves `undefined` at once, where Chrome
+  resolves the discarded tab.
 
 - A side panel's page holds `runtime.sendMessage` for its first messages
   (the hold in `docs/bridge-protocol.md`). A call whose argument shape
