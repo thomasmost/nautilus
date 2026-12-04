@@ -431,12 +431,24 @@ under `<dir>` instead, for a second Nautilus beside the first.
   browser, the GPU process, the renderers, the utilities; never RSS,
   which leaves out compressed and graphics memory) 15 s after the start
   and again 40 s later, then the browser process's CPU time over an
-  idle minute. `--self-test` runs its parsing with no launch.
+  idle minute. It also prints, for the browser process and for the GPU
+  process, each one's whole footprint divided over the seven hidden tabs
+  (`footprint / hidden tabs`). That quotient is not a cost per tab: it
+  includes the process's fixed cost, so it is an upper bound on what
+  sleeping tabs could recover. `--self-test` runs its parsing and its
+  page choice with no launch.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
-  15.5, CEF 156, a 1024x768 window): browser 179.0 MB, GPU 186.0 MB,
-  renderers 448.0 MB in 10 processes, total 860.0 MB; per hidden tab
-  25.9 MB of the browser process and 26.6 MB of the GPU process, the same
-  40 s later; idle CPU 2.8% of a core. Not in CI.
+  15.5, CEF 156, a 1024x768-point window (the shell's default)). The
+  first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
+  renderers 448.0 MB in 10 processes, utilities 47.0 MB in 2 processes,
+  total 860.0 MB. The second reading, 40 s later: browser 181.0 MB, GPU
+  186.0 MB, renderers 446.0 MB, utilities 47.0 MB, total 860.0 MB. The
+  browser process's footprint divided over the seven hidden tabs was
+  25.6 MB at the first reading and 25.9 MB at the second; the GPU
+  process's was 26.6 MB at both. Idle CPU, browser process: 2.8% of a
+  core (1.64 s over 58 s), and 0.8% in the run just before it (0.47 s
+  over 59 s), so a difference under about 2 points between runs may be
+  noise; these are two samples, not a spread. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel

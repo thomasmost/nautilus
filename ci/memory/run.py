@@ -12,8 +12,12 @@ have loaded and again after the hidden tabs have been hidden for a while,
 then the browser process's CPU time over an idle minute.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
-run could not be made. Never judge it through a pipe. `--self-test` runs
-the parsing with no launch and no bundle.
+run could not be made (a bad mode, no bundle, an exception, or an
+interrupt with Ctrl-C). Whatever ends a run, every launch it made is
+killed, with what it left, before its scratch directory is removed. A
+SystemExit is not caught: it keeps the status it was given, after the
+same cleanup. Never judge it through a pipe. `--self-test` runs the
+parsing and the page choice with no launch and no bundle.
 """
 
 import http.server
@@ -42,6 +46,7 @@ ALLOW = 120       # seconds a launch may outlive its --exit-after
 MODES = ["live"]
 
 failures = 0
+LAUNCHES = []  # every Launch this run made, so an ending run can kill them
 
 
 def check(name, ok, detail=""):
@@ -115,6 +120,22 @@ def mb(size):
     return "%.1f MB" % (size / (1 << 20))
 
 
+def page_for(path, pages):
+    """The file to serve for a request path: the file its last component
+    names, when that is a regular file directly inside `pages`; else
+    page.html. The query and the fragment are dropped first; nothing is
+    unquoted, so an encoded name is just a name that is not there."""
+    name = path.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+    fallback = os.path.join(pages, "page.html")
+    if name in ("", ".", ".."):
+        return fallback
+    real_pages = os.path.realpath(pages)
+    candidate = os.path.join(pages, name)
+    if os.path.isfile(candidate) and os.path.realpath(candidate) == os.path.join(real_pages, name):
+        return candidate
+    return fallback
+
+
 def self_test():
     assert parse_footprints(SAMPLE_FOOTPRINT) == {62270: 1936 << 10}, parse_footprints(SAMPLE_FOOTPRINT)
     assert parse_footprints("x [7]: 64-bit  Footprint: 1.5 GB (16384 bytes per page)") == {7: int(1.5 * (1 << 30))}
@@ -130,6 +151,22 @@ def self_test():
     assert parse_cpu_time("2-00:00:01.00") == 2 * 86400 + 1
     procs = [(1, "/A/Nautilus"), (2, "/A/H --type=renderer"), (3, "/A/H --type=renderer"), (4, "/A/N --diagnostics-watcher")]
     assert by_kind(procs, {1: 10, 2: 5, 3: 7, 4: 99}) == {"browser": (1, 10), "renderer": (2, 12)}
+    # page_for reads PAGES on disk only; no server is started.
+    real_pages = os.path.realpath(PAGES)
+    fallback = os.path.join(PAGES, "page.html")
+    assert page_for("/page.html", PAGES) == os.path.join(PAGES, "page.html")
+    assert page_for("/page.html?x=1#frag", PAGES) == os.path.join(PAGES, "page.html")
+    assert page_for("/plain-3.html", PAGES) == fallback
+    assert page_for("/../../etc/passwd", PAGES) == fallback
+    assert page_for("/..", PAGES) == fallback
+    assert page_for("/", PAGES) == fallback
+    assert page_for("/%2e%2e/etc/passwd", PAGES) == fallback
+    assert page_for("/%2e%2e/page.html", PAGES) == fallback
+    assert page_for("/../../page.html", PAGES) == os.path.join(PAGES, "page.html")
+    assert page_for("/page.html/..", PAGES) == fallback
+    for path in ["/../../etc/passwd", "/..", "/", "/%2e%2e/etc/passwd", "/plain-3.html?q=../x"]:
+        served = os.path.realpath(page_for(path, PAGES))
+        assert os.path.dirname(served) == real_pages, (path, served)
     print("self-test passed")
     return 0
 
@@ -143,10 +180,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=PAGES, **kwargs)
 
     def translate_path(self, path):
-        name = path.split("?", 1)[0].lstrip("/")
-        if os.path.exists(os.path.join(PAGES, name)):
-            return os.path.join(PAGES, name)
-        return os.path.join(PAGES, "page.html")
+        return page_for(path, PAGES)
 
     def log_message(self, *args):
         pass
@@ -225,6 +259,7 @@ class Launch:
              "--exit-after", str(exit_after)] + urls,
             stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.STDOUT, env=full)
         self.started = time.monotonic()
+        LAUNCHES.append(self)
 
     def until(self, seconds):
         """Sleep until `seconds` after the launch."""
@@ -286,7 +321,7 @@ def live(scratch, base):
     hidden = TABS - 1
     for kind in ("browser", "gpu"):
         if kind in first and kind in second:
-            print("   %s per hidden tab: %s -> %s" % (
+            print("   %s footprint / hidden tabs: %s -> %s" % (
                 kind, mb(first[kind][1] / hidden), mb(second[kind][1] / hidden)))
     before = cpu_seconds(launch.proc.pid)
     began = time.monotonic()
@@ -302,6 +337,28 @@ def live(scratch, base):
 
 
 RUNS = {"live": live}
+
+
+def stop_launches():
+    """Kill every launch this run made, and every process still under its
+    data directory (SIGKILL), then close its log. Runs before the scratch
+    directory is removed, whatever ended the run."""
+    for launch in LAUNCHES:
+        try:
+            launch.proc.kill()
+            launch.proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            left = ours(launch.data)
+        except (OSError, subprocess.CalledProcessError):
+            left = []
+        for pid, _ in left:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+        launch.out.close()
 
 
 def main(argv):
@@ -327,20 +384,35 @@ def main(argv):
     server = serve()
     base = "http://127.0.0.1:%d" % server.server_address[1]
     scratch = tempfile.mkdtemp(prefix="nautilus-memory.")
+    could_not = None
     try:
         for mode in modes:
             print("== %s" % mode, flush=True)
             RUNS[mode](scratch, base)
-        if failures:
-            kept = os.path.join(OUT, "failed-" + time.strftime("%Y%m%d-%H%M%S"))
-            os.makedirs(kept, exist_ok=True)
-            for name in os.listdir(scratch):
-                if name.endswith(".log"):
-                    shutil.copy(os.path.join(scratch, name), kept)
-            print("logs kept in " + kept)
+    except BaseException as error:
+        if isinstance(error, SystemExit):
+            raise  # a deliberate exit keeps its own status; the finally still cleans up
+        if isinstance(error, KeyboardInterrupt):
+            could_not = "interrupted (Ctrl-C) before the run finished"
+        else:
+            could_not = "%s: %s" % (type(error).__name__, error)
     finally:
+        stop_launches()
+        if failures:
+            try:
+                kept = os.path.join(OUT, "failed-" + time.strftime("%Y%m%d-%H%M%S"))
+                os.makedirs(kept, exist_ok=True)
+                for name in os.listdir(scratch):
+                    if name.endswith(".log"):
+                        shutil.copy(os.path.join(scratch, name), kept)
+                print("logs kept in " + kept)
+            except OSError as error:
+                print("the logs could not be kept: %s" % error)
         server.shutdown()
         shutil.rmtree(scratch, ignore_errors=True)
+    if could_not is not None:
+        print("the run could not be made: " + could_not, flush=True)
+        return 2
     print("RESULT PASS" if not failures else "RESULT FAIL (%d)" % failures, flush=True)
     return 1 if failures else 0
 
