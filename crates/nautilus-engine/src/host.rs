@@ -1127,8 +1127,9 @@ impl TabHostApi for TabHost {
             // CEF gives its own messages (`Hub::next_devtools_id` with a
             // bridge, `ExtensionManager::devtools_id` without one), so CEF
             // keeps it and this arm does not run. If CEF sends it under
-            // another number anyway, the question moves to that number, and
-            // a question already waiting under it ends `NoAnswer` there
+            // another number anyway, the question moves to that number; if
+            // a question is already waiting under it, both end `NoAnswer`
+            // and any answer under that number is dropped
             // (`DelegateState::renumber_sleep_ask`).
             Some(sent) => {
                 log::warn!("tab {}: CEF replaced message id {id} with {sent}", tab.0);

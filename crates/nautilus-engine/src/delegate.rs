@@ -286,22 +286,35 @@ impl DelegateState {
         );
     }
 
-    /// CEF sent the question under another id than the one asked for. A
-    /// question already under `to` cannot be answered under it too: it
-    /// ends as no answer, and the tab stays awake.
+    /// CEF sent the question under another id than the one asked for: it
+    /// moves to `to`. When a question is already under `to`, an answer
+    /// under that number could be either tab's page's, so both questions
+    /// end as no answer and both tabs stay awake; nothing is left under
+    /// `to`, an answer already waiting under it is dropped, and so is any
+    /// that comes later. An unknown `from`, or `to` equal to it, changes
+    /// nothing.
     pub(crate) fn renumber_sleep_ask(&self, from: i32, to: i32) {
         if from == to {
             return;
         }
-        let displaced = {
+        let collided = {
             let mut asks = self.sleep_asks.borrow_mut();
             let Some(ask) = asks.remove(&from) else {
                 return;
             };
-            asks.insert(to, ask)
+            match asks.remove(&to) {
+                None => {
+                    asks.insert(to, ask);
+                    return;
+                }
+                Some(other) => [ask, other],
+            }
         };
-        if let Some(displaced) = displaced {
-            self.end_sleep_ask(displaced, SleepVerdict::Refused(SleepRefusal::NoAnswer));
+        self.sleep_results
+            .borrow_mut()
+            .retain(|(id, _, _)| *id != to);
+        for ask in collided {
+            self.end_sleep_ask(ask, SleepVerdict::Refused(SleepRefusal::NoAnswer));
         }
     }
 
@@ -3467,23 +3480,61 @@ mod tests {
     }
 
     #[test]
-    fn a_question_renumbered_onto_another_ends_that_one_as_no_answer() {
+    fn two_questions_renumbered_onto_one_number_both_end_as_no_answer() {
         let delegate = DelegateState::default();
         let asked = Instant::now();
         delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
         delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
         delegate.renumber_sleep_ask(1_000_001, 1_000_002);
+        let mut answers = sleep_answers(&delegate);
+        answers.sort_by_key(|(tab, _)| tab.0);
         assert_eq!(
-            sleep_answers(&delegate),
-            vec![(TabId(6), SleepVerdict::Refused(SleepRefusal::NoAnswer))],
-            "the question displaced by the renumbering is answered at once"
+            answers,
+            vec![
+                (TabId(5), SleepVerdict::Refused(SleepRefusal::NoAnswer)),
+                (TabId(6), SleepVerdict::Refused(SleepRefusal::NoAnswer)),
+            ],
+            "both questions end at once, each tab told once"
         );
+        assert!(
+            !delegate.sleeps_pending(),
+            "nothing is left under the number"
+        );
+        // An answer under that number can be either tab's page's: no tab
+        // gets it.
         delegate.sleep_answered(1_000_002, true, MAY);
         delegate.settle_sleeps(asked + Duration::from_millis(50));
+        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        assert!(
+            sleep_answers(&delegate).is_empty(),
+            "an answer under the shared number is dropped"
+        );
+    }
+
+    #[test]
+    fn an_answer_waiting_under_a_number_is_dropped_when_questions_collide_on_it() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
+        // The second tab's page answered before the first question moved.
+        delegate.sleep_answered(1_000_002, true, MAY);
+        delegate.renumber_sleep_ask(1_000_001, 1_000_002);
+        assert!(
+            delegate.sleep_results.borrow().is_empty(),
+            "the waiting answer is discarded by the renumbering"
+        );
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        delegate.settle_sleeps(asked + Duration::from_secs(10));
+        let mut answers = sleep_answers(&delegate);
+        answers.sort_by_key(|(tab, _)| tab.0);
         assert_eq!(
-            sleep_answers(&delegate),
-            vec![(TabId(5), SleepVerdict::May)],
-            "the question for the first tab is answered under the second number"
+            answers,
+            vec![
+                (TabId(5), SleepVerdict::Refused(SleepRefusal::NoAnswer)),
+                (TabId(6), SleepVerdict::Refused(SleepRefusal::NoAnswer)),
+            ],
+            "neither tab gets the waiting answer; each is told once"
         );
     }
 
@@ -3499,6 +3550,21 @@ mod tests {
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(5), SleepVerdict::May)]
+        );
+    }
+
+    #[test]
+    fn renumbering_a_question_nobody_asked_changes_nothing() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
+        delegate.renumber_sleep_ask(1_000_001, 1_000_002);
+        assert!(sleep_answers(&delegate).is_empty(), "nothing is ended");
+        delegate.sleep_answered(1_000_002, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(6), SleepVerdict::May)]
         );
     }
 
