@@ -542,13 +542,25 @@ fn tabs(call: &BridgeCall, view: &View) -> Result<Outcome, String> {
         "update" => update(call, view),
         "move" => move_tabs(call, view),
         "highlight" => highlight(call, view, arg(0)),
-        // Chromium's discard crashes on these tabs. Answer as Chrome does
-        // for a tab it chose not to discard.
+        // The model puts a tab to sleep under its own rules and the
+        // engine's (`TabHost::ask_sleep`); Chromium's own discard,
+        // which crashes on these tabs (C11), is never called. The call
+        // resolves once the model has the request, before anyone knows
+        // whether the tab will sleep: `discarded` in `tabs.onUpdated`
+        // says when it did. With no id Chrome picks a tab; nothing is
+        // picked here.
         "discard" => {
-            if let Some(id) = arg(0).and_then(Value::as_i64) {
-                find(view, id)?;
+            let Some(id) = arg(0).and_then(Value::as_i64) else {
+                return Ok(Outcome::Answer(Value::Null));
+            };
+            let found = find(view, id)?;
+            if found.tab.deferred {
+                return Ok(Outcome::Answer(Value::Null));
             }
-            Ok(Outcome::Answer(Value::Null))
+            Ok(Outcome::Request {
+                requests: vec![ExtensionRequest::DiscardTab(found.tab.id)],
+                then: Then::Undefined,
+            })
         }
         "captureVisibleTab" => capture(call, view),
         // `setZoom(zoomFactor)` or `setZoom(tabId, zoomFactor)`: one
@@ -2088,12 +2100,28 @@ mod tests {
     }
 
     #[test]
-    fn discard_answers_without_a_request() {
+    fn discard_asks_the_model_to_put_a_live_tab_to_sleep() {
         let world = World::two_windows();
+        // Tab 2 of window 1: live, behind tab 1.
         assert_eq!(
             world.tabs("discard", json!([102])),
+            Outcome::Request {
+                requests: vec![ExtensionRequest::DiscardTab(TabId(2))],
+                then: Then::Undefined,
+            }
+        );
+    }
+
+    #[test]
+    fn discard_of_a_tab_already_asleep_or_of_no_tab_asks_nothing() {
+        let world = World::two_windows();
+        // Tab 3 of window 1 is deferred: a tab with no browser has a
+        // synthetic id.
+        assert_eq!(
+            world.tabs("discard", json!([SYNTHETIC_BASE])),
             Outcome::Answer(Value::Null)
         );
+        // No id: Chrome would pick a tab; nothing is picked here.
         assert_eq!(
             world.tabs("discard", json!([])),
             Outcome::Answer(Value::Null)

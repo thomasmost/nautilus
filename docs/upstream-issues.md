@@ -220,10 +220,11 @@ An extension page's namespaces are replaced at the first change to its
 document, before its first script runs (`bridge/js/page_defer.js`). Since
 2026-11-27 `tabs.group` and `tabs.ungroup` are answered: a tab group is one
 of the browser's tab folders (`bridge/groups.rs`; `docs/bridge-protocol.md`,
-"Messages Phase 7 adds"). `tabs.discard` is answered without discarding
-anything. A context whose bridge cannot be put in has the five namespaces
-refused rather than left Chromium's, and so has any one of them whose
-install fails (`__nautilusRefuseNative`, `bridge/js/refuse.js`).
+"Messages Phase 7 adds"). `tabs.discard` asks the model to put the tab to
+sleep, and Chromium's discard is never called. A context whose bridge cannot
+be put in has the five namespaces refused rather than left Chromium's, and so
+has any one of them whose install fails (`__nautilusRefuseNative`,
+`bridge/js/refuse.js`).
 **Blocks:** Chromium's own tab groups (their colours, `tabGroups.move`, a
 group across windows); tab groups as folders do not need them.
 

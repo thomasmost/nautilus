@@ -159,6 +159,14 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- An extension's `chrome.tabs.discard` now puts the tab to sleep, where
+  it did nothing before. The tab is held to the rules of Tab sleeping: a
+  tab on show, and one that the reasons given there keep awake, stays
+  awake, and so does every tab while Tab sleep is Off. The call resolves
+  `undefined` at once, not when the tab has slept; a tab that did sleep
+  is reported in `tabs.onUpdated` with `discarded: true`. A tab already
+  asleep, or a call with no tab id, does nothing.
+
 - A tab that stays hidden behind another for 30 seconds gives back the
   browser process's copy of its page's pixels. When it is shown again it
   paints afresh, so it may be white for a moment. The tab on show keeps

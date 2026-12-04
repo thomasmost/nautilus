@@ -157,6 +157,7 @@
     await step('fail-closed', async function () {
       var out = {};
       out.group = await chrome.tabGroups.move(1, { index: 0 }).then(function () { return 'resolved'; }, message);
+      // The tab on show: the browser never puts it to sleep, so the discard does nothing.
       out.discard = await chrome.tabs.discard(id).then(function (v) { return v === undefined ? 'undefined' : 'a tab'; }, message);
       out.unknown = await chrome.tabs.remove(999999).then(function () { return 'resolved'; }, message);
       out.callback = await new Promise(function (resolve) {
