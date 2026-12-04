@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: changed field in an open shadow root</title>
+<!--
+  Stands for a web component's form: the field is inside the component's open
+  shadow root, out of reach of document.querySelectorAll. Its value differs
+  from its default and it does not have the keyboard. It must STAY AWAKE: "a
+  form on it has unsaved edits".
+-->
+<name-form id="host"></name-form>
+<script>
+  customElements.define('name-form', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML =
+        '<form><input id="name" name="name" value="as the page gave it"></form>';
+    }
+  });
+  const field = document.getElementById('host').shadowRoot.getElementById('name');
+  // What typing does: the value differs from the default the page gave.
+  field.value = 'typed by the user';
+  const report = (when) => console.log('memory run page: shadow.html ' + when
+    + ': value differs from default ' + (field.value !== field.defaultValue)
+    + ', focused element ' + document.activeElement.localName);
+  report('at load');
+  setTimeout(() => report('at 15 s'), 15000);
+</script>

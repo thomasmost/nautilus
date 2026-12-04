@@ -1,14 +1,44 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>memory run: untouched form</title>
+<!--
+  Stands for a form nobody has touched, with the controls whose value the
+  browser makes up or cleans (a range's midpoint, a colour's black, a date or
+  a number that is not one) and the selects whose default is not their first
+  option. It must SLEEP: nothing on it differs from what the page gave.
+-->
 <form>
   <input id="name" name="name" value="as the page gave it">
   <textarea name="note">a note</textarea>
   <select name="pick"><option>one</option><option>two</option></select>
   <input type="checkbox" name="c" checked>
   <input type="hidden" id="h" name="h" value="a">
+  <input type="range" name="range">
+  <input type="color" name="colour">
+  <input type="date" name="date" value="not a date">
+  <input type="number" name="number" value="abc">
+  <select name="list" size="3"><option>one</option><option>two</option></select>
+  <select name="empty"></select>
+  <select name="first-disabled">
+    <option disabled>one</option><option>two</option><option>three</option>
+  </select>
+  <select name="all-disabled">
+    <option disabled>one</option><option disabled>two</option>
+  </select>
+  <select name="group-disabled">
+    <optgroup label="off" disabled><option>one</option></optgroup>
+    <option>two</option>
+  </select>
 </form>
 <script>
   // A script changes a hidden field: the user did not, so it is not an edit.
   document.getElementById('h').value = 'b';
+  // What the browser made of the controls, for the run's notes.
+  const form = document.forms[0];
+  console.log('memory run page: untouched.html at load: '
+    + [...form.querySelectorAll('select')]
+        .map((s) => s.name + ' selectedIndex ' + s.selectedIndex).join(', ')
+    + '; ' + ['range', 'colour', 'date', 'number']
+        .map((n) => n + ' value "' + form.elements[n].value + '" default "'
+          + form.elements[n].defaultValue + '"').join(', '));
 </script>

@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: focused empty field</title>
+<!--
+  Stands for a page that puts the keyboard in its field (a search box) where
+  nobody has typed: the field has the keyboard and holds nothing, so there is
+  nothing to lose. It must SLEEP. It holds the boundary of the rule that a
+  focused text field holding text is an edit.
+-->
+<form>
+  <input id="q" name="q" type="search">
+</form>
+<script>
+  const field = document.getElementById('q');
+  field.focus();
+  const report = (when) => console.log('memory run page: focused-empty.html ' + when
+    + ': focused ' + (document.activeElement === field)
+    + ', value empty ' + (field.value === ''));
+  report('at load');
+  setTimeout(() => report('at 15 s'), 15000);
+</script>

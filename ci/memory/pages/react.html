@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: typed into a field that keeps its default in step</title>
+<!--
+  Stands for a React-controlled field the user is typing into: React sets the
+  value attribute (defaultValue) to every value it renders, so the value never
+  differs from the default. The field holds text and has the keyboard. It must
+  STAY AWAKE: "a form on it has unsaved edits".
+-->
+<form>
+  <input id="name" name="name">
+</form>
+<script>
+  const field = document.getElementById('name');
+  // What typing does, then what React's value-attribute syncing does.
+  field.value = 'typed by the user';
+  field.defaultValue = field.value;
+  field.focus();
+  const report = (when) => console.log('memory run page: react.html ' + when
+    + ': focused ' + (document.activeElement === field)
+    + ', value equals default ' + (field.value === field.defaultValue));
+  report('at load');
+  setTimeout(() => report('at 15 s'), 15000);
+</script>
