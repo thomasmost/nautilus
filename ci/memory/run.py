@@ -13,22 +13,27 @@ then the browser process's CPU time over an idle minute.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
-interrupt with Ctrl-C). Whatever ends a run, every launch it made is
-killed, with what it left, before its scratch directory is removed. A
-SystemExit is not caught: it keeps the status it was given, after the
-same cleanup. Never judge it through a pipe. `--self-test` runs the
-parsing and the page choice with no launch and no bundle.
+interrupt with Ctrl-C). When a mode ends by an exception or by Ctrl-C,
+every launch the run made is killed, with what it left, before its
+scratch directory is removed, and the status is 2. A SystemExit is not
+caught: it keeps the status it was given, after the same cleanup. A run
+ended by another signal (SIGTERM, SIGHUP, SIGKILL) cleans nothing up,
+and its browser ends by its own `--exit-after`. Never judge it through a
+pipe. `--self-test` runs the parsing and the page choice with no launch
+and no bundle.
 """
 
 import http.server
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BUNDLE = os.path.join(ROOT, "target", "release", "Nautilus.app")
@@ -151,17 +156,12 @@ def self_test():
     assert parse_cpu_time("2-00:00:01.00") == 2 * 86400 + 1
     procs = [(1, "/A/Nautilus"), (2, "/A/H --type=renderer"), (3, "/A/H --type=renderer"), (4, "/A/N --diagnostics-watcher")]
     assert by_kind(procs, {1: 10, 2: 5, 3: 7, 4: 99}) == {"browser": (1, 10), "renderer": (2, 12)}
-    # page_for reads PAGES on disk only; no server is started.
+    check_pages_on_disk()
     real_pages = os.path.realpath(PAGES)
     fallback = os.path.join(PAGES, "page.html")
     assert page_for("/page.html", PAGES) == os.path.join(PAGES, "page.html")
     assert page_for("/page.html?x=1#frag", PAGES) == os.path.join(PAGES, "page.html")
     assert page_for("/plain-3.html", PAGES) == fallback
-    assert page_for("/../../etc/passwd", PAGES) == fallback
-    assert page_for("/..", PAGES) == fallback
-    assert page_for("/", PAGES) == fallback
-    assert page_for("/%2e%2e/etc/passwd", PAGES) == fallback
-    assert page_for("/%2e%2e/page.html", PAGES) == fallback
     assert page_for("/../../page.html", PAGES) == os.path.join(PAGES, "page.html")
     assert page_for("/page.html/..", PAGES) == fallback
     for path in ["/../../etc/passwd", "/..", "/", "/%2e%2e/etc/passwd", "/plain-3.html?q=../x"]:
@@ -169,6 +169,39 @@ def self_test():
         assert os.path.dirname(served) == real_pages, (path, served)
     print("self-test passed")
     return 0
+
+
+def check_pages_on_disk():
+    """page_for on a temporary directory of its own, with real files, a
+    subdirectory and symlinks; no server is started. Removed at the end."""
+    root = tempfile.mkdtemp(prefix="nautilus-memory-selftest.")
+    try:
+        pages = os.path.join(root, "pages")
+        outside = os.path.join(root, "outside")
+        os.makedirs(os.path.join(pages, "sub"))
+        os.makedirs(outside)
+        for path in [os.path.join(pages, "page.html"), os.path.join(pages, "a.html"),
+                     os.path.join(pages, "sub", "b.html"), os.path.join(outside, "secret.html")]:
+            with open(path, "w") as f:
+                f.write(os.path.basename(path))
+        os.symlink(os.path.join(outside, "secret.html"), os.path.join(pages, "out.html"))
+        os.symlink(os.path.join(pages, "a.html"), os.path.join(pages, "in.html"))
+        fallback = os.path.join(pages, "page.html")
+        a = os.path.join(pages, "a.html")
+        assert page_for("/a.html", pages) == a
+        assert page_for("/a.html?x=1#f", pages) == a
+        assert page_for("/sub", pages) == fallback
+        assert page_for("/sub/", pages) == fallback
+        assert page_for("/sub/b.html", pages) == fallback
+        assert page_for("/out.html", pages) == fallback
+        # A link inside the pages to a file inside them is refused too: the
+        # file it reaches is not the one its name gives. page_for deliberately
+        # answers page.html here, as for any name it will not serve.
+        assert page_for("/in.html", pages) == fallback
+        for path in ["/../../etc/passwd", "/..", "/", "", "/%2e%2e/etc/passwd", "/nosuch.html"]:
+            assert page_for(path, pages) == fallback, path
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 # --- the launch ------------------------------------------------------------
@@ -395,8 +428,16 @@ def main(argv):
         if isinstance(error, KeyboardInterrupt):
             could_not = "interrupted (Ctrl-C) before the run finished"
         else:
+            traceback.print_exc()
+            sys.stderr.flush()
             could_not = "%s: %s" % (type(error).__name__, error)
     finally:
+        # The cleanup runs to its end: a second Ctrl-C must not stop it part
+        # way. The process exits after it, so the handler is not put back.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass  # not the main thread, where signals cannot be set
         stop_launches()
         if failures:
             try:

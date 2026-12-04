@@ -434,9 +434,10 @@ under `<dir>` instead, for a second Nautilus beside the first.
   idle minute. It also prints, for the browser process and for the GPU
   process, each one's whole footprint divided over the seven hidden tabs
   (`footprint / hidden tabs`). That quotient is not a cost per tab: it
-  includes the process's fixed cost, so it is an upper bound on what
-  sleeping tabs could recover. `--self-test` runs its parsing and its
-  page choice with no launch.
+  includes the process's fixed cost. It bounds only the average that
+  releasing all seven hidden tabs could free per tab from that one
+  process, and it says nothing of the renderers. `--self-test` runs its
+  parsing and its page choice with no launch.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
   15.5, CEF 156, a 1024x768-point window (the shell's default)). The
   first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
