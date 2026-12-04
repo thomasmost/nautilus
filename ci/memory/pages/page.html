@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run page</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 16px system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  p { position: relative; margin: 24px; }
+</style>
+<canvas id="c"></canvas>
+<p id="name"></p>
+<script>
+  // Paint the whole view once, so the page has pixels of its own.
+  const canvas = document.getElementById('c');
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+  const g = canvas.getContext('2d');
+  for (let i = 0; i < 400; i++) {
+    g.fillStyle = `hsl(${(i * 37) % 360} 60% ${40 + (i % 5) * 8}%)`;
+    g.fillRect((i * 97) % canvas.width, (i * 53) % canvas.height, 220, 140);
+  }
+  // A few megabytes of heap that stay referenced.
+  window.held = Array.from({ length: 200000 }, (_, i) => ({ i, text: 'row ' + i }));
+  document.getElementById('name').textContent = location.pathname;
+  document.title = 'memory run ' + location.pathname;
+</script>

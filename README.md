@@ -422,6 +422,21 @@ under `<dir>` instead, for a second Nautilus beside the first.
   name the smoke page's title on stderr (osmena's quit line records each tab
   by its id, address and title's length only). A saved report lists the
   `data:` tab by its length and quotes no title.
+- `ci/memory/run.sh [live]` (macOS, the bundle built with `--features
+  test-hooks`; judged by its exit status, never through a pipe; no name
+  runs every mode) — the browser's memory and idle CPU, measured. It
+  serves `ci/memory/pages` over `http://127.0.0.1`, starts the bundle on
+  a scratch data directory with eight tabs (the last one shown), and
+  prints each process kind's footprint from macOS's `footprint` (the
+  browser, the GPU process, the renderers, the utilities; never RSS,
+  which leaves out compressed and graphics memory) 15 s after the start
+  and again 40 s later, then the browser process's CPU time over an
+  idle minute. `--self-test` runs its parsing with no launch.
+  **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
+  15.5, CEF 156, a 1024x768 window): browser 179.0 MB, GPU 186.0 MB,
+  renderers 448.0 MB in 10 processes, total 860.0 MB; per hidden tab
+  25.9 MB of the browser process and 26.6 MB of the GPU process, the same
+  40 s later; idle CPU 2.8% of a core. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel

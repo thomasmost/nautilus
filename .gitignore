@@ -5,4 +5,5 @@
 .DS_Store
 ci/side-panel/out/
 ci/diagnostics/out/
+ci/memory/out/
 __pycache__/
