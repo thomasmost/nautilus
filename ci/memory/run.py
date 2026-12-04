@@ -3,7 +3,7 @@
 
     export CEF_PATH=~/.local/share/cef-156
     cargo xtask bundle-mac --features test-hooks
-    ci/memory/run.sh [live]
+    ci/memory/run.sh [live] [minimised]
 
 Serves ci/memory/pages over http://127.0.0.1, launches the bundle on a
 scratch --data-dir with TABS tabs (the last one shown), and prints each
@@ -12,6 +12,12 @@ have loaded and again after the hidden tabs have been hidden for a while,
 then the browser process's CPU time over an idle minute, then the repaint
 tally of that minute: the frames the browser drew while idle and the causes
 osmena's log names for them (`osmena_shell::repaint`, debug, on stderr).
+
+With `minimised`, the launch minimises its window through a test fault
+(`minimise@15,restore@85`), reads the browser's CPU time over an idle minute
+inside the minimised stretch, and then checks the run log: the window said
+it was covered, drew no frame while covered, said it was uncovered after,
+and drew again (a tally line after the uncover).
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -51,8 +57,10 @@ SETTLE = 15       # seconds for the pages to load before the first reading
 HIDDEN_FOR = 40   # seconds after SETTLE before the second reading
 IDLE = 60         # seconds of idle over which CPU time is read
 ALLOW = 120       # seconds a launch may outlive its --exit-after
+MINIMISE_AT = 15  # minimised mode: seconds after start the window is minimised
+RESTORE_AFTER = 70  # minimised mode: seconds minimised before it is restored
 
-MODES = ["live"]
+MODES = ["live", "minimised"]
 
 failures = 0
 LAUNCHES = []  # every Launch this run made, so an ending run can kill them
@@ -211,6 +219,35 @@ def tally_of(lines):
     return beats, frames, causes
 
 
+# The journal lines osmena writes when a window is covered or minimised, and
+# when it can be seen again (`BrowserWindow::turn_visibility`).
+COVERED_MARK = "covered: drawing stopped"
+UNCOVERED_MARK = "uncovered: drawing again"
+
+
+def covered_stretch(text):
+    """What lies in a log's text between the first COVERED_MARK and the first
+    UNCOVERED_MARK after it; None when either is missing or they are out of
+    order. The lines of the tally are counted in it by the caller."""
+    start = text.find(COVERED_MARK)
+    if start < 0:
+        return None
+    end = text.find(UNCOVERED_MARK, start + len(COVERED_MARK))
+    if end < 0:
+        return None
+    return text[start + len(COVERED_MARK):end]
+
+
+UPTIME = re.compile(r"^(\d{7}) ")
+
+
+def uptime_of(line):
+    """The recorder's uptime in milliseconds that a run-log line starts with
+    (osmena's `Recorder::uptime`, seven digits); None for a line without one."""
+    m = UPTIME.match(line)
+    return int(m.group(1)) if m else None
+
+
 def self_test():
     assert parse_footprints(SAMPLE_FOOTPRINT) == {62270: 1936 << 10}, parse_footprints(SAMPLE_FOOTPRINT)
     assert parse_footprints("x [7]: 64-bit  Footprint: 1.5 GB (16384 bytes per page)") == {7: int(1.5 * (1 << 30))}
@@ -266,6 +303,24 @@ def self_test():
     ], run_log_parts([], 4242)
     assert run_log_parts([], 4242) == []
     assert [plural(n) for n in (0, 1, 2)] == ["s", "", "s"]
+    # The minimised stretch: from the journal's "covered" line to the first
+    # "uncovered" line after it, with the tally lines of the two kinds around it.
+    before = "window 1: 3 frames since the last beat: 3 for launch.rs:9\n"
+    during = "window 1: 1 frame since the last beat: 1 for a\n"
+    after = "window 1: 2 frames since the last beat: 2 for uncovered\n"
+    stretch = covered_stretch("start\ncovered: drawing stopped\n" + during + "uncovered: drawing again\n" + after)
+    assert stretch is not None and len(tally_lines(stretch)) == 1, stretch
+    stretch = covered_stretch(before + "covered: drawing stopped\nuncovered: drawing again\n" + after)
+    assert stretch is not None and tally_lines(stretch) == [], stretch
+    assert covered_stretch("covered: drawing stopped\n" + during) is None
+    assert covered_stretch("uncovered: drawing again\n" + during + "covered: drawing stopped\n") is None
+    assert covered_stretch(during + "uncovered: drawing again\n") is None
+    # A run-log line starts with the recorder's uptime in milliseconds, seven digits.
+    assert uptime_of("0016194 window:1  covered: drawing stopped") == 16194
+    assert uptime_of("0086913 log       DEBUG osmena_shell::repaint window 1") == 86913
+    assert uptime_of("no uptime here 0016194") is None
+    # The idle minute (from MINIMISE_AT + 5 for IDLE seconds) lies wholly before the restore.
+    assert MINIMISE_AT + 5 + IDLE < MINIMISE_AT + RESTORE_AFTER, (MINIMISE_AT, IDLE, RESTORE_AFTER)
     print("self-test passed")
     return 0
 
@@ -492,7 +547,56 @@ def live(scratch, base):
     judge_exit(launch, status, "live")
 
 
-RUNS = {"live": live}
+def minimised(scratch, base):
+    """A minimised window: its idle CPU over IDLE seconds, then that it said it
+    was covered, drew no frame while covered, said it was uncovered after, and
+    drew again. The window is minimised and restored by test faults."""
+    urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
+    restore_at = MINIMISE_AT + RESTORE_AFTER
+    exit_after = restore_at + 15
+    launch = Launch(scratch, "minimised", urls, exit_after, env={
+        "OSMENA_TEST_FAULT": "minimise@%d,restore@%d" % (MINIMISE_AT, restore_at)})
+    idle_from = MINIMISE_AT + 5
+    launch.until(idle_from)
+    before = cpu_seconds(launch.proc.pid)
+    began = time.monotonic()
+    launch.until(idle_from + IDLE)
+    after = cpu_seconds(launch.proc.pid)
+    took = time.monotonic() - began
+    if check("minimised: the browser's CPU time was read", before is not None and after is not None):
+        used = after - before
+        print("-- idle CPU, browser process, window minimised: %.2f s over %.0f s (%.1f%% of a core)" % (
+            used, took, 100.0 * used / took), flush=True)
+    status = launch.wait()
+    # The journal lines and the tally are in the run log (RUST_LOG asks for the tally).
+    log = launch.run_log()
+    covered = log.find(COVERED_MARK)
+    uncovered = log.find(UNCOVERED_MARK, covered + len(COVERED_MARK)) if covered >= 0 else -1
+    check("minimised: the window said it was covered", covered >= 0)
+    stretch = covered_stretch(log)
+    check("minimised: the window said it was uncovered, after", stretch is not None)
+    # The stretch judged must be the minimise's: its covered line lies between the minimise and the restore.
+    covered_line = next((line for line in log.splitlines() if COVERED_MARK in line), "")
+    covered_at = uptime_of(covered_line)
+    check("minimised: the covered line is inside the minimised stretch",
+          covered_at is not None and MINIMISE_AT * 1000 <= covered_at < restore_at * 1000,
+          "at %s ms, minimised from %d s to %d s" % (covered_at, MINIMISE_AT, restore_at))
+    for line in log.splitlines():
+        if COVERED_MARK in line or UNCOVERED_MARK in line:
+            print("   " + line.rstrip("\n"), flush=True)
+    while_covered = tally_lines(stretch or "")
+    check("minimised: no frame was tallied while covered", not while_covered,
+          "%d tally line%s while covered" % (len(while_covered), plural(len(while_covered))))
+    drew = tally_lines(log[uncovered + len(UNCOVERED_MARK):]) if uncovered >= 0 else []
+    named = sum("for uncovered" in line for line in drew)
+    check("minimised: the window drew again after the uncover", bool(drew),
+          "%d tally line%s after it, %d naming the uncover" % (len(drew), plural(len(drew)), named))
+    for line in drew[:5]:
+        print("   " + line.rstrip("\n"), flush=True)
+    judge_exit(launch, status, "minimised")
+
+
+RUNS = {"live": live, "minimised": minimised}
 
 
 def stop_launches():

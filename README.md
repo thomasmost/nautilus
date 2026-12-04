@@ -422,7 +422,7 @@ under `<dir>` instead, for a second Nautilus beside the first.
   name the smoke page's title on stderr (osmena's quit line records each tab
   by its id, address and title's length only). A saved report lists the
   `data:` tab by its length and quotes no title.
-- `ci/memory/run.sh [live]` (macOS, the bundle built with `--features
+- `ci/memory/run.sh [live] [minimised]` (macOS, the bundle built with `--features
   test-hooks`; judged by its exit status, never through a pipe; no name
   runs every mode) — the browser's memory and idle CPU, measured. It
   serves `ci/memory/pages` over `http://127.0.0.1`, starts the bundle on
@@ -441,6 +441,10 @@ under `<dir>` instead, for a second Nautilus beside the first.
   releasing all seven hidden tabs could free per tab from that one
   process, and it says nothing of the renderers. `--self-test` runs its
   parsing (the tally's included) and its page choice with no launch.
+  `minimised` minimises the window with a test fault, reads the browser's
+  CPU time over an idle minute inside the minimised stretch, and then checks
+  the run log: the window said it was covered, drew no frame while covered,
+  said it was uncovered after, and drew again.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
   15.5, CEF 156, a 1024x768-point window (the shell's default)). The
   first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
@@ -490,7 +494,29 @@ under `<dir>` instead, for a second Nautilus beside the first.
   identified. The tally is written on request: a one-off launch with
   `RUST_LOG=info` had none in its browser log or its run log, and the two
   full runs had theirs in both (the first 5 lines in the whole log, 3 of
-  them in the idle minute; the second 3 lines, all before it). Not in CI.
+  them in the idle minute; the second 3 lines, all before it).
+  **A minimised window** (2026-12-04, osmena `e126bfa`). The browser
+  process's idle CPU with its window minimised was 0.54 s over 60 s
+  (0.9%), 0.51 s over 60 s (0.9%), 0.66 s over 60 s (1.1%) and 0.58 s
+  over 60 s (1.0%) in four runs with the same timeline. This session's
+  one `live` run, window in sight, read 0.51 s over 58 s (0.9%). The
+  minimised figures differ from it by 0.0 to 0.2 points, and from the
+  after-redraw figures (1.0% and 0.9%) by 0.2 points at most: none
+  differs by more than the noise rule's 2 points, so no improvement is
+  claimed. Against the baseline's 2.8% they are 1.7 to 1.9 points lower,
+  but the baseline's own two samples differ by 2.0 points, so that is
+  noise too. In each run the window said it was covered at 15.9 to 16.2
+  s, inside the minimised stretch (minimised at 15 s, restored at 85 s);
+  no frame was tallied while covered (0 tally lines in that stretch);
+  the window said it was uncovered at 86.1 to 86.5 s, and drew again,
+  with one tally line after the uncover whose cause is `uncovered`.
+  Unexpected: an earlier minimised run this session, before the check
+  that the covered line lies in the minimised stretch was added, read
+  0.80 s over 60 s (1.3%). Its first covered and uncovered lines came
+  before the minimise at 15 s (its tally lines after the uncover were at
+  12.4 s to 24.4 s), so it did not judge the minimise's stretch; its log
+  went with its scratch directory and the cause is not established. Not
+  in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
