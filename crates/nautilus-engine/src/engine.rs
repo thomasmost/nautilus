@@ -558,6 +558,8 @@ impl osmena_engine::Engine for Engine {
         self.extensions.poll_bridge();
         let started = Instant::now();
         cef::do_message_loop_work();
+        // A view hidden for `FRAME_RELEASE_AFTER` gives its frame back.
+        crate::popup_pause::release_hidden_frames(Instant::now());
         // Strips held for a tab's id, and answers held for a strip.
         self.extensions.tick_bridge();
         self.shared.pump.after_spin(started.elapsed());

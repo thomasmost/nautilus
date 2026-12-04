@@ -101,6 +101,13 @@ impl Frame {
         self.view.bgra.is_empty()
     }
 
+    /// Let go of every pixel: the view's, the popup widget's and the drag
+    /// image's. The buffers are replaced, not cleared, so their memory
+    /// goes back; the next `paint_view` is a whole one.
+    pub(crate) fn release(&mut self) {
+        *self = Frame::default();
+    }
+
     /// Whether anything was painted since the last call, which clears it.
     /// [`Frame::dirty_rects`] keeps naming what changed until the next
     /// paint.
@@ -379,5 +386,27 @@ mod tests {
         assert!(frame.take_dirty());
         assert_eq!(pixel(&frame, 2, 0), [200, 200, 200, 255]);
         assert!(!frame.take_dirty());
+    }
+
+    #[test]
+    fn a_released_frame_is_empty_and_the_next_paint_is_all_of_it() {
+        let mut frame = Frame::default();
+        frame.paint_view(2, 1, &[1, 2, 3, 4, 5, 6, 7, 8], &[]);
+        frame.paint_popup(1, 1, &[9, 9, 9, 9]);
+        frame.show_popup(true);
+        assert!(frame.take_dirty());
+        frame.release();
+        assert!(frame.is_empty());
+        assert_eq!(
+            frame,
+            Frame::default(),
+            "nothing is kept, the popup's image included"
+        );
+        // The same size again, with a rectangle: a partial paint would
+        // need the pixels that were let go, so it is a whole one.
+        frame.paint_view(2, 1, &[8, 7, 6, 5, 4, 3, 2, 1], &[rect(0, 0, 1, 1)]);
+        assert!(frame.take_dirty());
+        assert!(frame.dirty_rects().is_empty(), "all of it");
+        assert_eq!(pixel(&frame, 1, 0), [4, 3, 2, 1]);
     }
 }

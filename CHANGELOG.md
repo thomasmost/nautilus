@@ -147,6 +147,11 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- A tab that stays hidden behind another for 30 seconds gives back the
+  browser process's copy of its page's pixels. When it is shown again it
+  paints afresh, so it may be white for a moment. The tab on show keeps
+  its pixels while its window is covered or minimised.
+
 - The address bar of an open tab completes what you type to the page
   you visit most, as the Launch Panel's field does: `gi` becomes
   `github.com` with the rest selected, and Enter opens it in the tab

@@ -17,11 +17,14 @@
 //! pause here.
 //!
 //! The list of views is the process's (the browser process's UI thread),
-//! not a profile's: the limit does not know profiles.
+//! not a profile's: the limit does not know profiles. The same list
+//! serves the release of hidden views' frames (`release_hidden_frames`),
+//! since it is the one list of every view in the process.
 
 use std::cell::RefCell;
 use std::os::raw::c_int;
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use cef::{Browser, ImplBrowser, ImplBrowserHost};
 
@@ -38,6 +41,8 @@ struct State {
     views: Vec<Tracked>,
     /// The browser whose popup widget the others are paused for.
     owner: Option<c_int>,
+    /// When the hidden views' frames were last looked at.
+    swept: Option<Instant>,
 }
 
 thread_local! {
@@ -65,6 +70,39 @@ fn plan_open(owner: c_int, views: &[Standing]) -> (Vec<c_int>, bool) {
         .collect();
     let release_owner = views.iter().any(|v| v.id == owner && v.paused);
     (pause, release_owner)
+}
+
+/// How often the hidden views are looked at.
+const SWEEP_EVERY: Duration = Duration::from_secs(1);
+
+/// Whether the hidden views are due a look: never looked at, or
+/// `SWEEP_EVERY` or more since the last look. A clock that reads earlier
+/// than the last look is not due.
+fn sweep_due(swept: Option<Instant>, now: Instant) -> bool {
+    swept.is_none_or(|at| now.saturating_duration_since(at) >= SWEEP_EVERY)
+}
+
+/// Let go of the frames of views hidden long enough
+/// (`ViewState::release_frame`), at most once a second however many
+/// profiles take turns. Says how many frames went.
+pub(crate) fn release_hidden_frames(now: Instant) -> usize {
+    let views: Vec<Rc<ViewState>> = STATE.with_borrow_mut(|state| {
+        if !sweep_due(state.swept, now) {
+            return Vec::new();
+        }
+        state.swept = Some(now);
+        state
+            .views
+            .iter()
+            .filter_map(|tracked| tracked.view.upgrade())
+            .collect()
+    });
+    // Outside the borrow: a view's own cells are all this touches.
+    let released = views.iter().filter(|view| view.release_frame(now)).count();
+    if released > 0 {
+        log::debug!("hidden views' frames released: {released}");
+    }
+    released
 }
 
 /// A tab's view has a browser: it is one of the views that paint.
@@ -236,7 +274,30 @@ pub(crate) fn closed(id: c_int) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Standing, plan_open, standing_of};
+    use super::{SWEEP_EVERY, Standing, plan_open, standing_of, sweep_due};
+    use std::time::{Duration, Instant};
+
+    /// The sweep runs at most once a second, however many profiles take
+    /// turns: never swept, it is due; swept less than `SWEEP_EVERY` ago,
+    /// it is not; at or after `SWEEP_EVERY`, it is. A clock that reads
+    /// earlier than the last sweep is not due and does not panic.
+    #[test]
+    fn the_sweep_is_due_once_a_second_and_not_before() {
+        let swept = Instant::now();
+        assert!(sweep_due(None, swept), "never swept");
+        assert!(!sweep_due(Some(swept), swept), "the same instant");
+        let just_short = swept + SWEEP_EVERY - Duration::from_millis(1);
+        assert!(!sweep_due(Some(swept), just_short));
+        assert!(
+            sweep_due(Some(swept), swept + SWEEP_EVERY),
+            "exactly one second"
+        );
+        assert!(sweep_due(Some(swept), swept + SWEEP_EVERY * 3));
+        assert!(
+            !sweep_due(Some(swept), swept - SWEEP_EVERY),
+            "an earlier clock"
+        );
+    }
 
     #[test]
     fn the_standing_says_who_owns_the_pause_and_how_many_wait() {

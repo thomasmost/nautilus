@@ -616,6 +616,8 @@ impl TabHostApi for TabHost {
         if let Some(host) = browser.host() {
             host.was_hidden(1);
         }
+        // Hidden from the start, so its frame's wait starts now.
+        state.note_hidden(Instant::now());
         if !self.delegate.panel_opened(view, extension, page) {
             log::warn!("side panel {view:?} of {extension} was not asked for by the engine");
         }
@@ -718,7 +720,7 @@ impl TabHostApi for TabHost {
         if !entry.view.is_panel() {
             self.shown_tab.set(Some(tab));
         }
-        entry.view.hidden.set(false);
+        entry.view.note_shown();
         let hidden = entry.view.wants_hidden();
         self.with_host(tab, |host| {
             if hidden {
@@ -736,10 +738,30 @@ impl TabHostApi for TabHost {
         let Some(entry) = self.tabs.get(tab) else {
             return;
         };
-        entry.view.hidden.set(true);
+        entry.view.note_hidden(Instant::now());
         let hidden = entry.view.wants_hidden();
         log::debug!("tab {tab:?}: hidden, painting stopped = {hidden}");
         self.with_host(tab, |host| host.was_hidden(i32::from(hidden)));
+    }
+
+    /// Covered or minimised, for the window's active tab: hidden as any
+    /// tab is, so its page stops rendering, but marked, so it keeps its
+    /// frame (`ViewState::covered`). A tab already hidden behind another
+    /// keeps that plain hide and its wait, whatever the cover says.
+    /// Uncovered, it is shown as `show` shows it.
+    fn set_covered(&self, tab: TabId, covered: bool) {
+        if !covered {
+            self.show(tab);
+            return;
+        }
+        let Some(entry) = self.tabs.get(tab) else {
+            return;
+        };
+        let behind_another = entry.view.hidden.get() && !entry.view.covered.get();
+        self.hide(tab);
+        if !behind_another && let Some(entry) = self.tabs.get(tab) {
+            entry.view.covered.set(true);
+        }
     }
 
     fn set_focused(&self, tab: TabId, focused: bool) {

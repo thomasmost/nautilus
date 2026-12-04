@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cef::rc::Rc as _;
 use cef::{
@@ -78,6 +78,10 @@ type NativeCursor = cef::CursorHandle;
 /// closing): no extension call waits for those replies. The bridge's
 /// own tokens count up from zero and never reach this bit.
 pub(crate) const ENGINE_TOKEN: u64 = 1 << 63;
+
+/// How long a view stays hidden before its frame is let go: long
+/// enough that flipping between two tabs never repaints from nothing.
+pub(crate) const FRAME_RELEASE_AFTER: Duration = Duration::from_secs(30);
 
 /// Shared by every tab of one profile: the event queue and the tabs page
 /// content asked for.
@@ -668,6 +672,14 @@ pub(crate) struct ViewState {
     /// Whether the window has the tab behind another (`TabHost::hide`
     /// until `TabHost::show`).
     pub hidden: Cell<bool>,
+    /// When `hidden` was last set, for the frame's release; `None`
+    /// while shown.
+    hidden_since: Cell<Option<Instant>>,
+    /// Hidden because its window is covered or minimised, not because
+    /// another tab took its place (`TabHost::set_covered`): it keeps
+    /// its frame for the moment the window is seen again. Cleared by a
+    /// plain hide and by a show.
+    pub covered: Cell<bool>,
     /// Whether an extension is debugging the tab, as the bridge reports
     /// it (`bridge::debugger`). A hidden renderer answers no input, so a
     /// debugged tab keeps painting even while it is hidden.
@@ -741,6 +753,57 @@ impl ViewState {
     /// tab's popup widget is open (`popup_pause`).
     pub(crate) fn wants_hidden(&self) -> bool {
         self.paused.get() || (self.hidden.get() && !self.debugged.get())
+    }
+
+    /// `TabHost::hide`, or a view made hidden: the wait for the frame's
+    /// release starts, unless it is running already. A plain hide is
+    /// "behind another tab": it ends a cover's keeping.
+    pub(crate) fn note_hidden(&self, now: Instant) {
+        self.hidden.set(true);
+        self.covered.set(false);
+        if self.hidden_since.get().is_none() {
+            self.hidden_since.set(Some(now));
+        }
+    }
+
+    /// `TabHost::show`.
+    pub(crate) fn note_shown(&self) {
+        self.hidden.set(false);
+        self.covered.set(false);
+        self.hidden_since.set(None);
+    }
+
+    /// Let the frame go if this view has been hidden, and not painting,
+    /// for `FRAME_RELEASE_AFTER`. A view a debugger keeps painting and a
+    /// view paused for a popup widget keep theirs, and so do one with
+    /// a drag in hand (its image is in the frame) and the active tab of
+    /// a covered or minimised window (`covered`). Says whether pixels
+    /// went. A paint that arrives late fills the frame again; the next
+    /// sweep lets it go again.
+    pub(crate) fn release_frame(&self, now: Instant) -> bool {
+        let waited = self
+            .hidden_since
+            .get()
+            .is_some_and(|since| now.saturating_duration_since(since) >= FRAME_RELEASE_AFTER);
+        if !waited
+            || !self.hidden.get()
+            || self.covered.get()
+            || self.debugged.get()
+            || self.paused.get()
+        {
+            return false;
+        }
+        if self.drag.try_borrow().map_or(true, |drag| drag.is_some()) {
+            return false;
+        }
+        let Ok(mut frame) = self.frame.try_borrow_mut() else {
+            return false;
+        };
+        if frame.is_empty() {
+            return false;
+        }
+        frame.release();
+        true
     }
 
     /// The view's frame has new pixels (`on_paint`). The shell is told
@@ -851,6 +914,8 @@ impl ViewState {
             context_menu: RefCell::new(None),
             focused: Cell::new(false),
             hidden: Cell::new(false),
+            hidden_since: Cell::new(None),
+            covered: Cell::new(false),
             debugged: Cell::new(false),
             paused: Cell::new(false),
             drag: RefCell::new(None),
@@ -2778,6 +2843,7 @@ fn image_from(image: &mut Image) -> Option<RgbaImage> {
 
 #[cfg(test)]
 mod tests {
+    use super::FRAME_RELEASE_AFTER;
     #[cfg(not(target_os = "macos"))]
     use super::strings_of;
     use super::{
@@ -2789,6 +2855,7 @@ mod tests {
     use osmena_core::{EngineEvent, ExtensionReply, ExtensionRequest, TabId, WindowId};
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_renderers_end_leaves_the_view_holding_nothing() {
@@ -2862,6 +2929,130 @@ mod tests {
         assert!(!panel.accepts_unresponsive());
         assert!(panel.unresponsive_since.get().is_none());
         assert!(delegate.drain().is_empty());
+    }
+
+    fn painted(view: &ViewState) {
+        view.frame.borrow_mut().paint_view(1, 1, &[1, 2, 3, 4], &[]);
+    }
+
+    #[test]
+    fn a_view_hidden_long_enough_lets_its_frame_go() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        let hidden_at = Instant::now();
+        tab.note_hidden(hidden_at);
+        let just_short = hidden_at + FRAME_RELEASE_AFTER - Duration::from_secs(1);
+        assert!(!tab.release_frame(just_short));
+        assert!(!tab.frame.borrow().is_empty());
+        assert!(tab.release_frame(hidden_at + FRAME_RELEASE_AFTER));
+        assert!(tab.frame.borrow().is_empty());
+        assert!(
+            !tab.release_frame(hidden_at + FRAME_RELEASE_AFTER * 2),
+            "nothing left to let go"
+        );
+    }
+
+    #[test]
+    fn a_shown_view_keeps_its_frame_and_starts_over_when_hidden_again() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        let start = Instant::now();
+        tab.note_hidden(start);
+        tab.note_shown();
+        assert!(!tab.release_frame(start + FRAME_RELEASE_AFTER * 2), "shown");
+        let again = start + FRAME_RELEASE_AFTER * 3;
+        tab.note_hidden(again);
+        assert!(
+            !tab.release_frame(again + Duration::from_secs(5)),
+            "a fresh wait"
+        );
+        assert!(tab.release_frame(again + FRAME_RELEASE_AFTER));
+    }
+
+    #[test]
+    fn hiding_twice_keeps_the_first_time() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        let start = Instant::now();
+        tab.note_hidden(start);
+        tab.note_hidden(start + Duration::from_secs(20));
+        assert!(tab.release_frame(start + FRAME_RELEASE_AFTER));
+    }
+
+    #[test]
+    fn a_debugged_or_paused_view_keeps_its_frame() {
+        let delegate = Rc::new(DelegateState::default());
+        let start = Instant::now();
+        let late = start + FRAME_RELEASE_AFTER * 2;
+
+        let debugged = view(&delegate, TabId(5));
+        painted(&debugged);
+        debugged.note_hidden(start);
+        debugged.debugged.set(true);
+        assert!(
+            !debugged.release_frame(late),
+            "a debugger keeps it painting"
+        );
+        debugged.debugged.set(false);
+        assert!(debugged.release_frame(late));
+
+        let paused = view(&delegate, TabId(6));
+        painted(&paused);
+        paused.note_hidden(start);
+        paused.paused.set(true);
+        assert!(!paused.release_frame(late), "paused for a popup widget");
+    }
+
+    #[test]
+    fn the_tab_its_window_shows_keeps_its_frame_while_the_window_is_covered() {
+        let delegate = Rc::new(DelegateState::default());
+        let start = Instant::now();
+        let late = start + FRAME_RELEASE_AFTER * 4;
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        // Hidden because its window was covered or minimised.
+        tab.note_hidden(start);
+        tab.covered.set(true);
+        assert!(!tab.release_frame(late), "still its window's tab");
+        assert!(!tab.frame.borrow().is_empty());
+        // Another tab was switched to in the covered window: a plain hide.
+        tab.note_hidden(late);
+        assert!(!tab.covered.get(), "behind another tab now");
+        assert!(tab.release_frame(late), "and hidden since the cover");
+    }
+
+    #[test]
+    fn showing_a_view_ends_its_cover() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        tab.note_hidden(Instant::now());
+        tab.covered.set(true);
+        tab.note_shown();
+        assert!(!tab.covered.get() && !tab.hidden.get());
+    }
+
+    /// A paint that arrives after the release (a debugger's, or one in
+    /// flight when the view was hidden) fills the frame again, and the
+    /// next sweep that finds it hidden long enough lets it go again.
+    #[test]
+    fn a_paint_after_the_release_fills_the_frame_and_the_next_sweep_lets_it_go() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        painted(&tab);
+        let start = Instant::now();
+        tab.note_hidden(start);
+        let released_at = start + FRAME_RELEASE_AFTER;
+        assert!(tab.release_frame(released_at));
+        painted(&tab);
+        assert!(!tab.frame.borrow().is_empty(), "the late paint is kept");
+        assert!(
+            tab.release_frame(released_at + Duration::from_secs(1)),
+            "the next due sweep lets it go again"
+        );
+        assert!(tab.frame.borrow().is_empty());
     }
 
     fn view(delegate: &Rc<DelegateState>, tab: TabId) -> ViewState {
