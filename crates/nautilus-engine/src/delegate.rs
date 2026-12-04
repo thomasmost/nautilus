@@ -286,11 +286,22 @@ impl DelegateState {
         );
     }
 
-    /// CEF sent the question under another id than the one asked for.
+    /// CEF sent the question under another id than the one asked for. A
+    /// question already under `to` cannot be answered under it too: it
+    /// ends as no answer, and the tab stays awake.
     pub(crate) fn renumber_sleep_ask(&self, from: i32, to: i32) {
-        let mut asks = self.sleep_asks.borrow_mut();
-        if let Some(ask) = asks.remove(&from) {
-            asks.insert(to, ask);
+        if from == to {
+            return;
+        }
+        let displaced = {
+            let mut asks = self.sleep_asks.borrow_mut();
+            let Some(ask) = asks.remove(&from) else {
+                return;
+            };
+            asks.insert(to, ask)
+        };
+        if let Some(displaced) = displaced {
+            self.end_sleep_ask(displaced, SleepVerdict::Refused(SleepRefusal::NoAnswer));
         }
     }
 
@@ -794,9 +805,11 @@ pub(crate) struct ViewState {
     held: RefCell<Vec<HeldEvent>>,
     /// For a popup's view: who opened it, until its browser exists.
     popup: Cell<Option<PopupRequest>>,
-    /// The tab whose page opened this view as a popup; `None` for every
-    /// other view. Kept for the view's life: a tab with an open popup is
-    /// not put to sleep, since the popup's `window.opener` would die.
+    /// The tab whose page opened this view, by script or by a link with a
+    /// target (`on_before_popup`, through `popup_of`); `None` for every
+    /// other view. Kept for the view's life. The tab that opened it is not
+    /// put to sleep while this view is open: the engine cannot tell whether
+    /// the new page kept its `window.opener`, and if it did, that would die.
     opened_by: Cell<Option<TabId>>,
     /// The native window the tab belongs to, which a popup of this tab
     /// belongs to as well.
@@ -906,8 +919,10 @@ impl ViewState {
         self.paused.get() || (self.hidden.get() && !self.debugged.get())
     }
 
-    /// Whether this view is a popup that `tab`'s page opened and that is
-    /// still open.
+    /// Whether this view is a popup that `tab`'s page opened, by script or
+    /// by a link with a target, and that is neither gone nor closing. The
+    /// engine cannot tell a popup that kept its `window.opener` from one
+    /// that did not, so every such popup keeps `tab` awake.
     pub(crate) fn is_open_popup_of(&self, tab: TabId) -> bool {
         self.opened_by.get() == Some(tab) && !self.gone.get() && !self.closing.get()
     }
@@ -3338,6 +3353,12 @@ mod tests {
         );
         popup.gone.set(true);
         assert!(!popup.is_open_popup_of(TabId(5)));
+        let closing = opener.popup_of(TabId(5), false);
+        closing.closing.set(true);
+        assert!(
+            !closing.is_open_popup_of(TabId(5)),
+            "a popup that is closing is not open, though it is not gone yet"
+        );
     }
 
     #[test]
@@ -3377,12 +3398,21 @@ mod tests {
         let delegate = DelegateState::default();
         let asked = Instant::now();
         delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        assert!(
+            delegate.sleeps_pending(),
+            "a question is pending once asked"
+        );
         delegate.sleep_answered(1_000_001, true, MAY);
         assert!(
             sleep_answers(&delegate).is_empty(),
             "not inside the callback"
         );
+        assert!(
+            delegate.sleeps_pending(),
+            "still pending after the answer, until the turn settles it"
+        );
         delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert!(!delegate.sleeps_pending(), "settled at the turn");
         assert_eq!(
             sleep_answers(&delegate),
             vec![(TabId(5), SleepVerdict::May)]
@@ -3427,6 +3457,42 @@ mod tests {
         delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
         delegate.renumber_sleep_ask(1_000_001, 1_000_040);
         delegate.sleep_answered(1_000_040, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::May)]
+        );
+    }
+
+    #[test]
+    fn a_question_renumbered_onto_another_ends_that_one_as_no_answer() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.begin_sleep_ask(1_000_002, TabId(6), asked, None);
+        delegate.renumber_sleep_ask(1_000_001, 1_000_002);
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(6), SleepVerdict::Refused(SleepRefusal::NoAnswer))],
+            "the question displaced by the renumbering is answered at once"
+        );
+        delegate.sleep_answered(1_000_002, true, MAY);
+        delegate.settle_sleeps(asked + Duration::from_millis(50));
+        assert_eq!(
+            sleep_answers(&delegate),
+            vec![(TabId(5), SleepVerdict::May)],
+            "the question for the first tab is answered under the second number"
+        );
+    }
+
+    #[test]
+    fn renumbering_a_question_onto_its_own_number_changes_nothing() {
+        let delegate = DelegateState::default();
+        let asked = Instant::now();
+        delegate.begin_sleep_ask(1_000_001, TabId(5), asked, None);
+        delegate.renumber_sleep_ask(1_000_001, 1_000_001);
+        assert!(sleep_answers(&delegate).is_empty(), "nothing is ended");
+        delegate.sleep_answered(1_000_001, true, MAY);
         delegate.settle_sleeps(asked + Duration::from_millis(50));
         assert_eq!(
             sleep_answers(&delegate),

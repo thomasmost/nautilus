@@ -34,7 +34,9 @@ pub(crate) struct SleepReading {
     pub media_requests: usize,
     /// Its page has stopped answering and the user has not said what to do.
     pub unresponsive: bool,
-    /// Popups it opened that are still open.
+    /// Popups it opened, by script or by a link with a target, that are
+    /// still open. Each keeps it awake: the engine cannot tell whether a
+    /// popup kept its `window.opener`, and if it did, that would die.
     pub popups: usize,
     /// Downloads it started that are still going.
     pub downloads: usize,
@@ -190,6 +192,55 @@ mod tests {
         assert_eq!(first_refusal(&everything), Some(SleepRefusal::DevTools));
     }
 
+    #[test]
+    fn a_debugger_is_the_reason_given_before_each_busy_cause() {
+        let debugged = SleepReading {
+            debugged: true,
+            ..quiet()
+        };
+        let causes = [
+            SleepReading {
+                dragging: true,
+                ..debugged.clone()
+            },
+            SleepReading {
+                media_requests: 1,
+                ..debugged.clone()
+            },
+            SleepReading {
+                unresponsive: true,
+                ..debugged.clone()
+            },
+        ];
+        for reading in causes {
+            assert_eq!(
+                first_refusal(&reading),
+                Some(SleepRefusal::Debugger),
+                "{reading:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_popup_is_the_reason_given_before_a_download() {
+        let both = SleepReading {
+            popups: 1,
+            downloads: 1,
+            ..quiet()
+        };
+        assert_eq!(first_refusal(&both), Some(SleepRefusal::Popup));
+    }
+
+    #[test]
+    fn a_reading_that_is_no_tab_is_busy_before_developer_tools() {
+        let no_tab = SleepReading {
+            tab: false,
+            dev_tools: true,
+            ..SleepReading::default()
+        };
+        assert_eq!(first_refusal(&no_tab), Some(SleepRefusal::Busy));
+    }
+
     fn answer(value: &str) -> Vec<u8> {
         format!(r#"{{"result":{{"type":"object","value":{value}}}}}"#).into_bytes()
     }
@@ -259,6 +310,29 @@ mod tests {
         );
         let threw = br#"{"result":{"type":"object"},"exceptionDetails":{"text":"Uncaught"}}"#;
         assert_eq!(page_verdict(true, threw), none);
+    }
+
+    #[test]
+    fn a_page_that_does_not_say_whether_it_is_a_document_gives_no_answer() {
+        let none = SleepVerdict::Refused(SleepRefusal::NoAnswer);
+        assert_eq!(
+            page_verdict(true, &answer(r#"{"audio":true,"edits":false}"#)),
+            none
+        );
+        assert_eq!(
+            page_verdict(true, &answer(r#"{"edits":true,"document":false}"#)),
+            none,
+            "without audio, the answer is not three booleans"
+        );
+    }
+
+    #[test]
+    fn a_result_with_three_false_flags_and_exception_details_is_no_answer() {
+        let threw_after_answering = br#"{"result":{"type":"object","value":{"audio":false,"edits":false,"document":false}},"exceptionDetails":{"text":"Uncaught"}}"#;
+        assert_eq!(
+            page_verdict(true, threw_after_answering),
+            SleepVerdict::Refused(SleepRefusal::NoAnswer)
+        );
     }
 
     #[test]

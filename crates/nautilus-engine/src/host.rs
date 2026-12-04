@@ -1123,12 +1123,13 @@ impl TabHostApi for TabHost {
             .begin_sleep_ask(id, tab, Instant::now(), registration);
         match crate::devtools::evaluate(&host, id, crate::sleep::SCRIPT) {
             Some(sent) if sent == id => {}
-            // With a bridge the id comes from the counter the screenshots
-            // share (`Hub::next_devtools_id`), so CEF never replaces it and
-            // this arm does not run. With no bridge the id is 0 and CEF
-            // numbers the message itself; an answer that CEF gives inside
-            // the call is then dropped, and the tab ends `NoAnswer` after
-            // the wait (`ExtensionManager::devtools_id`).
+            // The id comes from a counter that never hands out a number
+            // CEF gives its own messages (`Hub::next_devtools_id` with a
+            // bridge, `ExtensionManager::devtools_id` without one), so CEF
+            // keeps it and this arm does not run. If CEF sends it under
+            // another number anyway, the question moves to that number, and
+            // a question already waiting under it ends `NoAnswer` there
+            // (`DelegateState::renumber_sleep_ask`).
             Some(sent) => {
                 log::warn!("tab {}: CEF replaced message id {id} with {sent}", tab.0);
                 self.delegate.renumber_sleep_ask(id, sent);

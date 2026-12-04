@@ -530,10 +530,10 @@ mod source_rule {
             with_handlers, expected,
             "the files with `wrap_*!` handlers changed: guard the new one's methods and list it in HANDLER_FILES"
         );
-        // A floor: the sources have 117 handler methods. A new handler method
+        // A floor: the sources have 118 handler methods. A new handler method
         // raises it, so the count cannot fall by a handler's silent loss.
         assert!(
-            total >= 117,
+            total >= 118,
             "only {total} handler methods found: the reader has lost its way"
         );
         assert!(

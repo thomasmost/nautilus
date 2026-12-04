@@ -254,11 +254,24 @@ mod stub {
     use std::path::Path;
     use std::rc::Rc;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
 
     use osmena_core::ExtensionSource;
 
     use super::UnpackQueue;
     use crate::delegate::DelegateState;
+
+    /// The first DevTools message id this stub hands out. It mirrors
+    /// `bridge::hub::CAPTURE_IDS`, the hub's base on the platforms that
+    /// compile `mod bridge`: `bridge` is not compiled here, so the constant
+    /// cannot be shared.
+    const FIRST_DEVTOOLS_ID: i32 = 1_000_000;
+
+    /// The stub's own counter of DevTools message ids (`devtools_id`). With
+    /// no bridge there is no hub to share a counter with, so this one
+    /// numbers every question, and CEF never has to renumber one. It rises
+    /// for the life of the process.
+    static NEXT_DEVTOOLS_ID: AtomicI32 = AtomicI32::new(FIRST_DEVTOOLS_ID);
 
     /// Extensions are not wired up on this platform (see the module docs).
     pub(crate) struct ExtensionManager;
@@ -308,13 +321,12 @@ mod stub {
 
         pub(crate) fn tick_bridge(&self) {}
 
-        /// No bridge here, so no other user of a tab's DevTools channel:
-        /// 0 asks CEF for the browser's next id. An answer CEF gives
-        /// inside the call arrives before the question is moved to that
-        /// id and is dropped; the tab then stays awake as `NoAnswer`,
-        /// which is the safe side.
+        /// The next DevTools message id for a tab's browser, from this
+        /// stub's own counter (`NEXT_DEVTOOLS_ID`): there is no bridge
+        /// here, so no other user of the channel, and ids are unique and
+        /// rising for the life of the process.
         pub(crate) fn devtools_id(&self) -> i32 {
-            0
+            NEXT_DEVTOOLS_ID.fetch_add(1, Ordering::Relaxed)
         }
 
         pub(crate) fn release_bridge(&self) {}

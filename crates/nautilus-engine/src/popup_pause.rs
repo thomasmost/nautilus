@@ -178,9 +178,10 @@ pub(crate) fn release_all() {
     }
 }
 
-/// How many popups opened by `tab`'s page, in the profile of `delegate`,
-/// are still open. The list is the process's, and tab ids are a
-/// profile's, so the profile is told by its delegate.
+/// How many popups `tab`'s page opened, by script or by a link with a
+/// target, are still open, in the profile of `delegate`. The list is the
+/// process's, and tab ids are a profile's, so the profile is told by its
+/// delegate.
 pub(crate) fn open_popups_of(
     delegate: &Rc<crate::delegate::DelegateState>,
     tab: osmena_core::TabId,
