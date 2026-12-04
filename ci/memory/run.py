@@ -88,7 +88,7 @@ RELEASE_SLACK = 5
 IDLE_FROM = CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK
 RESTORE_AT = IDLE_FROM + IDLE + RELEASE_SLACK
 RELEASED_FIRST = CYCLE_LAST + 1       # released: the first reading, right after the cycle
-RELEASED_SECOND = CYCLE_LAST + 36     # released: the second, 35 s or more after the last switch
+RELEASED_SECOND = CYCLE_LAST + RELEASE_WAIT + 6  # released: the second, after the last release
 RELEASE_EXPECTED = TABS - 1           # released: the tabs hidden by the cycle (the one on show is not)
 
 MODES = ["live", "released", "minimised"]
@@ -282,6 +282,13 @@ def released_by(text, pattern, until_ms=None):
     return total
 
 
+def late_release_lines(text, pattern, until_ms):
+    """The lines of `text` that hold `pattern` and that `released_by` does not
+    count at until_ms: a line without an uptime, or one after the bound."""
+    return [line for line in text.splitlines()
+            if pattern.search(line) and (uptime_of(line) is None or uptime_of(line) > until_ms)]
+
+
 # The release cycle: next-tab switches the test hook makes in the first window (osmena's
 # `TEST HOOK: switching the first window to its next tab`, a warning, so the run log has it).
 SWITCH_LINE = "TEST HOOK: switching the first window to its next tab"
@@ -304,11 +311,12 @@ def release_problems(frames, textures, switches, switches_expected, hidden):
     each be exactly one per hidden tab (a tab shown by the cycle keeps its frame
     and texture, so the count is not the total).
 
-    The check is exact on purpose, and it can miss a release in two ways. A tab
-    whose first paint lands after its 2 s on show has no frame when it is
-    hidden, so the count is 6. A paint that arrives after a release refills the
-    frame, and the next sweep releases it again, so the count is 8. Either one
-    fails the check; neither is hidden by a looser bound."""
+    The check is exact on purpose, so a working release can fail it in two ways:
+    a tab whose first paint lands after its 2 s on show may have no frame when
+    it is hidden, so the count can be 6; and a paint that arrives after a
+    release refills the frame, which the next sweep releases again, so the count
+    can be 8. Either one fails the check; a looser bound would hide them, so
+    none is used."""
     problems = []
     if switches != switches_expected:
         problems.append("next-tab switches logged: %d, expected %d" % (switches, switches_expected))
@@ -484,16 +492,50 @@ def self_test():
     assert released_by(sums, FRAMES_RELEASED, 29999) == 2
     assert released_by(sums, FRAMES_RELEASED, 30000) == 7, "the bound is included"
     assert released_by(sums, TEXTURES_LET_GO, 30000) == 0 and released_by(sums, TEXTURES_LET_GO) == 1
+    # The late lines (`late_release_lines`): the lines holding a pattern that
+    # `released_by` does not count at a bound (no uptime, or one after it).
+    # Counted and late lines make all of them.
+    texture_31000 = ("0031000 log DEBUG osmena_shell::window window 1: "
+                     "textures let go, not drawn lately: 1")
+    bare_frames = "hidden views' frames released: 9"
+    assert late_release_lines(sums, FRAMES_RELEASED, 30000) == [bare_frames]
+    assert late_release_lines(sums, TEXTURES_LET_GO, 30000) == [texture_31000]
+    assert late_release_lines(sums, FRAMES_RELEASED, 30000) + late_release_lines(
+        sums, TEXTURES_LET_GO, 30000) == [bare_frames, texture_31000]
+    for pattern in (FRAMES_RELEASED, TEXTURES_LET_GO):
+        holding = [line for line in sums.splitlines() if pattern.search(line)]
+        late = late_release_lines(sums, pattern, 30000)
+        counted = [line for line in holding if line not in late]
+        assert sorted(counted + late) == sorted(holding), pattern.pattern
+        assert all(uptime_of(line) is not None and uptime_of(line) <= 30000
+                   for line in counted), pattern.pattern
     # The judgement of a release run's counts (`release_problems`): each named, none when right.
     assert release_problems(7, 7, 8, 8, 7) == []
     assert release_problems(8, 7, 8, 8, 7) == ["frames let go: 8, hidden tabs: 7"]
     assert release_problems(7, 6, 7, 8, 7) == [
         "next-tab switches logged: 7, expected 8", "textures let go: 6, hidden tabs: 7"]
+    # The release wait is the engine's: RELEASE_WAIT must be the seconds of
+    # delegate.rs's FRAME_RELEASE_AFTER, read from this repository's source.
+    delegate = os.path.join(ROOT, "crates", "nautilus-engine", "src", "delegate.rs")
+    try:
+        with open(delegate, encoding="utf-8") as source_file:
+            engine_source = source_file.read()
+    except OSError as err:
+        raise AssertionError("cannot read the engine's delegate.rs at %s: %s" % (delegate, err))
+    engine_wait = re.search(
+        r"FRAME_RELEASE_AFTER\s*:\s*Duration\s*=\s*Duration\s*::\s*from_secs\s*\(\s*(\d+)\s*\)",
+        engine_source)
+    assert engine_wait is not None, (
+        "no FRAME_RELEASE_AFTER = Duration::from_secs(N) in %s" % delegate)
+    assert int(engine_wait.group(1)) == RELEASE_WAIT, (
+        "RELEASE_WAIT is %d but delegate.rs has %s seconds" % (RELEASE_WAIT, engine_wait.group(1)))
     # The cycle's timing: it ends before the minimise, the first reading is right after it, the
     # second at least 35 s after its last switch, and seven tabs are hidden of eight.
     assert CYCLE_LAST == 29 and RELEASED_FIRST == CYCLE_LAST + 1, (CYCLE_LAST, RELEASED_FIRST)
     assert CYCLE_LAST < MINIMISE_AT, (CYCLE_LAST, MINIMISE_AT)
     assert RELEASED_SECOND - CYCLE_LAST >= 35, (RELEASED_SECOND, CYCLE_LAST)
+    assert RELEASED_SECOND > CYCLE_LAST + RELEASE_WAIT + 1, (
+        RELEASED_SECOND, CYCLE_LAST, RELEASE_WAIT)
     assert RELEASE_EXPECTED == TABS - 1 == 7
     assert cycle_fault(SETTLE, TABS, CYCLE_STEP).count("next@") == TABS
     # The minimise's own pair (`minimised_pair`): the first covered line whose uptime is in
@@ -840,23 +882,21 @@ def released(scratch, base):
     print("-- next-tab switches, as the run log has them (%d):" % len(switches), flush=True)
     for line in switches:
         print("   " + line.rstrip("\n"), flush=True)
+    # The sums stop at the second reading: a release after it (the browser's
+    # exit, or a paint that refilled a frame) is a note, not a count.
+    to_ms = RELEASED_SECOND * 1000
+    late = (late_release_lines(log, FRAMES_RELEASED, to_ms)
+            + late_release_lines(log, TEXTURES_LET_GO, to_ms))
     for pattern, name in ((FRAMES_RELEASED, "frames released by the engine"),
                           (TEXTURES_LET_GO, "textures let go by the window")):
         total, lines = release_of(log, pattern)
         print("-- %s (run log): %d in %d line%s" % (name, total, len(lines), plural(len(lines))), flush=True)
         for line in lines:
-            print("   " + line.rstrip("\n"), flush=True)
-    # The sums stop at the second reading: a release after it (the browser's
-    # exit, or a paint that refilled a frame) is a note, not a count.
-    to_ms = RELEASED_SECOND * 1000
-    late = [line for line in log.splitlines()
-            if (FRAMES_RELEASED.search(line) or TEXTURES_LET_GO.search(line))
-            and (uptime_of(line) is None or uptime_of(line) > to_ms)]
+            mark = "   [after %d ms or no uptime: not counted]" % to_ms if line in late else ""
+            print("   " + line.rstrip("\n") + mark, flush=True)
     if late:
-        print("-- note: %d release line%s after %d ms, or with no uptime, not counted:" % (
-            len(late), plural(len(late)), to_ms), flush=True)
-        for line in late:
-            print("   " + line.rstrip("\n"), flush=True)
+        print(("-- note: %d release line%s after %d ms, or with no uptime, not counted "
+               "(marked above)") % (len(late), plural(len(late)), to_ms), flush=True)
     frames_by_end = released_by(log, FRAMES_RELEASED, to_ms)
     textures_by_end = released_by(log, TEXTURES_LET_GO, to_ms)
     problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS, RELEASE_EXPECTED)

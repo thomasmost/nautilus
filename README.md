@@ -453,27 +453,26 @@ under `<dir>` instead, for a second Nautilus beside the first.
   A release line after 65 s is noted and not counted. `minimised` makes
   the same cycle, minimises the window with a test fault at 35 s and
   restores it at 129 s, and reads the browser's CPU time over an idle
-  minute from 64 s to 124 s: after the last possible release (the last
-  tab's frame at 59 s, plus 5 s of slack), and before the restore. It
-  then checks the run log: the window said it was covered inside the
-  minimised stretch, drew no frame while covered, said it was uncovered
-  at or after the restore, and drew again. By the end of the stretch
-  (129 s) every switch is logged, and the frames and textures let go are
-  seven each, so the covered tab on show kept both. A covered and
-  uncovered pair before the minimise, such as a start-up cover, is
-  printed as a note and is not judged.
-  **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
-  15.5, CEF 156, a 1024x768-point window (the shell's default)). The
-  first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
-  renderers 448.0 MB in 10 processes, utilities 47.0 MB in 2 processes,
-  total 860.0 MB. The second reading, 40 s later: browser 181.0 MB, GPU
-  186.0 MB, renderers 446.0 MB, utilities 47.0 MB, total 860.0 MB. The
-  browser process's footprint divided over the seven hidden tabs was
-  25.6 MB at the first reading and 25.9 MB at the second; the GPU
-  process's was 26.6 MB at both. Idle CPU, browser process: 2.8% of a
-  core (1.64 s over 58 s), and 0.8% in the run just before it (0.47 s
-  over 59 s), so a difference under about 2 points between runs may be
-  noise; these are two samples, not a spread.
+  minute from 64 s to 124 s: after the last release's scheduled time (59
+  s, with 5 s of slack), and before the restore. It then checks the run
+  log: the window said it was covered inside the minimised stretch, drew
+  no frame while covered, said it was uncovered at or after the restore,
+  and drew again. By the end of the stretch (129 s) every switch is
+  logged, and the frames and textures let go are seven each, so the
+  covered tab on show kept both. A covered and uncovered pair before the
+  minimise, such as a start-up cover, is printed as a note and is not
+  judged. **Baseline** (2026-12-04, before tab sleeping, Apple silicon,
+  macOS 15.5, CEF 156, a 1024x768-point window (the shell's default)).
+  The first reading, 15 s after the start: browser 179.0 MB, GPU 186.0
+  MB, renderers 448.0 MB in 10 processes, utilities 47.0 MB in 2
+  processes, total 860.0 MB. The second reading, 40 s later: browser
+  181.0 MB, GPU 186.0 MB, renderers 446.0 MB, utilities 47.0 MB, total
+  860.0 MB. The browser process's footprint divided over the seven
+  hidden tabs was 25.6 MB at the first reading and 25.9 MB at the
+  second; the GPU process's was 26.6 MB at both. Idle CPU, browser
+  process: 2.8% of a core (1.64 s over 58 s), and 0.8% in the run just
+  before it (0.47 s over 59 s), so a difference under about 2 points
+  between runs may be noise; these are two samples, not a spread.
   **After the redraw changes** (2026-12-04, osmena `1e8d267`, the same 8
   tabs and window as the baseline; the changes are the spinner, the
   hidden views' paints, the context made current only when it is not,
@@ -512,8 +511,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   identified. The tally is written on request: a one-off launch with
   `RUST_LOG=info` had none in its browser log or its run log, and the
   two full runs had theirs in both (the first 5 lines in the whole log,
-  3 of them in the idle minute; the second 3 lines, all before it).
-  **A minimised window** (2026-12-04, osmena `e126bfa`). The browser
+  3 of them in the idle minute; the second 3 lines, all before it). **A
+  minimised window** (2026-12-04, osmena `e126bfa`). The browser
   process's idle CPU with its window minimised was 0.54 s over 60 s
   (0.9%) and 0.51 s over 60 s (0.9%) in two earlier runs made while the
   check was being written, whose output was not kept, and 0.66 s over 60
@@ -542,26 +541,26 @@ under `<dir>` instead, for a second Nautilus beside the first.
   established. The script now judges the minimise's own pair, the first
   covered line in the minimised stretch and the first uncovered line
   after it, and prints an earlier covered or uncovered pair as a note
-  without failing on it.
-  **After the frame release** (2026-12-04, osmena `885fc96`, nautilus
-  `77425c2`, the same 8 tabs and window as the baseline). A view hidden
-  for 30 s lets its frame go, and the window lets a texture go when it
-  has not been drawn for 30 s. This run cannot show the texture release:
-  the seven hidden tabs were never shown, so the window never drew them
-  and holds no texture for them, and it logged none let go in either
-  run. The engine's release could apply only to a hidden tab whose frame
-  was painted at all first, and neither log says one was released.
-  Run one, the first reading 15 s after the start and the second 40 s
-  later: browser 179.0 MB, GPU 190.0 MB, renderers 450.0 MB in 10
-  processes, utilities 48.0 MB in 2 processes, total 867.0 MB; then
-  browser 193.0 MB, GPU 187.0 MB, renderers 433.0 MB in 10 processes,
-  utilities 48.0 MB in 2 processes, total 861.0 MB. Its printed
-  quotients were `browser footprint / hidden tabs: 25.6 MB -> 27.6 MB`
-  and `gpu footprint / hidden tabs: 27.1 MB -> 26.7 MB`. Run two:
-  browser 180.0 MB, GPU 185.0 MB, renderers 453.0 MB in 10 processes,
-  utilities 47.0 MB in 2 processes, total 865.0 MB; then browser 181.0
-  MB, GPU 185.0 MB, renderers 445.0 MB in 10 processes, utilities 47.0
-  MB in 2 processes, total 858.0 MB. Its printed quotients were
+  without failing on it. **After the frame release** (2026-12-04, osmena
+  `885fc96`, nautilus `77425c2`, the same 8 tabs and window as the
+  baseline). A view hidden for 30 s lets its frame go, and the window
+  lets a texture go when it has not been drawn for 30 s. This run cannot
+  show the texture release: the seven hidden tabs were never shown, so
+  the window never drew them and holds no texture for them, and it
+  logged none let go in either run. The engine's release could apply
+  only to a hidden tab whose frame was painted at all first, and neither
+  log says one was released. Run one, the first reading 15 s after the
+  start and the second 40 s later: browser 179.0 MB, GPU 190.0 MB,
+  renderers 450.0 MB in 10 processes, utilities 48.0 MB in 2 processes,
+  total 867.0 MB; then browser 193.0 MB, GPU 187.0 MB, renderers 433.0
+  MB in 10 processes, utilities 48.0 MB in 2 processes, total 861.0 MB.
+  Its printed quotients were
+  `browser footprint / hidden tabs: 25.6 MB -> 27.6 MB` and
+  `gpu footprint / hidden tabs: 27.1 MB -> 26.7 MB`. Run two: browser
+  180.0 MB, GPU 185.0 MB, renderers 453.0 MB in 10 processes, utilities
+  47.0 MB in 2 processes, total 865.0 MB; then browser 181.0 MB, GPU
+  185.0 MB, renderers 445.0 MB in 10 processes, utilities 47.0 MB in 2
+  processes, total 858.0 MB. Its printed quotients were
   `browser footprint / hidden tabs: 25.7 MB -> 25.9 MB` and
   `gpu footprint / hidden tabs: 26.4 MB -> 26.4 MB`. Neither run's log
   has a `hidden views' frames released` line from the engine or a
@@ -593,75 +592,87 @@ under `<dir>` instead, for a second Nautilus beside the first.
   frames and seven textures let go by the second reading. Three earlier
   runs of the same modes, made from a working tree and not from a named
   commit, also passed: two `released` runs with browser falls of 216.0
-  MB and 166.0 MB (the paragraph above) and one `minimised`. Run A and
-  run B, each row at 30 s and then at 65 s. Run A: browser 403.0 MB and
-  189.0 MB, GPU 551.0 MB and 420.0 MB, renderers 455.0 MB and 431.0 MB
-  in 10 processes at both readings, utilities 47.0 MB and 49.0 MB in 2
-  processes, total 1456.0 MB and 1089.0 MB. Run B: browser 353.0 MB and
-  194.0 MB, GPU 450.0 MB and 423.0 MB, renderers 455.0 MB and 455.0 MB
-  in 10 processes, utilities 45.0 MB and 45.0 MB in 2 processes, total
-  1303.0 MB and 1117.0 MB. The falls from the first reading to the
-  second, each divided by seven (an average of a difference over the
-  seven hidden tabs, not a cost per tab). Run A: browser 214.0 MB, 30.6
-  MB divided by seven; GPU 131.0 MB, 18.7 MB; renderers 24.0 MB, 3.4 MB;
-  utilities a rise of 2.0 MB, -0.3 MB; total 367.0 MB, 52.4 MB. Run B:
-  browser 159.0 MB, 22.7 MB; GPU 27.0 MB, 3.9 MB; renderers and
-  utilities none, 0.0 MB; total 186.0 MB, 26.6 MB. The release lines,
-  with each line's uptime in milliseconds as the log has it. Run A: the
-  switches at 0015461 to 0029530; the frames let go at 0048384 to
-  0059613 (7 lines); the textures let go at 0046610 to 0058681 (7
-  lines). Run B: the switches at 0015453 to 0029566; the frames at
-  0047473 to 0059746 (7 lines); the textures at 0046673 to 0058743 (7
-  lines). No release line came after 65000 ms in either run, so each sum
-  is the whole run's. The two falls differ by 55.0 MB (214.0 and 159.0).
-  That is the first readings' gap of 50.0 MB (403.0 and 353.0) plus the
-  second readings' gap of 5.0 MB the other way (189.0 and 194.0). The
-  fall is not claimed as the release's size, for two reasons. The first
-  reading falls in the transient right after the cycle of switches, so
-  the fall includes settling that the release did not cause. And the
-  first readings of two identical runs differed: by 51.0 MB in the
-  earlier pair (405.0 and 354.0), and by 50.0 MB in this pair. The
-  second readings were 1.0 MB apart in the earlier pair and 5.0 MB apart
-  here. What both runs show, and no more: in each, the browser's
-  footprint was lower at the second reading than at the first, the log
-  holds seven frames and seven textures let go by 65 s, one per hidden
-  tab, and eight switches. Neither run shows the release's size. The
-  record above says that the seven hidden tabs of the live runs were
-  hidden before they first paint, so each held no frame and no texture,
-  and that the Baseline's browser footprint never included frames for
-  them. That is an inference, not an observation. No release line
-  appeared in either live run, though seven tabs had been hidden for
-  more than 30 s; the code releases any non-empty frame; and in the runs
-  that show each tab first, these two, seven frames and seven textures
-  go. The Baseline predates the release code, so for it the inference is
-  by the same reasoning, not an observation. The `minimised` run, made
-  after the same cycle: the window was minimised at 35 s and restored at
-  129 s, and the idle minute ran from 64 s to 124 s. The minute began
-  after the last possible release (the last tab's frame could go at 59
-  s, with 5 s of slack) and ended before the restore, so its CPU reading
-  holds no release work. The earlier minimised minute, from 40 s to 100
-  s, did overlap the releases. The window said it was covered at 36130
-  ms and uncovered at 130426 ms, 1.4 s after the restore. No tally line
-  came while covered. One came after the uncover: 3 frames in one beat,
-  2 for engine: page painted, 1 for uncovered, and 1 for
-  `egui-0.34.3/src/context.rs:525`. By 129000 ms the log held eight
-  switches, seven frames and seven textures let go. Idle CPU, browser
-  process: 0.46 s over 60 s (0.8% of a core). This run's timings differ
-  from the "A minimised window" record's (minimised at 15 s, restored at
-  85 s), whose words stand as they are, and its reading is not
-  comparable with the earlier minimised reading of 1.0% (0.62 s over 60
-  s), whose minute overlapped the releases. The check is exact on
-  purpose. It can miss a release in two ways: a tab whose first paint
-  lands after its 2 s on show has no frame when it is hidden, so the
-  count is 6; and a paint that arrives after a release refills the
-  frame, which the next sweep releases again, so the count is 8. Either
-  one fails the check, and no looser bound is used. It has passed 6 of 6
-  runs made: the three earlier runs and the three of this paragraph. Not
-  measured here: the white moment of a tab shown again, which is left to
-  the hand checklist; Windows and X11; a window covered by another
-  window instead of minimised; a tab already hidden behind another and
-  then covered, which no run exercises; and one frame's size, so no
-  arithmetic for one frame is given. Not in CI.
+  MB (405.0 to 189.0 MB) and 166.0 MB (354.0 to 188.0 MB) and one
+  `minimised`. Run A and run B, each row at 30 s and then at 65 s. Run
+  A: browser 403.0 MB and 189.0 MB, GPU 551.0 MB and 420.0 MB, renderers
+  455.0 MB and 431.0 MB in 10 processes at both readings, utilities 47.0
+  MB and 49.0 MB in 2 processes, total 1456.0 MB and 1089.0 MB. Run B:
+  browser 353.0 MB and 194.0 MB, GPU 450.0 MB and 423.0 MB, renderers
+  455.0 MB and 455.0 MB in 10 processes, utilities 45.0 MB and 45.0 MB
+  in 2 processes, total 1303.0 MB and 1117.0 MB. The falls from the
+  first reading to the second, each divided by seven (an average of a
+  difference over the seven hidden tabs, not a cost per tab). Run A:
+  browser 214.0 MB, 30.6 MB divided by seven; GPU 131.0 MB, 18.7 MB;
+  renderers 24.0 MB, 3.4 MB; utilities a rise of 2.0 MB, -0.3 MB; total
+  367.0 MB, 52.4 MB. Run B: browser 159.0 MB, 22.7 MB; GPU 27.0 MB, 3.9
+  MB; renderers and utilities none, 0.0 MB; total 186.0 MB, 26.6 MB. The
+  release lines, with each line's uptime in milliseconds as the log has
+  it. Run A: the switches at 0015461 to 0029530; the frames let go at
+  0048384 to 0059613 (7 lines); the textures let go at 0046610 to
+  0058681 (7 lines). Run B: the switches at 0015453 to 0029566; the
+  frames at 0047473 to 0059746 (7 lines); the textures at 0046673 to
+  0058743 (7 lines). No release line came after 65000 ms in either run,
+  so each sum is the whole run's. **What the falls show** The two falls
+  differ by 55.0 MB (214.0 and 159.0). That is the first readings' gap
+  of 50.0 MB (403.0 and 353.0) plus the second readings' gap of 5.0 MB
+  the other way (189.0 and 194.0). The fall is not claimed as the
+  release's size, for two reasons. The first reading falls in the
+  transient right after the cycle of switches, so the fall may include
+  settling that the release did not cause. And the first readings of two
+  runs of the same mode differed: by 51.0 MB in the earlier pair (405.0
+  and 354.0), and by 50.0 MB in this pair. The second readings were 1.0
+  MB apart in the earlier pair and 5.0 MB apart here. What both runs
+  show, and no more: in each, the browser's footprint was lower at the
+  second reading than at the first, the log holds seven frames and seven
+  textures let go by 65 s, one per hidden tab, and eight switches.
+  Neither run shows the release's size. From these runs it is inferred
+  that the seven hidden tabs of the live runs were hidden before they
+  first painted, so each held no frame and no texture (the record above
+  says only that they were never shown and that the window held no
+  texture for them), and that the Baseline's browser footprint never
+  included frames for them. That is an inference, not an observation. No
+  release line appeared in either live run, though seven tabs had been
+  hidden for more than 30 s; the code releases any non-empty frame; and
+  in the runs that show each tab first, these two, seven frames and
+  seven textures go. The Baseline predates the release code, so for it
+  the inference rests only on its having the same tabs and window as the
+  live runs. **A minimised window, after the cycle** The `minimised`
+  run, made after the same cycle: the window was minimised at 35 s and
+  restored at 129 s, and the idle minute ran from 64 s to 124 s. The
+  last release is due from 59 s (the cycle's last switch, scheduled at
+  29 s, plus the 30 s wait; the last release lines came at 59.6 s and
+  59.7 s in runs A and B), and the minute starts 5 s after that, slack
+  for the switch's own delay (its switches were logged at 29.5 s and
+  29.6 s) and the once-a-second sweep. The minute ended before the
+  restore. The window said it was covered at 36130 ms and uncovered at
+  130426 ms, 1.4 s after the restore. No tally line came while covered.
+  One came after the uncover: 3 frames in one beat, 2 for engine: page
+  painted, 1 for uncovered, and 1 for `egui-0.34.3/src/context.rs:525`.
+  By 129000 ms the log held eight switches, seven frames and seven
+  textures let go. Idle CPU, browser process: 0.46 s over 60 s (0.8% of
+  a core). This run's timings differ from the "A minimised window"
+  record's (minimised at 15 s, restored at 85 s), whose words stand as
+  they are. The claims that this minute holds no release work, and that
+  the earlier minute did overlap the releases, rest on the `released`
+  runs' timings, in which frames and textures were let go between about
+  46.6 s and 59.7 s. This run's own release times are not printed,
+  because `minimised` prints only its sums by the end of the stretch.
+  The minute from 64 s to 124 s is scheduled after those releases, and
+  the earlier run's minute, from 40 s to 100 s, was scheduled across
+  them. So its reading is not comparable with the earlier minimised
+  reading of 1.0% (0.62 s over 60 s). **The exact check, and what is not
+  measured** The check is exact on purpose, so a working release can
+  fail it in two ways: a tab whose first paint lands after its 2 s on
+  show may have no frame when it is hidden, so the count can be 6; and a
+  paint that arrives after a release refills the frame, which the next
+  sweep releases again, so the count can be 8. Either one fails the
+  check; a looser bound would hide them, so none is used. It has passed
+  6 of 6 runs made: the three earlier runs and the three of this record.
+  Not measured here: the white moment of a tab shown again, which is
+  left to the hand checklist; Windows and X11; a window covered by
+  another window instead of minimised; a tab already hidden behind
+  another and then covered, which no run exercises; and one frame's
+  size, so no arithmetic for one frame is given. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
