@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: muted</title>
+<p>A page that plays a tone in a loop, muted.</p>
+<audio id="a" loop muted></audio>
+<script src="tone.js"></script>
+<script>
+  const a = document.getElementById('a');
+  a.src = toneUrl();
+  a.volume = 0.05;
+  a.play().then(() => { document.title = 'memory run: muted, started'; },
+                (why) => { document.title = 'memory run: muted, play refused ' + why.name; });
+</script>

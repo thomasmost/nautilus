@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: edited form</title>
+<form>
+  <input id="name" name="name" value="as the page gave it">
+  <textarea name="note">a note</textarea>
+  <select name="pick"><option>one</option><option>two</option></select>
+</form>
+<script>
+  // What typing does: the value differs from the default the page gave.
+  document.getElementById('name').value = 'typed by the user';
+</script>

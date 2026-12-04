@@ -422,10 +422,10 @@ under `<dir>` instead, for a second Nautilus beside the first.
   name the smoke page's title on stderr (osmena's quit line records each tab
   by its id, address and title's length only). A saved report lists the
   `data:` tab by its length and quotes no title.
-- `ci/memory/run.sh [live] [released] [minimised]` (macOS, the bundle
-  built with `--features test-hooks`; judged by its exit status, never
-  through a pipe; no name runs every mode) — the browser's memory and
-  idle CPU, measured. It serves `ci/memory/pages` over
+- `ci/memory/run.sh [live] [released] [minimised] [sleep]` (macOS, the
+  bundle built with `--features test-hooks`; judged by its exit status,
+  never through a pipe; no name runs every mode) — the browser's memory
+  and idle CPU, measured. It serves `ci/memory/pages` over
   `http://127.0.0.1`, starts the bundle on a scratch data directory with
   eight tabs (the last one shown), and prints each process kind's
   footprint from macOS's `footprint` (the browser, the GPU process, the
@@ -673,7 +673,25 @@ under `<dir>` instead, for a second Nautilus beside the first.
   checklist; Windows and X11; a window covered by another window instead
   of minimised; a tab already hidden behind another and then covered,
   which no run exercises; and one frame's size, so no arithmetic for one
-  frame is given. Not in CI.
+  frame is given. **Tab sleeping.** `sleep` sets the test hook
+  `OSMENA_TEST_TAB_SLEEP_SECS=20`, the time a background tab waits, and
+  opens ten tabs: three plain pages, a page playing a quiet tone, one
+  playing it muted, one with the tone loaded and never played, a form
+  with one field changed, the same form untouched, a one-page PDF the
+  server writes, and the tab on show. It reads the footprints 15 s and
+  47 s after the start. It checks from the run log that the six sleepers
+  (the three plain pages, the muted tone, the unplayed tone and the
+  untouched form) were put to sleep; that the playing tone stays awake
+  because it is playing sound, the changed form because a form on it has
+  unsaved edits, and the PDF because it shows a document, not a web
+  page; that the tab on show is never asked about; and that no page
+  failed to answer. Then it prints the footprint the six sleepers gave
+  back. This is where the page script (`sleep_check.js`) is checked, in
+  the pages it runs in. **Tab sleeping** (2026-12-04, osmena
+  `<short sha>`): 304.0 MB given back by six sleeping tabs, 50.7 MB a
+  tab (renderers 516.0 MB -> 276.0 MB, 13 -> 7 processes; the GPU
+  process 197.0 MB -> 130.0 MB; the browser process 189.0 MB -> 194.0
+  MB, which rose by 5.0 MB). Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel

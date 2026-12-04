@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: untouched form</title>
+<form>
+  <input id="name" name="name" value="as the page gave it">
+  <textarea name="note">a note</textarea>
+  <select name="pick"><option>one</option><option>two</option></select>
+  <input type="checkbox" name="c" checked>
+  <input type="hidden" id="h" name="h" value="a">
+</form>
+<script>
+  // A script changes a hidden field: the user did not, so it is not an edit.
+  document.getElementById('h').value = 'b';
+</script>

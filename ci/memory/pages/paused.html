@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: paused</title>
+<p>A page with a tone loaded and never played.</p>
+<audio id="a" loop></audio>
+<script src="tone.js"></script>
+<script>
+  document.getElementById('a').src = toneUrl();
+</script>

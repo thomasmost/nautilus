@@ -3,7 +3,7 @@
 
     export CEF_PATH=~/.local/share/cef-156
     cargo xtask bundle-mac --features test-hooks
-    ci/memory/run.sh [live] [released] [minimised]
+    ci/memory/run.sh [live] [released] [minimised] [sleep]
 
 Serves ci/memory/pages over http://127.0.0.1, launches the bundle on a
 scratch --data-dir with TABS tabs (the last one shown), and prints each
@@ -36,6 +36,17 @@ it was covered inside that stretch, said it was uncovered at or after the
 restore, drew no frame while covered, and drew again (a tally line after the
 uncover). A covered and uncovered pair before the minimise, such as a start-up
 cover, is printed as a note and is not judged.
+
+With `sleep`, the launch sets the test hook's tab-sleep time
+(OSMENA_TEST_TAB_SLEEP_SECS, SLEEP_SECS) and opens ten tabs: three plain
+pages, a page playing a quiet tone, one playing it muted, one with a tone
+loaded and never played, a form with a field changed, the same form
+untouched, a PDF, and the tab on show. The run log must say, for each page,
+that it was put to sleep or that it stays awake for its reason: the
+sleepers asleep, the tone, the changed form and the PDF awake for their
+reasons, the tab on show never named, and no page left unanswered. The
+footprint the sleepers gave back is printed. The page script is checked
+where it runs, in these pages.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -92,7 +103,28 @@ RELEASED_FIRST = CYCLE_LAST + 1       # released: the first reading, right after
 RELEASED_SECOND = CYCLE_LAST + RELEASE_WAIT + 6  # released: the second, after the last release
 RELEASE_EXPECTED = TABS - 1           # released: the tabs hidden by the cycle (the one on show is not)
 
-MODES = ["live", "released", "minimised"]
+# sleep: the test hook's tab-sleep time, the engine's bound on a page's answer (sleep.rs's
+# SLEEP_WAIT, read from its source by --self-test), and the wait after the sleepers' bound.
+SLEEP_SECS = 20     # OSMENA_TEST_TAB_SLEEP_SECS: the time a background tab waits
+SLEEP_WAIT = 2      # the engine's SLEEP_WAIT: how long a page has to answer
+SLEEP_SETTLE = 15   # seconds after the sleepers' answers are due, before the second reading
+# The tabs the sleep mode opens, in strip order; the last is the tab on show. document.pdf is
+# answered by the server (PDF above); the others are pages in ci/memory/pages.
+SLEEP_TABS = ["plain-1.html", "plain-2.html", "plain-3.html", "audio.html", "muted.html",
+              "paused.html", "edited.html", "untouched.html", "document.pdf", "shown.html"]
+SHOWN = "shown.html"
+# The tabs that must fall asleep: the plain pages, the muted and the unplayed sound, and the
+# untouched form.
+SLEEPERS = ["plain-1.html", "plain-2.html", "plain-3.html", "muted.html", "paused.html",
+            "untouched.html"]
+# The tabs that must stay awake, each with the reason core's SleepRefusal gives for it.
+AWAKE = {
+    "audio.html": "it is playing sound",
+    "edited.html": "a form on it has unsaved edits",
+    "document.pdf": "it shows a document, not a web page",
+}
+
+MODES = ["live", "released", "minimised", "sleep"]
 
 failures = 0
 LAUNCHES = []  # every Launch this run made, so an ending run can kill them
@@ -390,6 +422,50 @@ def woke_after_restore(uncover_line, to_ms):
     return at is not None and at >= to_ms
 
 
+# The sleep mode's judgement. osmena's shell writes one sentence per engine answer about a
+# tab's sleep (`sleep_line`, osmena-shell's app.rs): "tab N (<address>) was put to sleep", or
+# "tab N (<address>) stays awake: <reason>", where the reason is core's SleepRefusal::reason.
+# The address is page_address: no query, no fragment, so it ends in "<file name>)".
+ASLEEP_SENTENCE = "was put to sleep"
+AWAKE_SENTENCE = "stays awake: "
+NO_ANSWER = "stays awake: the page did not answer"
+HOOK_SLEEP = "TEST HOOK: tabs sleep after"
+
+
+def answers_about(text, name):
+    """The lines of a run log's text that give the sleep answer about the page file `name`."""
+    return [line for line in text.splitlines()
+            if "/%s)" % name in line and (ASLEEP_SENTENCE in line or AWAKE_SENTENCE in line)]
+
+
+def sleep_verdicts(text, hooked, asleep, awake, shown):
+    """The sleep checks, judged on a run log's text: a list of (name, ok, detail).
+    `hooked`: the test hook's line was printed. `asleep`: file names that must each be put to
+    sleep (one such line, and no line that keeps them awake). `awake`: {file name: reason} that
+    must each stay awake for that reason, and never be put to sleep. `shown`: the tab on show,
+    which no line may name. And no page may have failed to answer."""
+    verdicts = [("sleep: the test hook was announced", hooked, "")]
+    for name in asleep:
+        lines = answers_about(text, name)
+        ok = any(ASLEEP_SENTENCE in line for line in lines) and not any(
+            AWAKE_SENTENCE in line for line in lines)
+        verdicts.append(("sleep: %s was put to sleep" % name, ok, "; ".join(lines) or "no line"))
+    for name, why in awake.items():
+        lines = answers_about(text, name)
+        said = any("/%s) %s%s" % (name, AWAKE_SENTENCE, why) in line for line in lines)
+        verdicts.append(("sleep: %s stays awake (%s)" % (name, why), said,
+                         "; ".join(lines) or "no line"))
+        slept = any(ASLEEP_SENTENCE in line for line in lines)
+        verdicts.append(("sleep: %s was not put to sleep" % name, not slept,
+                         "; ".join(lines) or "no line"))
+    named = [line for line in text.splitlines() if "/%s)" % shown in line]
+    verdicts.append(("sleep: the tab on show was never asked about", not named,
+                     "; ".join(named)))
+    stuck = [line for line in text.splitlines() if NO_ANSWER in line]
+    verdicts.append(("sleep: no page failed to answer", not stuck, "; ".join(stuck)))
+    return verdicts
+
+
 def self_test():
     assert parse_footprints(SAMPLE_FOOTPRINT) == {62270: 1936 << 10}, parse_footprints(SAMPLE_FOOTPRINT)
     assert parse_footprints("x [7]: 64-bit  Footprint: 1.5 GB (16384 bytes per page)") == {7: int(1.5 * (1 << 30))}
@@ -601,8 +677,91 @@ def self_test():
     assert MINIMISE_AT < IDLE_FROM, (MINIMISE_AT, IDLE_FROM)
     assert IDLE_FROM + IDLE < RESTORE_AT, (IDLE_FROM, IDLE, RESTORE_AT)
     assert RESTORE_AT == IDLE_FROM + IDLE + RELEASE_SLACK, (RESTORE_AT, IDLE_FROM, IDLE)
+    sleep_self_test()
     print("self-test passed")
     return 0
+
+
+def sleep_sample(sentences, extra=""):
+    """A run log's text: one line per page in `sentences` ({file name: the answer's words}), the
+    way osmena's shell writes them, and `extra` after them."""
+    return "".join(
+        "0021000 log INFO osmena_shell::app tab %d (http://127.0.0.1:9/%s) %s\n" % (number, name, words)
+        for number, (name, words) in enumerate(sentences.items(), start=2)) + extra
+
+
+def good_sleep_sentences():
+    """Every sleeper asleep and every awake page awake for its reason."""
+    sentences = {name: ASLEEP_SENTENCE for name in SLEEPERS}
+    sentences.update({name: AWAKE_SENTENCE + why for name, why in AWAKE.items()})
+    return sentences
+
+
+def sleep_self_test():
+    """The sleep mode's pages, its wait against the engine's, and its judge on sample logs."""
+    for name in SLEEP_TABS:
+        if name != "document.pdf":
+            assert os.path.isfile(page_for("/" + name, PAGES)), name
+        if name not in ("document.pdf", SHOWN) and not name.startswith("plain-"):
+            assert os.path.isfile(os.path.join(PAGES, name)), name
+    assert PDF.startswith(b"%PDF-") and PDF.rstrip().endswith(b"%%EOF"), PDF[:20]
+    assert set(SLEEPERS) | set(AWAKE) | {SHOWN} == set(SLEEP_TABS), SLEEP_TABS
+    assert not set(SLEEPERS) & set(AWAKE) and SHOWN not in SLEEPERS and SHOWN not in AWAKE
+    # The sleep wait is the engine's: SLEEP_WAIT must be the seconds of sleep.rs's SLEEP_WAIT.
+    source = os.path.join(ROOT, "crates", "nautilus-engine", "src", "sleep.rs")
+    try:
+        with open(source, encoding="utf-8") as source_file:
+            engine_source = source_file.read()
+    except OSError as err:
+        raise AssertionError("cannot read the engine's sleep.rs at %s: %s" % (source, err))
+    engine_wait = re.search(
+        r"SLEEP_WAIT\s*:\s*Duration\s*=\s*Duration\s*::\s*from_secs\s*\(\s*(\d+)\s*\)", engine_source)
+    assert engine_wait is not None, "no SLEEP_WAIT = Duration::from_secs(N) in %s" % source
+    assert int(engine_wait.group(1)) == SLEEP_WAIT, (
+        "SLEEP_WAIT is %d but sleep.rs has %s seconds" % (SLEEP_WAIT, engine_wait.group(1)))
+    # The first reading comes before any sleep is due, and the second after the last one is.
+    assert SLEEP_SETTLE and SETTLE < SLEEP_SECS, (SETTLE, SLEEP_SECS)
+
+    def sleep_ok(text, hooked=True):
+        return {name: ok for name, ok, _ in sleep_verdicts(text, hooked, SLEEPERS, AWAKE, SHOWN)}
+
+    good = sleep_sample(good_sleep_sentences())
+    assert all(sleep_ok(good).values()), sleep_ok(good)
+    assert sleep_ok(good, hooked=False)["sleep: the test hook was announced"] is False
+
+    def changed(name=None, words=None, drop=False, extra=""):
+        sentences = good_sleep_sentences()
+        if drop:
+            del sentences[name]
+        elif words is not None:
+            sentences[name] = words
+        return sleep_sample(sentences, extra)
+
+    # Each kind of check fails on its own sample, under its own name.
+    failing = {
+        "sleep: plain-2.html was put to sleep": changed("plain-2.html", drop=True),
+        "sleep: muted.html was put to sleep": changed(
+            "muted.html", AWAKE_SENTENCE + "it is playing sound"),
+        "sleep: audio.html stays awake (it is playing sound)": changed(
+            "audio.html", ASLEEP_SENTENCE),
+        "sleep: audio.html was not put to sleep": changed("audio.html", ASLEEP_SENTENCE),
+        "sleep: edited.html stays awake (a form on it has unsaved edits)": changed(
+            "edited.html", AWAKE_SENTENCE + "it is in the middle of something"),
+        "sleep: document.pdf stays awake (it shows a document, not a web page)": changed(
+            "document.pdf", AWAKE_SENTENCE + "the page did not answer"),
+        "sleep: the tab on show was never asked about": changed(
+            extra="0021000 log INFO osmena_shell::app tab 12 (http://127.0.0.1:9/shown.html) "
+                  "was put to sleep\n"),
+        "sleep: no page failed to answer": changed(
+            "plain-1.html", AWAKE_SENTENCE + "the page did not answer"),
+        "sleep: the test hook was announced": good,
+    }
+    for name, text in failing.items():
+        hooked = name != "sleep: the test hook was announced"
+        assert sleep_ok(text, hooked=hooked)[name] is False, name
+    # A log with no answer at all: no sleeper is asleep.
+    silent = sleep_ok("")
+    assert not any(silent["sleep: %s was put to sleep" % name] for name in SLEEPERS), silent
 
 
 def check_pages_on_disk():
@@ -640,14 +799,34 @@ def check_pages_on_disk():
 
 # --- the launch ------------------------------------------------------------
 
+# A one-page PDF, small enough to write here; the viewer does not need
+# a cross-reference table that is exact.
+PDF = (b"%PDF-1.4\n"
+       b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+       b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+       b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\n"
+       b"trailer<</Root 1 0 R>>\n%%EOF\n")
+
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
-    """Serves page.html for any /<name>.html, so each tab has its own address."""
+    """Serves page.html for any /<name>.html, so each tab has its own address,
+    and the PDF at /document.pdf."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=PAGES, **kwargs)
 
     def translate_path(self, path):
         return page_for(path, PAGES)
+
+    def do_GET(self):
+        if self.path.split("?", 1)[0] == "/document.pdf":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(PDF)))
+            self.end_headers()
+            self.wfile.write(PDF)
+            return
+        super().do_GET()
 
     def log_message(self, *args):
         pass
@@ -989,7 +1168,46 @@ def minimised(scratch, base):
     judge_exit(launch, status, "minimised")
 
 
-RUNS = {"live": live, "released": released, "minimised": minimised}
+def sleep(scratch, base):
+    """Background tabs fall asleep on the test hook's short time (SLEEP_SECS): the sleepers
+    asleep, the awake pages awake for their reasons, the tab on show never asked, and the
+    footprint the sleepers gave back. The first reading is before any sleep is due (SETTLE
+    is under SLEEP_SECS); the second is after the sleepers' answers are due, the tabs being
+    open within 10 s of the start."""
+    urls = [base + "/" + name for name in SLEEP_TABS]
+    second = SLEEP_SECS + 10 + SLEEP_WAIT + SLEEP_SETTLE
+    launch = Launch(scratch, "sleep", urls, second + 15, env={
+        "OSMENA_TEST_TAB_SLEEP_SECS": str(SLEEP_SECS),
+        # The tone plays with no click, so the audio page is playing when it is asked.
+        "NAUTILUS_CHROMIUM_SWITCHES": "autoplay-policy=no-user-gesture-required",
+    })
+    launch.until(SETTLE)
+    first = reading(launch.data, "%d tabs, %d s after start" % (len(SLEEP_TABS), SETTLE))
+    launch.until(second)
+    after = reading(launch.data, "the same, %d s after start (the sleepers asleep)" % second)
+    status = launch.wait()
+    log = launch.run_log()
+    answers = [line for line in log.splitlines()
+               if ASLEEP_SENTENCE in line or AWAKE_SENTENCE in line]
+    print("-- sleep answers, as the run log has them (%d):" % len(answers), flush=True)
+    for line in answers:
+        print("   " + line.rstrip("\n"), flush=True)
+    for name, ok, detail in sleep_verdicts(log, HOOK_SLEEP in launch.text(), SLEEPERS, AWAKE, SHOWN):
+        check(name, ok, detail)
+    totals = (sum(size for _, size in first.values()), sum(size for _, size in after.values()))
+    freed = totals[0] - totals[1]
+    print("-- freed by %d sleeping tabs: %s in all, %s a tab" % (
+        len(SLEEPERS), mb(freed), mb(freed / len(SLEEPERS))), flush=True)
+    for kind in ("renderer", "gpu", "browser"):
+        if kind in first and kind in after:
+            print("   %-10s %s -> %s (%d -> %d processes)" % (
+                kind, mb(first[kind][1]), mb(after[kind][1]), first[kind][0], after[kind][0]),
+                flush=True)
+    check("sleep: memory was given back", freed > 0, mb(freed))
+    judge_exit(launch, status, "sleep")
+
+
+RUNS = {"live": live, "released": released, "minimised": minimised, "sleep": sleep}
 
 
 def stop_launches():
