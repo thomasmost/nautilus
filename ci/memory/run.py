@@ -12,6 +12,8 @@ have loaded and again after the hidden tabs have been hidden for a while,
 then the browser process's CPU time over an idle minute, then the repaint
 tally of that minute: the frames the browser drew while idle and the causes
 osmena's log names for them (`osmena_shell::repaint`, debug, on stderr).
+After the second reading it also notes (no check) the frames the engine let
+go of and the textures the window let go of, from the run log and stderr.
 
 With `minimised`, the launch minimises its window through a test fault
 (`minimise@15,restore@85`), reads the browser's CPU time over an idle minute
@@ -223,6 +225,22 @@ def tally_of(lines):
     return beats, frames, causes
 
 
+# The frame release's two debug lines: the engine's count of the hidden views' frames it let
+# go in a sweep (nautilus_engine::popup_pause; logged only when the count is not 0), and the
+# window's count of the textures it let go, not drawn lately (osmena_shell::window; logged
+# only when some were let go). Each line's count is the number after the colon.
+FRAMES_RELEASED = re.compile(r"hidden views' frames released: (\d+)\b")
+TEXTURES_LET_GO = re.compile(r"textures let go, not drawn lately: (\d+)\b")
+
+
+def release_of(text, pattern):
+    """(total, lines) for a log's text: the sum of the counts that `pattern` (one of the two
+    above) reads off each line holding it, and those lines as they are, in order."""
+    lines = [line for line in text.splitlines() if pattern.search(line)]
+    total = sum(int(pattern.search(line).group(1)) for line in lines)
+    return total, lines
+
+
 # The journal lines osmena writes when a window is covered or minimised, and
 # when it can be seen again (`BrowserWindow::turn_visibility`).
 COVERED_MARK = "covered: drawing stopped"
@@ -340,6 +358,30 @@ def self_test():
     ], run_log_parts([], 4242)
     assert run_log_parts([], 4242) == []
     assert [plural(n) for n in (0, 1, 2)] == ["s", "", "s"]
+    # The frame release's lines (`release_of`): the engine's count of hidden views' frames
+    # let go (nautilus_engine::popup_pause, debug, only when it is not 0) and the window's
+    # count of textures let go (osmena_shell::window, debug, only when it is not 0), in the
+    # stderr form and the run log's form.
+    released_text = (
+        "[2026-12-04T10:00:20Z DEBUG nautilus_engine::popup_pause] hidden views' frames released: 7\n"
+        "0020100 log       DEBUG nautilus_engine::popup_pause hidden views' frames released: 2\n"
+        "0020200 log       DEBUG osmena_shell::repaint window 1: 1 frame since the last beat: 1 for a\n"
+        "[2026-12-04T10:00:30Z DEBUG osmena_shell::window] window 1: textures let go, not drawn lately: 3\n"
+        "0030100 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 1\n"
+        "0030200 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 0 but not this\n"
+    )
+    assert release_of(released_text, FRAMES_RELEASED) == (9, [
+        "[2026-12-04T10:00:20Z DEBUG nautilus_engine::popup_pause] hidden views' frames released: 7",
+        "0020100 log       DEBUG nautilus_engine::popup_pause hidden views' frames released: 2",
+    ]), release_of(released_text, FRAMES_RELEASED)
+    assert release_of(released_text, TEXTURES_LET_GO) == (4, [
+        "[2026-12-04T10:00:30Z DEBUG osmena_shell::window] window 1: textures let go, not drawn lately: 3",
+        "0030100 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 1",
+        "0030200 log       DEBUG osmena_shell::window window 2: textures let go, not drawn lately: 0 but not this",
+    ]), release_of(released_text, TEXTURES_LET_GO)
+    assert release_of("", FRAMES_RELEASED) == (0, [])
+    assert release_of("hidden views' frames released: 12 and more\n", FRAMES_RELEASED)[0] == 12
+    assert release_of("hidden views' frames released: x\n", FRAMES_RELEASED) == (0, [])
     # The minimise's own pair (`minimised_pair`): the first covered line whose uptime is in
     # [from, to), the first uncovered line after it. Earlier marks are a note, not judged.
     tally_before = "0016000 log DEBUG osmena_shell::repaint window 1: 3 frames since the last beat: 3 for launch.rs:9\n"
@@ -566,6 +608,30 @@ def judge_exit(launch, status, name):
             pass
 
 
+def print_release_notes(launch):
+    """Notes, not checks: what the engine said it let go of and what the window said it let go
+    of, read from the run log (the recorder's copy, with each line's uptime) and from the
+    browser's stderr. A tab that never painted has nothing to let go, so none is a result, not
+    a failure."""
+    for source, text in (("run log", launch.run_log()), ("stderr", launch.text())):
+        total, lines = release_of(text, FRAMES_RELEASED)
+        if lines:
+            print("-- frames released by the engine (%s): %d in %d line%s" % (
+                source, total, len(lines), plural(len(lines))), flush=True)
+            for line in lines:
+                print("   " + line.rstrip("\n"), flush=True)
+        else:
+            print("-- frames released by the engine (%s): none said" % source, flush=True)
+        total, lines = release_of(text, TEXTURES_LET_GO)
+        if lines:
+            print("-- textures let go by the window (%s): %d in %d line%s" % (
+                source, total, len(lines), plural(len(lines))), flush=True)
+            for line in lines:
+                print("   " + line.rstrip("\n"), flush=True)
+        else:
+            print("-- textures let go by the window (%s): none said" % source, flush=True)
+
+
 def live(scratch, base):
     """TABS live tabs: footprints loaded and after HIDDEN_FOR, then idle CPU."""
     urls = ["%s/plain-%d.html" % (base, i) for i in range(1, TABS + 1)]
@@ -584,6 +650,7 @@ def live(scratch, base):
         if kind in first and kind in second:
             print("   %s footprint / hidden tabs: %s -> %s" % (
                 kind, mb(first[kind][1] / hidden), mb(second[kind][1] / hidden)))
+    print_release_notes(launch)
     before = cpu_seconds(launch.proc.pid)
     # The tally lines the log holds before the idle minute: the start-up's.
     tallied = len(tally_lines(launch.text()))

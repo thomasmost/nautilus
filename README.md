@@ -434,21 +434,22 @@ under `<dir>` instead, for a second Nautilus beside the first.
   CPU time over an idle minute, then the repaint tally of that minute:
   the frames the browser drew while idle and the causes osmena's log
   names for them (the lines of `osmena_shell::repaint`, read from the
-  browser's output), and it checks that the tally reached the run log.
-  It also prints, for the browser process and for the GPU process, each
-  one's whole footprint divided over the seven hidden tabs
-  (`footprint / hidden tabs`). That quotient is not a cost per tab: it
-  includes the process's fixed cost. It bounds only the average that
-  releasing all seven hidden tabs could free per tab from that one
-  process, and it says nothing of the renderers. `--self-test` runs its
-  parsing (the tally's included) and its page choice with no launch.
-  `minimised` minimises the window with a test fault, reads the
-  browser's CPU time over an idle minute inside the minimised stretch,
-  and then checks the run log: the window said it was covered inside the
-  minimised stretch, drew no frame while covered, said it was uncovered
-  at or after the restore, and drew again. A covered and uncovered pair
-  before the minimise, such as a start-up cover, is printed as a note
-  and is not judged.
+  browser's output), and it checks that the tally reached the run log,
+  and after the second reading it notes the frames the engine let go and
+  the textures the window let go, in both logs. It also prints, for the
+  browser process and for the GPU process, each one's whole footprint
+  divided over the seven hidden tabs (`footprint / hidden tabs`). That
+  quotient is not a cost per tab: it includes the process's fixed cost.
+  It bounds only the average that releasing all seven hidden tabs could
+  free per tab from that one process, and it says nothing of the
+  renderers. `--self-test` runs its parsing (the tally's included) and
+  its page choice with no launch. `minimised` minimises the window with
+  a test fault, reads the browser's CPU time over an idle minute inside
+  the minimised stretch, and then checks the run log: the window said it
+  was covered inside the minimised stretch, drew no frame while covered,
+  said it was uncovered at or after the restore, and drew again. A
+  covered and uncovered pair before the minimise, such as a start-up
+  cover, is printed as a note and is not judged.
   **Baseline** (2026-12-04, before tab sleeping, Apple silicon, macOS
   15.5, CEF 156, a 1024x768-point window (the shell's default)). The
   first reading, 15 s after the start: browser 179.0 MB, GPU 186.0 MB,
@@ -529,7 +530,46 @@ under `<dir>` instead, for a second Nautilus beside the first.
   established. The script now judges the minimise's own pair, the first
   covered line in the minimised stretch and the first uncovered line
   after it, and prints an earlier covered or uncovered pair as a note
-  without failing on it. Not in CI.
+  without failing on it.
+  **After the frame release** (2026-12-04, osmena `885fc96`, nautilus
+  `77425c2`, the same 8 tabs and window as the baseline). A view hidden
+  for 30 s lets its frame go, and the window lets a texture go when it
+  has not been drawn for 30 s. This run cannot show the texture release:
+  the seven hidden tabs were never shown, so the window never drew them
+  and holds no texture for them, and it logged none let go in either
+  run. The engine's release could apply only to a hidden tab whose frame
+  was painted at full size first, and neither log says one was released.
+  Run one, the first reading 15 s after the start and the second 40 s
+  later: browser 179.0 MB, GPU 190.0 MB, renderers 450.0 MB in 10
+  processes, utilities 48.0 MB in 2 processes, total 867.0 MB; then
+  browser 193.0 MB, GPU 187.0 MB, renderers 433.0 MB in 10 processes,
+  utilities 48.0 MB in 2 processes, total 861.0 MB. Its printed
+  quotients were `browser footprint / hidden tabs: 25.6 MB -> 27.6 MB`
+  and `gpu footprint / hidden tabs: 27.1 MB -> 26.7 MB`. Run two:
+  browser 180.0 MB, GPU 185.0 MB, renderers 453.0 MB in 10 processes,
+  utilities 47.0 MB in 2 processes, total 865.0 MB; then browser 181.0
+  MB, GPU 185.0 MB, renderers 445.0 MB in 10 processes, utilities 47.0
+  MB in 2 processes, total 858.0 MB. Its printed quotients were
+  `browser footprint / hidden tabs: 25.7 MB -> 25.9 MB` and
+  `gpu footprint / hidden tabs: 26.4 MB -> 26.4 MB`. Neither run's log
+  has a `hidden views' frames released` line from the engine or a
+  `textures let go, not drawn lately` line from the window, so neither
+  gives a release time or a count. The browser's footprint rose by 14.0
+  MB in run one (179.0 to 193.0 MB), an average of 2.0 MB per hidden tab
+  of that difference, and by 1.0 MB in run two (180.0 to 181.0 MB), an
+  average of 0.1 MB per hidden tab; the baseline rose 2.0 MB (179.0 to
+  181.0 MB). The runs disagree, so no fall is claimed. Run one's rise is
+  unexplained, as the 78.0 MB rise after the redraw changes was, and run
+  two sits within the baseline's. The idle minute of run one drew no
+  frame; that of run two drew 33 frames in 3 beats (22 with no cause
+  named, 11 for `egui-0.34.3/src/context.rs:525`). Idle CPU, browser
+  process: 1.4% (0.80 s over 59 s) and 0.9% (0.52 s over 59 s). One
+  frame's size is not given: the window's scale factor is not in these
+  runs. Not measured here: the texture release; the white moment of a
+  tab shown again, which is left to the hand checklist; and the
+  minimised window's active tab keeping its pixels. One `minimised` run
+  after the change passed its checks; its figures are not recorded here.
+  Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
