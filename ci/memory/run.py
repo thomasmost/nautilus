@@ -83,9 +83,9 @@ CYCLE_LAST = SETTLE + (TABS - 1) * CYCLE_STEP  # the cycle's last next-tab switc
 RELEASE_WAIT = 30
 # Seconds for the sweep and the beat after that wait, and a margin.
 RELEASE_SLACK = 5
-# minimised: the idle minute starts after the last release's scheduled time
-# with its slack (64 s), and the window is restored after it, with the same
-# slack (129 s).
+# minimised: the idle minute starts after the last release's scheduled time with
+# its slack (64 s), and the window is restored after it, with the same slack
+# (129 s).
 IDLE_FROM = CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK
 RESTORE_AT = IDLE_FROM + IDLE + RELEASE_SLACK
 RELEASED_FIRST = CYCLE_LAST + 1       # released: the first reading, right after the cycle
