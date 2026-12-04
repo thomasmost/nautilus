@@ -445,7 +445,8 @@ HOOK_SLEEP = "TEST HOOK: tabs sleep after"
 
 
 def answers_about(text, name):
-    """The lines of a run log's text that give the sleep answer about the page file `name`."""
+    """The lines of a run log's text that give the sleep answer about the page
+    file `name`."""
     return [line for line in text.splitlines()
             if "/%s)" % name in line and (ASLEEP_SENTENCE in line or AWAKE_SENTENCE in line)]
 
@@ -761,7 +762,8 @@ def good_sleep_sentences():
 
 
 def sleep_self_test():
-    """The sleep mode's pages, its wait against the engine's, and its judge on sample logs."""
+    """The sleep mode's pages, its wait against the engine's, and its judge on
+    sample logs."""
     for name in SLEEP_TABS:
         if name != "document.pdf":
             assert os.path.isfile(page_for("/" + name, PAGES)), name
