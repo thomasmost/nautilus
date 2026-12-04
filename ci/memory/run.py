@@ -17,10 +17,12 @@ interrupt with Ctrl-C). When a mode ends by an exception or by Ctrl-C,
 every launch the run made is killed, with what it left, before its
 scratch directory is removed, and the status is 2. A SystemExit is not
 caught: it keeps the status it was given, after the same cleanup. A run
-ended by another signal (SIGTERM, SIGHUP, SIGKILL) cleans nothing up,
-and its browser ends by its own `--exit-after`. Never judge it through a
-pipe. `--self-test` runs the parsing and the page choice with no launch
-and no bundle.
+ended by another signal (SIGTERM, SIGHUP, SIGKILL) cleans nothing up:
+its scratch directory stays, and its browser ends by its own
+`--exit-after` at the latest, sooner if the signal reached it too (it is
+in the run's process group). Never judge it through a pipe.
+`--self-test` runs the parsing and the page choice with no launch and no
+bundle.
 """
 
 import http.server
