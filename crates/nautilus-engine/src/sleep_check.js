@@ -1,48 +1,149 @@
 // Evaluated in a tab's page when the browser asks whether the tab may
-// sleep. Answers { audio, edits, document }: sound playing now, form
-// fields that differ from what the page gave them (or an editable
-// element with the keyboard), and whether the tab shows a document in
-// the browser's own viewer (a PDF) and not a web page. The top document
-// only.
+// sleep. One expression answering { audio, edits, document }, three
+// booleans; anything else, a throw included, is no answer, which keeps the
+// tab awake.
+//
+// What it sees, in the top document and in every open shadow root in it,
+// however deep:
+// - audio: a media element (<audio>, <video>) playing, not muted, its
+//   volume above 0.
+// - edits: a field whose value differs from the default the page gave it,
+//   that default cleaned as the browser cleans it (a range without a value
+//   is at its midpoint, a colour without one is black, a date or a number
+//   that is not one is empty); a check box or a radio button changed; a
+//   select whose choice is not the one it starts with; a file chosen; or the
+//   element with the keyboard, followed into open shadow roots, being a
+//   contenteditable, or a text field (a <textarea>, or an <input> of type
+//   text, search, email, url, tel, password or number) holding text.
+// - document: the tab shows the browser's own viewer of a PDF, not a page.
+// What it does not see: sound that no media element in the page plays (a
+// `new Audio()` never attached, Web Audio); anything inside an <iframe> or
+// a closed shadow root; a field of a page that keeps defaultValue in step
+// with the value (React) once the field has lost the keyboard; a
+// contenteditable without the keyboard. What it sees though nobody typed
+// (the safe side: the tab stays awake): a field a script or autofill filled
+// through .value; a field with the keyboard holding text.
+//
+// Cost: one walk visits every element of the page once, those of each open
+// shadow root too, as a querySelectorAll('*') would; a field of a type the
+// browser cleans costs one input element more, never attached, and past
+// PROBES of them the default is taken as it is (which can only keep the
+// tab awake).
 (() => {
   const viewer = document.contentType === 'application/pdf';
-  const audio = [...document.querySelectorAll('audio, video')].some(
-    (media) => !media.paused && !media.ended && !media.muted && media.volume > 0,
+  // The walk: the form fields and the media elements of the document and of
+  // every open shadow root met on the way, a root inside a root included.
+  const fields = [];
+  const media = [];
+  const roots = [document];
+  for (let i = 0; i < roots.length; i += 1) {
+    const walker = document.createTreeWalker(roots[i], NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (
+        node instanceof HTMLInputElement ||
+        node instanceof HTMLTextAreaElement ||
+        node instanceof HTMLSelectElement
+      ) {
+        fields.push(node);
+      } else if (node instanceof HTMLMediaElement) {
+        media.push(node);
+      }
+      const root = node.shadowRoot;
+      if (root instanceof ShadowRoot) {
+        roots.push(root);
+      }
+    }
+  }
+  const audio = media.some(
+    (medium) => !medium.paused && !medium.ended && !medium.muted && medium.volume > 0,
   );
+  // The input types whose value the browser cleans whatever it holds.
+  const CLEANED = new Set([
+    'number', 'range', 'color', 'date', 'month', 'week', 'time',
+    'datetime-local', 'email', 'url',
+  ]);
+  // The text fields: a <textarea> and these input types.
+  const TEXT = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+  const PROBES = 500;
+  let probes = 0;
+  // A field's default as the browser cleans it: the same type, bounds and
+  // `multiple` on an input never attached, its value attribute set to the
+  // field's, its value read back. Other types only lose line breaks, so a
+  // default without one is taken as it is.
+  const cleanDefault = (field) => {
+    const given = field.defaultValue;
+    if (!CLEANED.has(field.type) && !/[\r\n]/.test(given)) {
+      return given;
+    }
+    if (probes >= PROBES) {
+      return given;
+    }
+    probes += 1;
+    const probe = field.ownerDocument.createElement('input');
+    probe.type = field.type;
+    for (const name of ['min', 'max', 'step', 'multiple']) {
+      if (field.hasAttribute(name)) {
+        probe.setAttribute(name, field.getAttribute(name));
+      }
+    }
+    probe.defaultValue = given;
+    return probe.value;
+  };
+  const disabled = (option) =>
+    option.disabled ||
+    (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled);
+  // The option a single select starts with: the last one marked selected;
+  // with none marked, none in a list box (size above 1), and in a drop-down
+  // the first option that is not disabled, or none when all are.
+  const startIndex = (select) => {
+    const options = [...select.options];
+    for (let i = options.length - 1; i >= 0; i -= 1) {
+      if (options[i].defaultSelected) {
+        return i;
+      }
+    }
+    if (select.size > 1) {
+      return -1;
+    }
+    return options.findIndex((option) => !disabled(option));
+  };
   const edited = (field) => {
     if (field instanceof HTMLTextAreaElement) {
       return field.value !== field.defaultValue;
     }
     if (field instanceof HTMLSelectElement) {
-      const options = [...field.options];
       if (field.multiple) {
-        return options.some((option) => option.selected !== option.defaultSelected);
+        return [...field.options].some((option) => option.selected !== option.defaultSelected);
       }
-      // A single select with no default shows its first option.
-      const preset = options.findIndex((option) => option.defaultSelected);
-      return field.selectedIndex !== (preset < 0 ? 0 : preset);
+      return field.selectedIndex !== startIndex(field);
     }
-    if (field instanceof HTMLInputElement) {
-      switch (field.type) {
-        case 'checkbox':
-        case 'radio':
-          return field.checked !== field.defaultChecked;
-        case 'file':
-          return field.files.length > 0;
-        case 'hidden':
-        case 'button':
-        case 'submit':
-        case 'reset':
-        case 'image':
-          return false;
-        default:
-          return field.value !== field.defaultValue;
-      }
+    switch (field.type) {
+      case 'checkbox':
+      case 'radio':
+        return field.checked !== field.defaultChecked;
+      case 'file':
+        return Boolean(field.files && field.files.length > 0);
+      case 'hidden':
+      case 'button':
+      case 'submit':
+      case 'reset':
+      case 'image':
+        return false;
+      default:
+        return field.value !== cleanDefault(field);
     }
-    return false;
   };
-  const fields = [...document.querySelectorAll('input, textarea, select')].some(edited);
-  const active = document.activeElement;
-  const editing = Boolean(active && active.isContentEditable);
-  return { audio, edits: fields || editing, document: viewer };
+  // The element with the keyboard, followed down through open shadow roots.
+  let active = document.activeElement;
+  while (active && active.shadowRoot instanceof ShadowRoot && active.shadowRoot.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  const typing = Boolean(
+    active &&
+      (active.isContentEditable ||
+        ((active instanceof HTMLTextAreaElement ||
+          (active instanceof HTMLInputElement && TEXT.has(active.type))) &&
+          active.value !== '')),
+  );
+  return { audio, edits: typing || fields.some(edited), document: viewer };
 })()

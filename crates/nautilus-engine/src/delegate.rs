@@ -1829,13 +1829,15 @@ wrap_life_span_handler! {
                     return 1;
                 }
                 // Chromium creates the popup itself, as one more windowless
-                // browser, so the page and its popup keep their handles to
-                // each other: `window.open` returns the window,
-                // `window.opener` is set, and a later `window.open` or form
-                // with the same target name finds it again. A sign-in popup
-                // answers its opener through exactly those. The model hears
-                // of it as a new tab once the browser exists
-                // (`on_after_created`).
+                // browser, so the page and its popup keep the handles to each
+                // other that the page asked for: `window.open` returns the
+                // window and the new page's `window.opener` is set, unless the
+                // page or its link asked for `noopener` (a `target=_blank` link
+                // implies it), and a later `window.open` or form with the same
+                // target name finds it again. The engine cannot tell whether
+                // the new page kept its `window.opener`. A sign-in popup
+                // answers its opener through exactly those. The model hears of
+                // it as a new tab once the browser exists (`on_after_created`).
                 let background = match popup_plan(target_disposition) {
                     PopupPlan::Tab { background } => background,
                     PopupPlan::Window => {
