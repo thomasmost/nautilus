@@ -25,17 +25,17 @@ counted.
 
 With `minimised`, the launch first makes the same cycle, then minimises its
 window through a test fault (`minimise@35,restore@129`). The idle minute
-(IDLE_FROM to IDLE_FROM + IDLE, 64 to 124 s) starts after the last possible
-release and ends before the restore, so it is inside the minimised stretch
-and clear of the releases. The checks read the browser's CPU time over that
-minute and then judge the run log. By the end of the stretch its sums must
-still be seven and seven. The checks judge the minimise's own pair
-(`minimised_pair`): the first covered line whose uptime lies in the
-minimised stretch, and the first uncovered line after it. The window said it
-was covered inside that stretch, said it was uncovered at or after the
+(IDLE_FROM to IDLE_FROM + IDLE, 64 to 124 s) starts after the last release's
+scheduled time and its slack (64 s), and ends before the restore, so it is
+inside the minimised stretch and clear of the releases. The checks read the
+browser's CPU time over that minute and then judge the run log. By the end of
+the stretch its sums must still be seven and seven. The checks judge the
+minimise's own pair (`minimised_pair`): the first covered line whose uptime lies
+in the minimised stretch, and the first uncovered line after it. The window said
+it was covered inside that stretch, said it was uncovered at or after the
 restore, drew no frame while covered, and drew again (a tally line after the
-uncover). A covered and uncovered pair before the minimise, such as a
-start-up cover, is printed as a note and is not judged.
+uncover). A covered and uncovered pair before the minimise, such as a start-up
+cover, is printed as a note and is not judged.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -83,8 +83,9 @@ CYCLE_LAST = SETTLE + (TABS - 1) * CYCLE_STEP  # the cycle's last next-tab switc
 RELEASE_WAIT = 30
 # Seconds for the sweep and the beat after that wait, and a margin.
 RELEASE_SLACK = 5
-# minimised: the idle minute starts after the last possible release (64 s),
-# and the window is restored after it, with the same slack (129 s).
+# minimised: the idle minute starts after the last release's scheduled time
+# with its slack (64 s), and the window is restored after it, with the same
+# slack (129 s).
 IDLE_FROM = CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK
 RESTORE_AT = IDLE_FROM + IDLE + RELEASE_SLACK
 RELEASED_FIRST = CYCLE_LAST + 1       # released: the first reading, right after the cycle
@@ -529,13 +530,14 @@ def self_test():
         "no FRAME_RELEASE_AFTER = Duration::from_secs(N) in %s" % delegate)
     assert int(engine_wait.group(1)) == RELEASE_WAIT, (
         "RELEASE_WAIT is %d but delegate.rs has %s seconds" % (RELEASE_WAIT, engine_wait.group(1)))
-    # The cycle's timing: it ends before the minimise, the first reading is right after it, the
-    # second at least 35 s after its last switch, and seven tabs are hidden of eight.
+    # The cycle's timing: it ends before the minimise, and the first reading is
+    # right after it. The second reading comes at or after the last release's
+    # scheduled time (the last switch plus RELEASE_WAIT) plus RELEASE_SLACK, so
+    # that release has had its sweep and its beat.
     assert CYCLE_LAST == 29 and RELEASED_FIRST == CYCLE_LAST + 1, (CYCLE_LAST, RELEASED_FIRST)
     assert CYCLE_LAST < MINIMISE_AT, (CYCLE_LAST, MINIMISE_AT)
-    assert RELEASED_SECOND - CYCLE_LAST >= 35, (RELEASED_SECOND, CYCLE_LAST)
-    assert RELEASED_SECOND > CYCLE_LAST + RELEASE_WAIT + 1, (
-        RELEASED_SECOND, CYCLE_LAST, RELEASE_WAIT)
+    assert RELEASED_SECOND >= CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK, (
+        RELEASED_SECOND, CYCLE_LAST, RELEASE_WAIT, RELEASE_SLACK)
     assert RELEASE_EXPECTED == TABS - 1 == 7
     assert cycle_fault(SETTLE, TABS, CYCLE_STEP).count("next@") == TABS
     # The minimise's own pair (`minimised_pair`): the first covered line whose uptime is in
@@ -590,10 +592,10 @@ def self_test():
     assert woke_after_restore("0085000 window:1  uncovered: drawing again", restore_ms) is True
     assert woke_after_restore("0040000 window:1  uncovered: drawing again", restore_ms) is False
     assert woke_after_restore("window:1  uncovered: drawing again", restore_ms) is False
-    # The idle minute starts after the last possible release: the last tab is
-    # hidden at CYCLE_LAST, its frame goes RELEASE_WAIT later, and RELEASE_SLACK
-    # covers the sweep and the beat. It starts after the minimise and ends before
-    # the restore.
+    # The idle minute starts after the last release's scheduled time with its
+    # slack: the last tab is hidden at CYCLE_LAST, its frame is scheduled
+    # RELEASE_WAIT later, and RELEASE_SLACK covers the sweep and the beat. It
+    # starts after the minimise and ends before the restore.
     assert IDLE_FROM == CYCLE_LAST + RELEASE_WAIT + RELEASE_SLACK, (IDLE_FROM, CYCLE_LAST)
     assert IDLE_FROM > CYCLE_LAST + RELEASE_WAIT, (IDLE_FROM, CYCLE_LAST, RELEASE_WAIT)
     assert MINIMISE_AT < IDLE_FROM, (MINIMISE_AT, IDLE_FROM)

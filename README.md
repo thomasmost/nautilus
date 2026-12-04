@@ -612,7 +612,7 @@ under `<dir>` instead, for a second Nautilus beside the first.
   0058681 (7 lines). Run B: the switches at 0015453 to 0029566; the
   frames at 0047473 to 0059746 (7 lines); the textures at 0046673 to
   0058743 (7 lines). No release line came after 65000 ms in either run,
-  so each sum is the whole run's. **What the falls show** The two falls
+  so each sum is the whole run's. **What the falls show.** The two falls
   differ by 55.0 MB (214.0 and 159.0). That is the first readings' gap
   of 50.0 MB (403.0 and 353.0) plus the second readings' gap of 5.0 MB
   the other way (189.0 and 194.0). The fall is not claimed as the
@@ -636,43 +636,44 @@ under `<dir>` instead, for a second Nautilus beside the first.
   in the runs that show each tab first, these two, seven frames and
   seven textures go. The Baseline predates the release code, so for it
   the inference rests only on its having the same tabs and window as the
-  live runs. **A minimised window, after the cycle** The `minimised`
+  live runs. **A minimised window, after the cycle.** The `minimised`
   run, made after the same cycle: the window was minimised at 35 s and
   restored at 129 s, and the idle minute ran from 64 s to 124 s. The
   last release is due from 59 s (the cycle's last switch, scheduled at
   29 s, plus the 30 s wait; the last release lines came at 59.6 s and
   59.7 s in runs A and B), and the minute starts 5 s after that, slack
-  for the switch's own delay (its switches were logged at 29.5 s and
-  29.6 s) and the once-a-second sweep. The minute ended before the
-  restore. The window said it was covered at 36130 ms and uncovered at
-  130426 ms, 1.4 s after the restore. No tally line came while covered.
-  One came after the uncover: 3 frames in one beat, 2 for engine: page
-  painted, 1 for uncovered, and 1 for `egui-0.34.3/src/context.rs:525`.
-  By 129000 ms the log held eight switches, seven frames and seven
-  textures let go. Idle CPU, browser process: 0.46 s over 60 s (0.8% of
-  a core). This run's timings differ from the "A minimised window"
-  record's (minimised at 15 s, restored at 85 s), whose words stand as
-  they are. The claims that this minute holds no release work, and that
-  the earlier minute did overlap the releases, rest on the `released`
-  runs' timings, in which frames and textures were let go between about
-  46.6 s and 59.7 s. This run's own release times are not printed,
-  because `minimised` prints only its sums by the end of the stretch.
-  The minute from 64 s to 124 s is scheduled after those releases, and
-  the earlier run's minute, from 40 s to 100 s, was scheduled across
-  them. So its reading is not comparable with the earlier minimised
-  reading of 1.0% (0.62 s over 60 s). **The exact check, and what is not
-  measured** The check is exact on purpose, so a working release can
-  fail it in two ways: a tab whose first paint lands after its 2 s on
-  show may have no frame when it is hidden, so the count can be 6; and a
-  paint that arrives after a release refills the frame, which the next
-  sweep releases again, so the count can be 8. Either one fails the
-  check; a looser bound would hide them, so none is used. It has passed
-  6 of 6 runs made: the three earlier runs and the three of this record.
-  Not measured here: the white moment of a tab shown again, which is
-  left to the hand checklist; Windows and X11; a window covered by
-  another window instead of minimised; a tab already hidden behind
-  another and then covered, which no run exercises; and one frame's
-  size, so no arithmetic for one frame is given. Not in CI.
+  for the switch's own delay (the last switches of runs A and B were
+  logged at 29.5 s and 29.6 s) and the once-a-second sweep. The minute
+  ended before the restore. The window said it was covered at 36130 ms
+  and uncovered at 130426 ms, 1.4 s after the restore. No tally line
+  came while covered. One came after the uncover: 3 frames in one beat,
+  2 for engine: page painted, 1 for uncovered, and 1 for
+  `egui-0.34.3/src/context.rs:525`. By 129000 ms the log held eight
+  switches, seven frames and seven textures let go. Idle CPU, browser
+  process: 0.46 s over 60 s (0.8% of a core). This run's timings differ
+  from the "A minimised window" record's (minimised at 15 s, restored at
+  85 s), whose words stand as they are. The claims that this minute
+  holds no release work, and that the earlier minute did overlap the
+  releases, rest on the `released` runs' timings, in which frames and
+  textures were let go between about 46.6 s and 59.7 s. This run's own
+  release times are not printed, because `minimised` prints only its
+  sums by the end of the stretch. The minute from 64 s to 124 s is
+  scheduled after those releases, and the earlier run's minute, from 40
+  s to 100 s, was scheduled across them. So its reading is not
+  comparable with the earlier minimised reading of 1.0% (0.62 s over 60
+  s). **The exact check, and what is not measured.** The check is exact
+  on purpose, so a working release can fail it in two ways: a tab whose
+  first paint lands after its 2 s on show may have no frame when it is
+  hidden, so the count can be 6; and a paint that arrives after a
+  release refills the frame, which the next sweep releases again, so the
+  count can be 8. Either one fails the check; a looser bound would hide
+  them, so none is used. It has passed 6 of 6 runs made: the three
+  earlier runs and the three of this record. Not measured here: the
+  white moment of a tab shown again, which is left to the hand
+  checklist; Windows and X11; a window covered by another window instead
+  of minimised; a tab already hidden behind another and then covered,
+  which no run exercises; and one frame's size, so no arithmetic for one
+  frame is given. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
