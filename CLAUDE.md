@@ -1105,47 +1105,44 @@ A task is complete only when:
 
 ## Status and handoff (2026-12-04, tab sleeping, frame release, redraw cost)
 
-The owner's report: a review of the memory of the owner's browser on
-2026-12-03 found 76 tabs, 21 of them live, holding 9.4 GB of footprint;
-about 37 MB of pixels for every hidden live tab in the browser process; and
-the main thread redrawing while nothing changed. Three pieces of work were
-chosen: tab sleeping, the release of hidden tabs' pixels, and the redraw
-cost, the last two of which are mostly osmena's (its status section of the
-same date). This repository's commits are the 30 from `29ee398` to
-`d56894d`, after `45a4eba`, and this one; each phase was reviewed to zero
-issues.
+The owner's report: a review of the memory of the owner's browser on 2026-12-03
+found 76 tabs, 21 of them live, holding 9.4 GB of footprint; about 37 MB of
+pixels for every hidden live tab in the browser process; and the main thread
+redrawing while nothing changed. Three pieces of work were chosen: tab
+sleeping, the release of hidden tabs' pixels, and the redraw cost, the last two
+of which are mostly osmena's (its status section of the same date). This
+repository's commits are the 30 from `29ee398` to `d56894d`, after `45a4eba`,
+and this one; each phase was reviewed to zero issues.
 
 What changed, by file (the conventions "Whether a tab may sleep is two pure
-decisions and one question to the page" and "A hidden view's pixels are let
-go after 30 seconds" say how it hangs together; the CHANGELOG has the
-entries):
+decisions and one question to the page" and "A hidden view's pixels are let go
+after 30 seconds" say how it hangs together; the CHANGELOG has the entries):
 
-- Tab sleeping (`9511376`, `7af39b5`, and the review's `d8bd2b7`, `e5722f1`
-  and `414e976`):
+- Tab sleeping (`9511376`, `7af39b5`, and the review's `d8bd2b7`, `e5722f1` and
+  `414e976`):
   - `crates/nautilus-engine/src/sleep.rs` (new): `SleepReading`,
     `first_refusal`, `page_verdict`, `SLEEP_WAIT`, `spent`, `SCRIPT`.
   - `sleep_check.js` (new): the page script.
   - `delegate.rs`: the question in flight on `DelegateState`
     (`begin_sleep_ask`, `renumber_sleep_ask`, `fail_sleep_ask`,
-    `forget_sleep_asks`, `sleep_answered`, `sleeps_pending`,
-    `settle_sleeps`, `end_sleep_ask`, `sleep_spent`), `SleepObserver`,
-    `note_download` and `downloads_of`, `ViewState::opened_by` and
-    `is_open_popup_of`.
+    `forget_sleep_asks`, `sleep_answered`, `sleeps_pending`, `settle_sleeps`,
+    `end_sleep_ask`, `sleep_spent`), `SleepObserver`, `note_download` and
+    `downloads_of`, `ViewState::opened_by` and `is_open_popup_of`.
   - `host.rs`: `TabHost::ask_sleep`, `sleep_reading`, `forget_sleep_asks`
     called from `close_tab`.
-  - `popup_pause.rs`: `open_popups_of`. `engine.rs`: `Engine::spin` settles
-    the questions and schedules the pump while one is pending. `lib.rs`:
+  - `popup_pause.rs`: `open_popups_of`. `engine.rs`: `Engine::spin` settles the
+    questions and schedules the pump while one is pending. `lib.rs`:
     `mod sleep`. `guard.rs`: the source rule's floor is 118 handler methods
     (`SleepObserver`'s is the new one).
-  - `extensions.rs`: `ExtensionManager::devtools_id`, the hub's counter in
-    the real half and a counter of its own in the stub; `bridge/hub.rs`:
-    `Hub::next_devtools_id`; `bridge/router.rs`: the `discard` arm and its
-    two tests; `docs/bridge-protocol.md`: the `discard` row;
+  - `extensions.rs`: `ExtensionManager::devtools_id`, the hub's counter in the
+    real half and a counter of its own in the stub; `bridge/hub.rs`:
+    `Hub::next_devtools_id`; `bridge/router.rs`: the `discard` arm and its two
+    tests; `docs/bridge-protocol.md`: the `discard` row;
     `ci/side-panel/ext/phase5.js`: a comment on its discard check. Nothing
     under `bridge/js/` changed, nor the strip's publishing.
 - The frame release (`77425c2`, `8a5da2b`, `626968b`):
-  - `delegate.rs`: `FRAME_RELEASE_AFTER`, `ViewState::hidden_since`,
-    `covered`, `note_hidden`, `note_covered`, `note_shown`, `release_frame`.
+  - `delegate.rs`: `FRAME_RELEASE_AFTER`, `ViewState::hidden_since`, `covered`,
+    `note_hidden`, `note_covered`, `note_shown`, `release_frame`.
   - `host.rs`: `show`, `hide` and `TabHost::set_covered` through them.
     `frame.rs`: `Frame::release`. `popup_pause.rs`: `release_hidden_frames`,
     `sweep_due`. `engine.rs`: the sweep in `Engine::spin`.
@@ -1155,40 +1152,39 @@ entries):
   the README's entry for it.
 - The pins: `8c5d108` moves them to osmena `d8530b3`, `Cargo.toml`'s four
   `rev`s and `Cargo.lock`'s five osmena `source` lines, edited by hand as at
-  the earlier bumps: with the local `[patch]` table every cargo command
-  drops those lines, so the lock is restored with
-  `git checkout -- Cargo.lock` before a commit. No build outside the patch
-  table was made, so CI will be the first.
-- The documents: `README.md` (the `ci/memory/run.sh` entry with every
-  record, checklist items 30 to 36, the Known limitations "Tab sleeping" and
-  "A hidden tab's pixels"), `docs/upstream-issues.md` (C22), `CHANGELOG.md`,
-  this file.
+  the earlier bumps: with the local `[patch]` table every cargo command drops
+  those lines, so the lock is restored with `git checkout -- Cargo.lock` before
+  a commit. No build outside the patch table was made, so CI will be the first.
+- The documents: `README.md` (the `ci/memory/run.sh` entry with every record,
+  checklist items 30 to 36, the Known limitations "Tab sleeping" and "A hidden
+  tab's pixels"), `docs/upstream-issues.md` (C22, and C11's sentence on
+  `tabs.discard`), `CHANGELOG.md`, this file.
 
-**Verified** (2026-12-04, at `d56894d`, built against the local osmena
-checkout at `d8530b3` through the patch table, on the Mac: Apple silicon,
-macOS 15.5, CEF 156 at `~/.local/share/cef-156`):
+**Verified** (2026-12-04, at `d56894d`, built against the local osmena checkout
+at `d8530b3` through the patch table, on the Mac: Apple silicon, macOS 15.5,
+CEF 156 at `~/.local/share/cef-156`):
 
 - `cargo fmt --all --check`: exit 0, no output.
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0, and with
   `--all-features`: exit 0; no warning.
 - `cargo build --workspace`: exit 0, no warning.
-- `cargo test --workspace`: nautilus-engine 501 passed, xtask 3 passed, the
-  two binaries and the doc-tests none; no failure, none ignored. With
+- `cargo test --workspace`: nautilus-engine 501 passed, xtask 3 passed, the two
+  binaries and the doc-tests none; no failure, none ignored. With
   `--all-features`: nautilus-engine 515 passed, xtask 3 passed; no failure,
   none ignored.
 - `node ci/side-panel/bridge_check.mjs`: exit 0, `bridge scripts: ok`.
 - `cargo xtask icons`: exit 0, and `git status -s assets/icons` printed
   nothing.
-- osmena's gate at `d8530b3` the same day was clean (its handoff of this
-  date has its counts), and osmena's CI run 47431497816 is green at that
-  commit on macos-15 and windows-2025.
+- osmena's gate at `d8530b3` the same day was clean (its handoff of this date
+  has its counts), and osmena's CI run 47431497816 is green at that commit on
+  macos-15 and windows-2025.
 
 **Run** (the same day, one at a time, on the bundle built with
 `cargo xtask bundle-mac --features test-hooks`, exit 0; checks are the lines
 beginning `PASS` or `FAIL`):
 
-- `ci/memory/run.sh` (all four modes): exit 0, `RESULT PASS`, 51 passed,
-  none failed.
+- `ci/memory/run.sh` (all four modes): exit 0, `RESULT PASS`, 51 passed, none
+  failed.
 - `ci/diagnostics/run.sh`: exit 0, `RESULT PASS`, 91 passed, none failed.
 - `python3 -I ci/edit-keys/check.py`: exit 0, `RESULT PASS`, 31 passed, none
   failed.
@@ -1198,48 +1194,46 @@ beginning `PASS` or `FAIL`):
   `ALL PASSED`; with the note
   `Chromium's 'Failed to create API on Chrome object' is in the log 3 time(s)`
   (see **Known and left**).
-- `python3 ci/side-panel/phase5.py`: the first run exited 1, with 73 passed
-  and 3 failed; its one rerun exited 0 with 76 passed (see **Known and
-  left**).
-- Earlier the same day, on the trees of the review's fixes (their outputs
-  kept, read by their `RESULT` lines): `ci/memory/run.sh sleep` with the old
-  script against the new pages of `e5722f1` and `de0cf7b` gave
-  `RESULT FAIL (6)`, 19 passed and 6 failed (`untouched.html` kept awake,
-  `react.html` and `shadow.html` put to sleep, the renderers falling by
-  eight for seven sleepers), which shows the pages' checks can fail; with
-  the new script, `RESULT PASS` and 25 passed in each of four runs; after
-  `414e976`, `RESULT PASS` and 25 passed once more, and
-  `ci/diagnostics/run.sh` `RESULT PASS` with 91 passed.
+- `python3 ci/side-panel/phase5.py`: the first run exited 1, with 73 passed and
+  3 failed; its one rerun exited 0 with 76 passed (see **Known and left**).
+- Earlier the same day, on the trees of the review's fixes (their outputs kept,
+  read by their `RESULT` lines): `ci/memory/run.sh sleep` with the old script
+  against the new pages of `e5722f1` and `de0cf7b` gave `RESULT FAIL (6)`, 19
+  passed and 6 failed (`untouched.html` kept awake, `react.html` and
+  `shadow.html` put to sleep, the renderers falling by eight for seven
+  sleepers), which shows the pages' checks can fail; with the new script,
+  `RESULT PASS` and 25 passed in each of four runs; after `414e976`,
+  `RESULT PASS` and 25 passed once more, and `ci/diagnostics/run.sh`
+  `RESULT PASS` with 91 passed.
 
 The measurement's figures: the README's `ci/memory/run.sh` entry has every
 record (the baseline, the redraw changes, the minimised window, the frame
 release, tab sleeping). The final run's, from the run above:
 
 - `live`, 8 tabs, 7 hidden all along: 858.0 MB of footprint 15 s after the
-  start and 828.0 MB 40 s later; the browser process idle at 0.43 s of CPU
-  over 58 s (0.7% of a core); no frame drawn in the idle minute.
-- `released`, 8 tabs each shown once: the browser process 353.0 MB, then
-  188.0 MB 36 s after the last switch; 7 frames released by the engine and 7
-  textures let go by the window, one per hidden tab.
+  start and 828.0 MB 40 s later; the browser process idle at 0.43 s of CPU over
+  58 s (0.7% of a core); no frame drawn in the idle minute.
+- `released`, 8 tabs each shown once: the browser process 353.0 MB, then 188.0
+  MB 36 s after the last switch; 7 frames released by the engine and 7 textures
+  let go by the window, one per hidden tab.
 - `minimised`: 0.43 s of CPU over 60 s (0.7%); covered at 36,179 ms and
   uncovered at 129,683 ms, with no tally line between.
-- `sleep`, 13 tabs: 7 put to sleep at about 20 s; the page playing sound,
-  the three with unsaved form edits and the PDF stayed awake at every ask,
-  each with its reason. The whole browser fell from 1121.0 MB to 790.0 MB;
-  the renderers from 606.0 MB in 16 processes to 339.0 MB in 9, 38.1 MB a
-  sleeper.
+- `sleep`, 13 tabs: 7 put to sleep at about 20 s; the page playing sound, the
+  three with unsaved form edits and the PDF stayed awake at every ask, each
+  with its reason. The whole browser fell from 1121.0 MB to 790.0 MB; the
+  renderers from 606.0 MB in 16 processes to 339.0 MB in 9, 38.1 MB a sleeper.
 
 **Not verified**:
 
 - Anything by hand: the checklist at the end of this section.
 - A download surviving its tab; a popup keeping its opener awake in the real
-  browser; open DevTools keeping a tab awake; an extension's debugger
-  keeping one awake; whether a hidden tab's renderer always answers within
-  two seconds on a loaded machine.
+  browser; open DevTools keeping a tab awake; an extension's debugger keeping
+  one awake; whether a hidden tab's renderer always answers within two seconds
+  on a loaded machine.
 - A real extension calling `tabs.discard`; whether an extension sees
   `tabs.onReplaced` for a slept and woken tab before
-  `onUpdated {discarded: true}` (no run looked); a slept tab's id as
-  extensions see it.
+  `onUpdated {discarded: true}` (no run looked); a slept tab's id as extensions
+  see it.
 - The renumber arm in a real run: nobody saw the `CEF replaced message id`
   warning.
 - The stub half of `devtools_id`: no build off macOS and Windows was made.
@@ -1250,37 +1244,34 @@ release, tab sleeping). The final run's, from the run above:
 **Known and left** (the README's Known limitations, "Tab sleeping" and "A
 hidden tab's pixels", have the rest):
 
-- `phase5.py`'s first run failed three checks of an extension page shown as
-  a tab: "AC3.1 a page's current window is the one showing it", "a page's
-  browser.tabs, windows and tabGroups are chrome's, and
-  browser.tabs.getCurrent is the bridge's" and "sender.tab carries the
-  strip's fields", the last with `index` and `windowId` -1. The rerun passed
-  them. The earlier status sections of this file record the same page checks
-  failing in some runs. This work changed nothing under `bridge/js/` and
-  nothing of the strip's publishing
+- `phase5.py`'s first run failed three checks of an extension page shown as a
+  tab: "AC3.1 a page's current window is the one showing it", "a page's
+  browser.tabs, windows and tabGroups are chrome's, and browser.tabs.getCurrent
+  is the bridge's" and "sender.tab carries the strip's fields", the last with
+  `index` and `windowId` -1. The rerun passed them. The earlier status sections
+  of this file record the same page checks failing in some runs. This work
+  changed nothing under `bridge/js/` and nothing of the strip's publishing
   (`git diff --stat 45a4eba HEAD -- crates/nautilus-engine/src/bridge` names
   `hub.rs`'s id counter and `router.rs`'s `discard` arm only). The cause was
   not looked into: an intermittent failure seen again, not a pass.
 - The panel run's note, Chromium's "Failed to create API on Chrome object"
   three times in the log, was seen; nobody checked whether it is new.
-- Chrome's other exemptions (notifications, Picture-in-Picture, serial and
-  the like) are not modelled; the engine is told of the microphone and the
-  camera only.
-- A download whose tab closed stays counted for that dead tab id until it
-  ends.
+- Chrome's other exemptions (notifications, Picture-in-Picture, serial and the
+  like) are not modelled; the engine is told of the microphone and the camera
+  only.
+- A download whose tab closed stays counted for that dead tab id until it ends.
 - `chrome.tabs.discard` resolves `undefined`, not the tab.
 - Each question costs one walk of every element of the page and at most 500
   detached inputs.
-- `ci/memory/run.py` has lines past 80 columns: 48 non-comment lines over
-  100, and 25 comment lines over 80, the longest 98; only two of its
-  docstrings were filled to 80 (`d56894d`).
-- Positions: osmena `main` was pushed once, at `d8530b3`, on the owner's
-  word (2026-12-04; CI run 47431497816 green on macos-15 and windows-2025);
-  its documents commit after it, `092cf66`, is not pushed and not pinned.
-  The pins here moved to `d8530b3` in `8c5d108`. Nothing of this repository
-  is pushed: `git log --oneline origin/main..HEAD` gives 36 commits with
-  this one. A push is a release (the next build number) and the owner's
-  decision.
+- `ci/memory/run.py` has lines past 80 columns: 48 non-comment lines over 100,
+  and 25 comment lines over 80, the longest 98; only two of its docstrings were
+  filled to 80 (`d56894d`).
+- Positions: osmena `main` was pushed once, at `d8530b3`, on the owner's word
+  (2026-12-04; CI run 47431497816 green on macos-15 and windows-2025); its
+  documents commit after it, `092cf66`, is not pushed and not pinned. The pins
+  here moved to `d8530b3` in `8c5d108`. Nothing of this repository is pushed:
+  `git log --oneline origin/main..HEAD` gives 36 commits with this one. A push
+  is a release (the next build number) and the owner's decision.
 
 The hand checklist, the README's items 30 to 36; none has been performed:
 
