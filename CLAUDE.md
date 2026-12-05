@@ -1147,10 +1147,10 @@ sleeping, the release of hidden tabs' pixels, and the redraw cost, the last two
 of which are mostly osmena's (its status section of the same date). This
 repository's commits are the 30 from `29ee398` to `d56894d`, after `45a4eba`;
 the documents commits from `88984bb` to `97be485`; the final review's fixes,
-`216a6b6` and `6efaf74`; and the documents commits after `6efaf74`. Each of the
-eight phases was reviewed to zero issues; the final review of the whole work
-came after them, and its fixes are the commits from `216a6b6` on (**The final
-review**, below).
+`216a6b6` and `6efaf74`; and the documents and comment commits after `6efaf74`.
+Each of the eight phases was reviewed to zero issues; the final review of the
+whole work came after them, and its fixes are the commits from `216a6b6` on
+(**The final review**, below).
 
 What changed, by file (the conventions "Whether a tab may sleep is two pure
 decisions and one question to the page" and "A hidden view's pixels are let go
@@ -1386,14 +1386,17 @@ The fixes, by commit and file:
   `unload-listener.html`, `unload-property.html`, `unload-attribute.html`,
   `unload-frame.html` with `unload-frame-child.html`, and
   `unload-frame-property.html` with `unload-frame-property-child.html`.
-- The documents commit after them: `README.md` (the `ci/memory/run.sh` entry's
-  `sleep` paragraph and its record "After the final review's fixes", the Known
-  limitations "Tab sleeping", checklist item 32's second step), `CHANGELOG.md`
-  (M-4, `beforeunload`, the popup's opener, the frame gap), this file (the
-  sleep convention, the `ci/memory/run.sh` command, the stamp, this section),
-  `docs/upstream-issues.md` (C23, the frame's listeners), and the head comment
-  of `sleep_check.js`, which had said a same-origin frame's listeners were
-  seen.
+- The documents commit after them, `5ce120e`: `README.md` (the
+  `ci/memory/run.sh` entry's `sleep` paragraph and its record "After the final
+  review's fixes", the Known limitations "Tab sleeping", checklist item 32's
+  second step), `CHANGELOG.md` (M-4, `beforeunload`, the popup's opener, the
+  frame gap), this file (the sleep convention, the `ci/memory/run.sh` command,
+  the stamp, this section), `docs/upstream-issues.md` (C23, the frame's
+  listeners), and the head comment of `sleep_check.js`, which had said a
+  same-origin frame's listeners were seen.
+- `4ab4ed2` (a comment commit): `ci/memory/pages/unload-frame.html`'s HTML
+  comment, which now says the page ought to stay awake and is put to sleep, a
+  known gap (`GAPS` in `ci/memory/run.py`).
 
 **Verified** at `216a6b6` (the same Mac, against the local osmena checkout
 through the patch table, whose code is `d8530b3`'s): `cargo fmt --all --check`,
