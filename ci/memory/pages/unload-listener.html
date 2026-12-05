@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: a beforeunload listener</title>
+<!--
+  Stands for a page that guards unsaved work the way most do today, with a
+  `beforeunload` listener added to the window and nothing else: no field
+  edited, no keyboard, no media, and its `onbeforeunload` property left null.
+  It must STAY AWAKE: "a form on it has unsaved edits". Only the DevTools
+  Command Line API's `getEventListeners` can see such a listener, so this page
+  is what shows that the sleep question has it in scope.
+-->
+<p>A page with a beforeunload listener.</p>
+<script>
+  window.addEventListener('beforeunload', (event) => {
+    event.preventDefault();
+  });
+  console.log('memory run page: unload-listener.html at load: a beforeunload '
+    + 'listener added, onbeforeunload ' + (window.onbeforeunload === null ? 'null' : 'set'));
+</script>

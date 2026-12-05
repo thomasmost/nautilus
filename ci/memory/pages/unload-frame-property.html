@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: a beforeunload property in a frame</title>
+<!--
+  Stands for a page whose editor is in a frame of its own origin, the frame
+  guarding unsaved work through its window's `onbeforeunload` property and the
+  top document having nothing: no handler, no field edited, no keyboard, no
+  media. The frame shares this tab's renderer process. It must STAY AWAKE: "a
+  form on it has unsaved edits".
+-->
+<p>A page with a same-origin frame that has window.onbeforeunload set.</p>
+<iframe src="unload-frame-property-child.html"></iframe>
+<script>
+  console.log('memory run page: unload-frame-property.html at load: onbeforeunload '
+    + (window.onbeforeunload === null ? 'null' : 'set') + ' on the top window');
+</script>

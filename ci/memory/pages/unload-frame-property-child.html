@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: the frame of unload-frame-property.html</title>
+<!--
+  The frame unload-frame-property.html holds, never a tab of its own: a
+  document of the same origin whose only signal is its window's
+  `onbeforeunload` property, set by a script.
+-->
+<p>A frame with window.onbeforeunload set.</p>
+<script>
+  window.onbeforeunload = function () {
+    return 'unsaved';
+  };
+  console.log('memory run page: unload-frame-property-child.html at load: onbeforeunload '
+    + typeof window.onbeforeunload + ' in a frame, same origin as its parent '
+    + (parent.location.origin === location.origin));
+</script>

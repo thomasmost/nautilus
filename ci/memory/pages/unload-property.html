@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: a beforeunload property</title>
+<!--
+  Stands for a page that guards unsaved work through the window's
+  `onbeforeunload` property, set by a script, and nothing else: no field
+  edited, no keyboard, no media. It must STAY AWAKE: "a form on it has unsaved
+  edits".
+-->
+<p>A page with window.onbeforeunload set.</p>
+<script>
+  window.onbeforeunload = function () {
+    return 'unsaved';
+  };
+  console.log('memory run page: unload-property.html at load: onbeforeunload '
+    + typeof window.onbeforeunload);
+</script>

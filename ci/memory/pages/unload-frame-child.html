@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: the frame of unload-frame.html</title>
+<!--
+  The frame unload-frame.html holds, never a tab of its own: a document of
+  the same origin whose only signal is a `beforeunload` listener on its
+  window, its `onbeforeunload` property left null.
+-->
+<p>A frame with a beforeunload listener.</p>
+<script>
+  window.addEventListener('beforeunload', (event) => {
+    event.preventDefault();
+  });
+  console.log('memory run page: unload-frame-child.html at load: a beforeunload '
+    + 'listener added in a frame, onbeforeunload '
+    + (window.onbeforeunload === null ? 'null' : 'set')
+    + ', same origin as its parent ' + (parent.location.origin === location.origin));
+</script>

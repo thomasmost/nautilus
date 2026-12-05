@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: a beforeunload attribute</title>
+<!--
+  Stands for a page that guards unsaved work with the body's `onbeforeunload`
+  attribute, which sets the window's handler, and nothing else: no field
+  edited, no keyboard, no media. It must STAY AWAKE: "a form on it has unsaved
+  edits".
+-->
+<body onbeforeunload="return 'unsaved'">
+<p>A page with &lt;body onbeforeunload&gt;.</p>
+<script>
+  console.log('memory run page: unload-attribute.html at load: onbeforeunload '
+    + typeof window.onbeforeunload);
+</script>
+</body>

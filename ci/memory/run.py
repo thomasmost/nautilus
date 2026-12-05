@@ -43,13 +43,18 @@ plain pages, a page playing a quiet tone, one playing it muted, one with a
 tone loaded and never played, a form with a field changed, the same form
 untouched, a focused field that keeps its default in step with its text (as
 React does), a changed field in an open shadow root, a focused empty field,
-a PDF, and the tab on show. The run log must say, for each page, that it was
-put to sleep or that it stays awake for its reason: SLEEPERS asleep, AWAKE
-awake for their reasons, the tab on show never named, and no page left
-unanswered. The renderer processes must fall by one per sleeper. The whole
-browser's footprint at both readings is printed, and the renderers' fall,
-which is what the sleeps explain. The page script is checked where it runs,
-in these pages, and what the pages logged about themselves is printed.
+five pages whose only signal is a `beforeunload` handler (a listener on the
+window, the window's property, the body's attribute, the property of a
+same-origin frame's window, and a listener in such a frame), a PDF, and the
+tab on show. The run log must say, for each page, that it was put to sleep
+or that it stays awake for its reason: SLEEPERS asleep, AWAKE awake for their
+reasons, GAPS (the frame's listener, which the page script does not see)
+asleep and named as known gaps, the tab on show never named, and no page left
+unanswered. The renderer processes must fall by one per tab put to sleep,
+the sleepers and the gaps (a same-origin frame shares its tab's process). The
+whole browser's footprint at both readings is printed, and the renderers'
+fall, which is what the sleeps explain. The page script is checked where it
+runs, in these pages, and what the pages logged about themselves is printed.
 
 Exit status: 0 the run was made and judged good, 1 a check failed, 2 the
 run could not be made (a bad mode, no bundle, an exception, or an
@@ -119,21 +124,49 @@ SLEEP_SETTLE = 15
 # ci/memory/pages.
 SLEEP_TABS = ["plain-1.html", "plain-2.html", "plain-3.html", "audio.html", "muted.html",
               "paused.html", "edited.html", "untouched.html", "react.html", "shadow.html",
-              "focused-empty.html", "document.pdf", "shown.html"]
+              "focused-empty.html", "unload-listener.html", "unload-property.html",
+              "unload-attribute.html", "unload-frame.html", "unload-frame-property.html",
+              "document.pdf", "shown.html"]
 SHOWN = "shown.html"
+# The frames a tab of the sleep mode holds, each a page of ci/memory/pages
+# that its parent names in an <iframe src> of the same origin, so it is in its
+# tab's renderer process and ends with it: a tab put to sleep ends one
+# renderer, frames or none (`renderers_fell_by`).
+FRAMES = {"unload-frame.html": ["unload-frame-child.html"],
+          "unload-frame-property.html": ["unload-frame-property-child.html"]}
 # The tabs that must fall asleep: the plain pages, the muted and the unplayed
 # sound, the untouched form, and the focused field that holds nothing.
 SLEEPERS = ["plain-1.html", "plain-2.html", "plain-3.html", "muted.html", "paused.html",
             "untouched.html", "focused-empty.html"]
 # The tabs that must stay awake, each with the reason core's SleepRefusal gives
-# for it.
+# for it. A `beforeunload` handler is an edit to the page script, so the pages
+# that have one give the edits' reason: a listener on the top window (seen only
+# through the Command Line API's `getEventListeners`), the window's property,
+# the body's attribute, and the property of a same-origin frame's window.
 AWAKE = {
     "audio.html": "it is playing sound",
     "edited.html": "a form on it has unsaved edits",
     "react.html": "a form on it has unsaved edits",
     "shadow.html": "a form on it has unsaved edits",
+    "unload-listener.html": "a form on it has unsaved edits",
+    "unload-property.html": "a form on it has unsaved edits",
+    "unload-attribute.html": "a form on it has unsaved edits",
+    "unload-frame-property.html": "a form on it has unsaved edits",
     "document.pdf": "it shows a document, not a web page",
 }
+# The known gaps: tabs that ought to stay awake and are put to sleep, each
+# with what the page script misses, judged as asleep so that the run says so
+# in every report and fails the day the gap is closed (then the tab moves to
+# AWAKE, and the documents change). A listener in a same-origin frame:
+# `getEventListeners`, called from the top document, reports none of the
+# frame's listeners (seen on 2026-12-04, CEF 156), though the walk reaches the
+# frame (unload-frame-property.html stays awake by its frame's property).
+GAPS = {
+    "unload-frame.html": "a beforeunload listener in a same-origin frame is not seen",
+}
+# The pages whose only signal is a `beforeunload` handler, in strip order.
+UNLOAD = ["unload-listener.html", "unload-property.html", "unload-attribute.html",
+          "unload-frame.html", "unload-frame-property.html"]
 
 MODES = ["live", "released", "minimised", "sleep"]
 
@@ -451,19 +484,30 @@ def answers_about(text, name):
             if "/%s)" % name in line and (ASLEEP_SENTENCE in line or AWAKE_SENTENCE in line)]
 
 
-def sleep_verdicts(text, hooked, asleep, awake, shown):
+def sleep_verdicts(text, hooked, asleep, awake, shown, gaps=None):
     """The sleep checks, judged on a run log's text: a list of (name, ok,
     detail). `hooked`: the test hook's line was printed. `asleep`: file names
     that must each be put to sleep (one such line, and no line that keeps them
     awake). `awake`: {file name: reason} that must each stay awake for that
     reason, and never be put to sleep. `shown`: the tab on show, which no line
-    may name. And no page may have failed to answer."""
+    may name. `gaps`: {file name: what is missed}, known gaps, judged as
+    `asleep` is under a name that says so. And no page may have failed to
+    answer."""
     verdicts = [("sleep: the test hook was announced", hooked, "")]
-    for name in asleep:
+
+    def put_to_sleep(name):
         lines = answers_about(text, name)
         ok = any(ASLEEP_SENTENCE in line for line in lines) and not any(
             AWAKE_SENTENCE in line for line in lines)
-        verdicts.append(("sleep: %s was put to sleep" % name, ok, "; ".join(lines) or "no line"))
+        return ok, "; ".join(lines) or "no line"
+
+    for name in asleep:
+        ok, detail = put_to_sleep(name)
+        verdicts.append(("sleep: %s was put to sleep" % name, ok, detail))
+    for name, missed in (gaps or {}).items():
+        ok, detail = put_to_sleep(name)
+        verdicts.append(("sleep: %s was put to sleep, a known gap (%s)" % (name, missed), ok,
+                         detail))
     for name, why in awake.items():
         lines = answers_about(text, name)
         said = any("/%s) %s%s" % (name, AWAKE_SENTENCE, why) in line for line in lines)
@@ -484,7 +528,9 @@ def renderers_fell_by(first, after, sleepers):
     """(ok, detail): the renderer processes of the reading `after` are exactly
     `sleepers` fewer than those of the reading `first` (each {kind: (count,
     bytes)}, as `reading` returns): a sleeping tab's renderer has ended, and
-    no other came or went."""
+    no other came or went. `sleepers` counts every tab put to sleep, the
+    known gaps too. One per tab because a same-origin frame is in its tab's
+    process (FRAMES); a tab with a cross-origin frame would end two."""
     before = first.get("renderer", (0, 0))[0]
     now = after.get("renderer", (0, 0))[0]
     return before - now == sleepers, "%d -> %d renderer processes, %d sleepers" % (
@@ -755,8 +801,9 @@ def sleep_sample(sentences, extra=""):
 
 
 def good_sleep_sentences():
-    """Every sleeper asleep and every awake page awake for its reason."""
-    sentences = {name: ASLEEP_SENTENCE for name in SLEEPERS}
+    """Every sleeper and every known gap asleep, and every awake page awake
+    for its reason."""
+    sentences = {name: ASLEEP_SENTENCE for name in SLEEPERS + list(GAPS)}
     sentences.update({name: AWAKE_SENTENCE + why for name, why in AWAKE.items()})
     return sentences
 
@@ -770,12 +817,36 @@ def sleep_self_test():
         if name not in ("document.pdf", SHOWN) and not name.startswith("plain-"):
             assert os.path.isfile(os.path.join(PAGES, name)), name
     assert PDF.startswith(b"%PDF-") and PDF.rstrip().endswith(b"%%EOF"), PDF[:20]
-    # Every tab is a sleeper, an awake page or the tab on show, exactly once,
-    # and the tab on show is the last.
-    assert set(SLEEPERS) | set(AWAKE) | {SHOWN} == set(SLEEP_TABS), SLEEP_TABS
+    # Every tab is a sleeper, an awake page, a known gap or the tab on show,
+    # exactly once, and the tab on show is the last.
+    assert set(SLEEPERS) | set(AWAKE) | set(GAPS) | {SHOWN} == set(SLEEP_TABS), SLEEP_TABS
     assert not set(SLEEPERS) & set(AWAKE) and SHOWN not in SLEEPERS and SHOWN not in AWAKE
-    assert len(set(SLEEP_TABS)) == len(SLEEP_TABS) == len(SLEEPERS) + len(AWAKE) + 1, SLEEP_TABS
+    assert not set(GAPS) & (set(SLEEPERS) | set(AWAKE) | {SHOWN}), GAPS
+    assert len(set(SLEEP_TABS)) == len(SLEEP_TABS) == (
+        len(SLEEPERS) + len(AWAKE) + len(GAPS) + 1), SLEEP_TABS
     assert len(set(SLEEPERS)) == len(SLEEPERS) and SLEEP_TABS[-1] == SHOWN, SLEEPERS
+    # Each frame is a page on disk that its parent, a tab of the run, names by
+    # a relative address (so the same origin, and the same renderer process),
+    # and is no tab itself.
+    for parent, frames in FRAMES.items():
+        assert parent in SLEEP_TABS, parent
+        with open(os.path.join(PAGES, parent), encoding="utf-8") as page:
+            text = page.read()
+        for frame in frames:
+            assert frame not in SLEEP_TABS and os.path.isfile(os.path.join(PAGES, frame)), frame
+            assert '<iframe src="%s">' % frame in text, (parent, frame)
+    # The pages whose only signal is a `beforeunload` handler: each has one,
+    # and nothing else that would keep it awake (no field, no media, no focus).
+    # A frame's page has it in its frame and none in the top document.
+    for name in UNLOAD + [frame for parent in UNLOAD for frame in FRAMES.get(parent, [])]:
+        with open(os.path.join(PAGES, name), encoding="utf-8") as page:
+            text = page.read()
+        code = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+        for other in ("<input", "<textarea", "<select", "<audio", "<video", "focus(",
+                      "contenteditable"):
+            assert other not in code, (name, other)
+        handler = re.search(r"addEventListener\('beforeunload'|onbeforeunload\s*=(?!=)", code)
+        assert bool(handler) == (name not in FRAMES), name
     # Each page of its own says what it is in its title.
     for name in os.listdir(PAGES):
         if name.endswith(".html"):
@@ -799,7 +870,8 @@ def sleep_self_test():
     assert SLEEP_SETTLE and SETTLE < SLEEP_SECS, (SETTLE, SLEEP_SECS)
 
     def sleep_ok(text, hooked=True):
-        return {name: ok for name, ok, _ in sleep_verdicts(text, hooked, SLEEPERS, AWAKE, SHOWN)}
+        return {name: ok for name, ok, _ in sleep_verdicts(
+            text, hooked, SLEEPERS, AWAKE, SHOWN, GAPS)}
 
     good = sleep_sample(good_sleep_sentences())
     assert all(sleep_ok(good).values()), sleep_ok(good)
@@ -832,6 +904,29 @@ def sleep_self_test():
             "focused-empty.html", AWAKE_SENTENCE + "a form on it has unsaved edits"),
         "sleep: untouched.html was put to sleep": changed(
             "untouched.html", AWAKE_SENTENCE + "a form on it has unsaved edits"),
+        # A page script blind to `beforeunload`: each such page is put to
+        # sleep, and caught under both of its checks; one that did not answer,
+        # or has no line, is caught by its reason.
+        "sleep: unload-listener.html stays awake (a form on it has unsaved edits)": changed(
+            "unload-listener.html", ASLEEP_SENTENCE),
+        "sleep: unload-listener.html was not put to sleep": changed(
+            "unload-listener.html", ASLEEP_SENTENCE),
+        "sleep: unload-property.html was not put to sleep": changed(
+            "unload-property.html", ASLEEP_SENTENCE),
+        "sleep: unload-attribute.html stays awake (a form on it has unsaved edits)": changed(
+            "unload-attribute.html", ASLEEP_SENTENCE),
+        "sleep: unload-frame-property.html was not put to sleep": changed(
+            "unload-frame-property.html", ASLEEP_SENTENCE),
+        "sleep: unload-frame-property.html stays awake (a form on it has unsaved edits)": changed(
+            "unload-frame-property.html", AWAKE_SENTENCE + "the page did not answer"),
+        "sleep: unload-property.html stays awake (a form on it has unsaved edits)": changed(
+            "unload-property.html", drop=True),
+        # A known gap closed (the frame's listener seen, the tab awake), or a
+        # gap's page with no answer: the gap's check fails, so that the run
+        # says the documents are out of date.
+        "sleep: unload-frame.html was put to sleep, a known gap (%s)" % GAPS[
+            "unload-frame.html"]: changed(
+                "unload-frame.html", AWAKE_SENTENCE + "a form on it has unsaved edits"),
         "sleep: the tab on show was never asked about": changed(
             extra="0021000 log INFO osmena_shell::app tab %d (http://127.0.0.1:9/%s) "
                   "was put to sleep\n" % (len(SLEEP_TABS), SHOWN)),
@@ -842,13 +937,27 @@ def sleep_self_test():
     for name, text in failing.items():
         hooked = name != "sleep: the test hook was announced"
         assert sleep_ok(text, hooked=hooked)[name] is False, name
-    # A log with no answer at all: no sleeper is asleep.
+    # A whole log from a page script blind to `beforeunload`: the four awake
+    # pages that have only a handler are put to sleep, and exactly their eight
+    # checks fail (the gap sleeps either way); the renderers then fall by four
+    # more than the tabs meant to sleep.
+    awake_unload = [name for name in UNLOAD if name in AWAKE]
+    assert len(awake_unload) == 4 and set(UNLOAD) - set(awake_unload) == set(GAPS), UNLOAD
+    blind_sentences = good_sleep_sentences()
+    blind_sentences.update({name: ASLEEP_SENTENCE for name in awake_unload})
+    blind = sleep_ok(sleep_sample(blind_sentences))
+    expected = {"sleep: %s stays awake (%s)" % (name, AWAKE[name]) for name in awake_unload}
+    expected |= {"sleep: %s was not put to sleep" % name for name in awake_unload}
+    assert {name for name, ok in blind.items() if not ok} == expected, blind
+    # A log with no answer at all: no sleeper is asleep, and no gap.
     silent = sleep_ok("")
     assert not any(silent["sleep: %s was put to sleep" % name] for name in SLEEPERS), silent
+    assert not any(ok for name, ok in silent.items() if "a known gap" in name), silent
 
-    # The renderers fall by exactly one per sleeper: one fewer, or one more,
-    # fails, and a reading with no renderer counts none.
-    sleepers = len(SLEEPERS)
+    # The renderers fall by exactly one per tab put to sleep, the gaps too:
+    # one fewer, or one more, fails, and a reading with no renderer counts
+    # none.
+    sleepers = len(SLEEPERS) + len(GAPS)
     first = {"renderer": (sleepers + 6, 500 << 20), "gpu": (1, 200 << 20)}
 
     def renderers(count):
@@ -859,6 +968,9 @@ def sleep_self_test():
     assert renderers_fell_by(first, renderers(7), sleepers)[0] is False
     assert renderers_fell_by(first, renderers(5), sleepers)[0] is False
     assert renderers_fell_by(first, {"gpu": (1, 0)}, sleepers)[0] is False
+    # The four `beforeunload` pages put to sleep as well: four renderers too
+    # many gone, which fails.
+    assert renderers_fell_by(first, renderers(6 - len(awake_unload)), sleepers)[0] is False
     # The measurement's words: the whole browser at both readings, every kind,
     # then the renderers' fall and the figure per sleeping tab as theirs.
     lines = sleep_footprint_lines(
@@ -878,6 +990,12 @@ def sleep_self_test():
     # What the pages said: the text from the marker on, other lines left out.
     assert page_notes("x\n[INFO  web_page_text] memory run page: a.html: b (u:3)\ny\n") == [
         "memory run page: a.html: b (u:3)"]
+    # A frame's note is its own line, named by the frame's page.
+    frame_note = ("[INFO  web_page_text] memory run page: unload-frame-child.html at load: a "
+                  "beforeunload listener added in a frame (u:11)")
+    assert page_notes("[INFO  web_page_text] memory run page: unload-frame.html at load\n"
+                      + frame_note + "\n") == [
+        "memory run page: unload-frame.html at load", frame_note[frame_note.index(PAGE_NOTE):]]
 
 
 def check_pages_on_disk():
@@ -1314,14 +1432,18 @@ def sleep(scratch, base):
     print("-- what the pages said about themselves (%d):" % len(notes), flush=True)
     for note in notes:
         print("   " + note, flush=True)
-    for name, ok, detail in sleep_verdicts(log, HOOK_SLEEP in launch.text(), SLEEPERS, AWAKE, SHOWN):
+    for name, ok, detail in sleep_verdicts(log, HOOK_SLEEP in launch.text(), SLEEPERS, AWAKE, SHOWN,
+                                           GAPS):
         check(name, ok, detail)
-    for line in sleep_footprint_lines(first, after, SETTLE, second, len(SLEEPERS)):
+    # The known gaps are put to sleep too: they count with the sleepers.
+    asleep = len(SLEEPERS) + len(GAPS)
+    for line in sleep_footprint_lines(first, after, SETTLE, second, asleep):
         print(line, flush=True)
     freed = sum(size for _, size in first.values()) - sum(size for _, size in after.values())
     check("sleep: memory was given back", freed > 0, mb(freed))
-    ok, detail = renderers_fell_by(first, after, len(SLEEPERS))
-    check("sleep: the renderers fell by one per sleeper", ok, detail)
+    ok, detail = renderers_fell_by(first, after, asleep)
+    check("sleep: the renderers fell by one per tab put to sleep", ok,
+          "%s (%d of them known gaps)" % (detail, len(GAPS)))
     judge_exit(launch, status, "sleep")
 
 
