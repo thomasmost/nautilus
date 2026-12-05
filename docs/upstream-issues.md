@@ -426,6 +426,28 @@ reloads when shown and loses its Back history."). Re-check on a CEF bump
 by looking for a call on `CefBrowserHost`, or a field of
 `CefBrowserSettings`, that gives a browser its entries.
 
+### C23: `getEventListeners` from the top document reports no listener of a frame's window
+
+The DevTools console's Command Line API, in scope for a
+`Runtime.evaluate` with `includeCommandLineAPI`, has
+`getEventListeners`. Evaluated in a tab's top document,
+`getEventListeners(window)` reports a `beforeunload` listener the page
+added to its window; called with the window of a same-origin `<iframe>`
+(reached through `window.frames`, its `document` readable), it reported
+no `beforeunload` listener, though the frame's own script had added one,
+while the same walk read that window's `onbeforeunload` property. Seen
+with CEF 156 (2026-12-04) in `ci/memory/run.sh sleep`:
+`unload-frame.html` (a listener in its frame) was put to sleep, and
+`unload-frame-property.html` (the property in its frame) stayed awake.
+The cause was not read from Chromium's source, and no upstream issue was
+looked for. **Blocks:** seeing a `beforeunload` listener inside a frame
+when the engine asks whether a tab may sleep (`sleep_check.js`): such a
+tab is put to sleep. **Workaround:** none; `GAPS` in `ci/memory/run.py`
+holds the page as a known gap, judged as asleep. Evaluating the check in
+each frame's own execution context was not tried. Re-check on a CEF bump
+with `ci/memory/run.sh sleep`: the gap's check fails the day the
+listener is seen.
+
 ## egui and winit
 
 ### E1: IME is enabled only for egui's own text fields

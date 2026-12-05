@@ -18,14 +18,21 @@ updates section says how); this file keeps everything made on `main` under
   address bar. A tab stays awake while it is the one on show, plays
   sound, uses the microphone or the camera, has the developer tools or
   an extension's debugger attached, has a changed form field or a text
-  field with the keyboard and text in it, is downloading, has a tab or
-  popup it opened (by script or by a link with a target) still open, or
-  shows a page that is not a web page. A tab that slept has lost its
-  Back and Forward history, its scroll position and whatever the check
-  missed. The check does not see sound played outside the page's audio
-  and video elements, fields and media inside frames, or a field typed
-  into on a page that rewrites the field's default as you type (as React
-  does) once the field has lost the keyboard (osmena d8530b3).
+  field with the keyboard and text in it, would warn you before you
+  leave it with unsaved changes (a `beforeunload` handler: a page that
+  keeps one with nothing unsaved never sleeps), is downloading, has a
+  tab or popup it opened (by script or by a link with a target) still
+  open, is such a tab or popup itself while the tab that opened it is
+  open, or shows a page that is not a web page. A tab that slept has
+  lost its Back and Forward history, its scroll position and whatever
+  the check missed. The check does not see sound played outside the
+  page's audio and video elements; fields and media inside frames; a
+  warning that a frame sets up with a listener, or that a frame of
+  another origin sets up in any way; a field typed into on a page that
+  rewrites the field's default as you type (as React does) once the
+  field has lost the keyboard; an editable area without the keyboard (a
+  `contenteditable`); or fields and media inside a closed shadow root
+  (osmena d8530b3).
 - Diagnostics. Nautilus keeps a run log and writes a report when the
   browser freezes or panics, when a tab's page crashes or stops
   answering, and when it finds input held that nothing released, in

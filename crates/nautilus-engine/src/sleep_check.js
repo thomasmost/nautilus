@@ -16,28 +16,33 @@
 //   contenteditable, or a text field (a <textarea>, or an <input> of type
 //   text, search, email, url, tel, password or number) holding text.
 //   Also an edit: a `beforeunload` handler, the page's own guard of unsaved
-//   work, which a tab put to sleep never runs (the browser closes it without
-//   asking the page). Looked for on the top window and on every same-origin
-//   frame's window below it, at most MAX_FRAMES windows in all: the
-//   `onbeforeunload` property (which a <body onbeforeunload> attribute and
+//   work, which a tab put to sleep never runs (the browser closes it
+//   without asking the page). On the top window: the `onbeforeunload`
+//   property (which a <body onbeforeunload> attribute and
 //   `document.body.onbeforeunload` set too: they are the window's handler),
 //   and the listeners `getEventListeners` reports, the DevTools console's
 //   function, there because the engine evaluates this with the Command Line
-//   API (`devtools::evaluate_with_command_line_api`). Without that function
-//   only the property is seen; a frame it refuses is passed over.
+//   API (`devtools::evaluate_with_command_line_api`). On every same-origin
+//   frame's window below it, at most MAX_FRAMES windows in all: the
+//   property only. `getEventListeners` is asked about a frame's window too,
+//   but in real pages (CEF 156, `ci/memory/run.sh sleep`) it reported none
+//   of a frame's listeners; why was not looked into. Without that function
+//   only the property is seen; a window it refuses is passed over.
 // - document: the tab shows the browser's own viewer of a PDF, not a page.
 // What it does not see: sound that no media element in the page plays (a
 // `new Audio()` never attached, Web Audio); form fields and media inside an
-// <iframe> or a closed shadow root; a cross-origin frame's `beforeunload`
-// handler; unsaved work a page guards with no `beforeunload` handler at all
-// (or registers only once the user starts to leave); a page that defines a
-// global `getEventListeners` of its own, which hides the console's; a field
-// of a page that keeps defaultValue in step with the value (React) once the
-// field has lost the keyboard; a contenteditable without the keyboard. What
-// it sees though nobody typed (the safe side: the tab stays awake): a field
-// a script or autofill filled through .value; a field with the keyboard
-// holding text; a page that keeps a `beforeunload` handler with nothing
-// unsaved (some do, for analytics), which never sleeps.
+// <iframe> or a closed shadow root; a `beforeunload` listener added inside
+// a frame, even one of the same origin; a cross-origin frame's
+// `beforeunload` handler of either kind; unsaved work a page guards with no
+// `beforeunload` handler at all (or registers only once the user starts to
+// leave); a page that defines a global `getEventListeners` of its own,
+// which hides the console's; a field of a page that keeps defaultValue in
+// step with the value (React) once the field has lost the keyboard; a
+// contenteditable without the keyboard. What it sees though nobody typed
+// (the safe side: the tab stays awake): a field a script or autofill filled
+// through .value; a field with the keyboard holding text; a page that keeps
+// a `beforeunload` handler with nothing unsaved (some do, for analytics),
+// which never sleeps.
 //
 // Cost: one walk visits every element of the page once, those of each open
 // shadow root too, as a querySelectorAll('*') would; a field of a type the

@@ -675,7 +675,7 @@ under `<dir>` instead, for a second Nautilus beside the first.
   which no run exercises; and one frame's size, so no arithmetic for one
   frame is given. **Tab sleeping.** `sleep` sets the test hook
   `OSMENA_TEST_TAB_SLEEP_SECS=20`, the time a background tab waits, and
-  opens 13 tabs: three plain pages; a page playing a quiet tone, one
+  opens 18 tabs: three plain pages; a page playing a quiet tone, one
   playing it muted, and one with the tone loaded and not playing; a form
   with a field changed, and the same kinds of control untouched,
   including the controls whose value the browser makes itself (a range
@@ -683,19 +683,31 @@ under `<dir>` instead, for a second Nautilus beside the first.
   selects whose default is not their first option; a field holding typed
   text with the keyboard, on a page that rewrites the field's default as
   it changes (React's way); a changed field inside an open shadow root;
-  an empty field with the keyboard; a PDF the server writes; and the tab
-  on show. It reads the footprints 15 s and 47 s after the start. It
+  an empty field with the keyboard; five pages whose only sign of
+  unsaved work is a `beforeunload` handler (a listener on the window,
+  the window's `onbeforeunload` property, the body's `onbeforeunload`
+  attribute, the property of a same-origin frame's window, and a
+  listener added inside such a frame); a PDF the server writes; and the
+  tab on show. It reads the footprints 15 s and 47 s after the start. It
   checks from the run log that the seven sleepers (the three plain
   pages, the muted and the unplayed tone, the untouched form and the
-  empty field) were put to sleep; that five stay awake for their
-  reasons: the playing tone because it is playing sound, the changed
-  form, the typed field and the shadow root's field because a form on it
-  has unsaved edits, and the PDF because it shows a document, not a web
-  page; that the tab on show is never asked about; that every page
-  answered; and that the renderer processes fell by exactly one per
-  sleeper. This is where the page script (`sleep_check.js`) is checked:
+  empty field) were put to sleep; that nine stay awake for their
+  reasons: the playing tone because it is playing sound; the changed
+  form, the typed field, the shadow root's field and the four
+  `beforeunload` pages the page script sees (all but the frame's
+  listener) because a form on it has unsaved edits, osmena's words,
+  which stand for a `beforeunload` handler too; and the PDF because it
+  shows a document, not a web page; that the frame's listener, a known
+  gap (`GAPS` in `run.py`: the page script does not see a listener
+  inside a frame), was put to sleep, a check that fails the day the gap
+  is closed; that the tab on show is never asked about; that every page
+  answered; and that the renderer processes fell by exactly one per tab
+  put to sleep, the gap included (a same-origin frame is in its tab's
+  process). This is where the page script (`sleep_check.js`) is checked:
   in the pages it runs in. `--self-test` also runs the judging of the
-  `released`, `minimised` and `sleep` runs on sample text. **The tab
+  `released`, `minimised` and `sleep` runs on sample text, and checks
+  that a log from a page script blind to `beforeunload` fails exactly
+  the eight checks of the four pages it should keep awake. **The tab
   sleeping record.** 2026-12-04, osmena `d8530b3`. The whole browser's
   footprint was 1139.0 MB at 15 s and 790.0 MB at 47 s, a fall of 349.0
   MB, which includes the GPU process settling (244.0 MB -> 165.0 MB).
@@ -720,7 +732,35 @@ under `<dir>` instead, for a second Nautilus beside the first.
   (0.8%) and 2.1 points under its higher one (2.8%), about the 2.0
   points by which the Baseline's own two samples differ; by the
   Baseline's noise rule of about 2 points, no improvement in idle CPU is
-  claimed from them. Not in CI.
+  claimed from them. **After the final review's fixes.** 2026-12-04,
+  osmena `d8530b3`, nautilus `6efaf74`, which follows the final review's
+  fix of the engine, `216a6b6` (a `beforeunload` handler keeps a tab
+  awake, a page's yes is checked against a fresh reading, a popup stays
+  awake while its opener is open), and adds the five `beforeunload`
+  pages: all four modes in one `ci/memory/run.sh`, exit 0, RESULT PASS,
+  60 checks. `live`: total 887.0 MB at 15 s and 855.0 MB 40 s later,
+  browser 184.0 MB and 185.0 MB, GPU 188.0 MB and 188.0 MB; idle CPU,
+  browser process, 0.48 s over 58 s (0.8% of a core), and no frame drawn
+  in the idle minute. `released`: browser 353.0 MB -> 204.0 MB, with 8
+  switches, 7 frames and 7 textures let go. `minimised`: idle CPU 0.50 s
+  over 60 s (0.8%); the window said it was covered at 36118 ms and
+  uncovered at 129585 ms, and no tally line came while covered. `sleep`,
+  18 tabs: 8 put to sleep at about 20 s, the seven sleepers and the
+  known gap, and the other nine stayed awake at every ask, each with its
+  reason; the whole browser 1360.0 MB -> 977.0 MB, a fall of 383.0 MB
+  (GPU 292.0 MB -> 202.0 MB); the renderers 763.0 MB in 21 processes ->
+  468.0 MB in 13, a fall of 295.0 MB, 36.9 MB a tab over the eight put
+  to sleep, the gap among them. These `sleep` figures are of 18 tabs,
+  not the 13 of the records above, so they do not compare with them.
+  Both idle CPU readings (0.8%) equal the Baseline's lower sample; no
+  change in idle CPU is claimed from them. The checks can fail: the same
+  `sleep` mode on a bundle whose page script was made blind to
+  `beforeunload` for the trial gave RESULT FAIL (9), 25 checks passed
+  and 9 failed, the two checks of each of the four `beforeunload` pages
+  it should keep awake, which were put to sleep, and the renderers'
+  count (21 -> 9 processes for 8 meant to sleep); the `sleep` mode alone
+  with the script as committed gave RESULT PASS and 34 checks before
+  that trial and again after it. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -1126,7 +1166,10 @@ engine glue. Each item must pass.
 32. **A half-filled form stays awake.** Type into a text field of a page
     without submitting it, and leave the text there. Switch to another
     tab and wait six minutes: the tab is not faint, and the text is
-    still there.
+    still there. Then do the same in a document editor that warns you
+    before you leave it with unsaved changes, clicking outside the text
+    before you switch so that it no longer has the keyboard: that tab is
+    not faint either.
 
 33. **A tab with DevTools stays awake.** Open Inspect on a tab, switch
     to another tab and wait six minutes: the tab is not faint, and its
@@ -1311,20 +1354,34 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   without taking the sound over, `CefAudioHandler`); fields and media inside an
   `<iframe>` or a closed shadow root; a field of a page that rewrites the
   field's default as you type (React does), once the field has lost the
-  keyboard; and a `contenteditable` that does not have the keyboard. Sound
-  keeps a tab awake only if it is playing when the tab is asked; Chrome counts
-  sound in the last minute too. A page using the microphone or the camera stays
-  awake; the engine is told of those two only, so a connection to any other
-  device, USB or Bluetooth, would not keep a tab awake, and screen sharing is
-  refused (the entry on the microphone below). A PDF never sleeps, nor does a
-  page that is not `http` or `https`, the browser's own pages among them. Some
-  tabs stay awake though nothing would be lost: one with a field a script or
-  autofill filled; one with a field that has the keyboard and holds text nobody
-  typed; one whose page opened a tab or popup, by script or by a link with a
-  target, for as long as that is open (the engine cannot tell whether the new
-  page kept its `window.opener`); one with a download it started still going or
-  paused, since nobody has checked that a download outlives its browser; and
-  one whose page does not answer the check within two seconds.
+  keyboard; a `contenteditable` that does not have the keyboard; a
+  `beforeunload` listener added inside a frame, even a frame of the page's own
+  origin (a frame's `onbeforeunload` property is seen, its listeners are not:
+  the DevTools function the check asks reported none in real pages, C23 in
+  `docs/upstream-issues.md`), and any handler in a frame of another origin; and
+  unsaved work a page guards with no `beforeunload` handler, or with one it
+  adds only as you leave. A page that guards unsaved work with a `beforeunload`
+  handler, as a document editor does to ask before you leave, stays awake,
+  since a tab put to sleep is closed without asking it; the run log gives the
+  reason as "a form on it has unsaved edits", osmena's words. The cost: a page
+  that keeps such a handler with nothing unsaved, which some sites do on every
+  page, never sleeps. Sound keeps a tab awake only if it is playing when the
+  tab is asked; Chrome counts sound in the last minute too. A page using the
+  microphone or the camera stays awake; the engine is told of those two only,
+  so a connection to any other device, USB or Bluetooth, would not keep a tab
+  awake, and screen sharing is refused (the entry on the microphone below). A
+  PDF never sleeps, nor does a page that is not `http` or `https`, the
+  browser's own pages among them. Some tabs stay awake though nothing would be
+  lost: one with a field a script or autofill filled; one with a field that has
+  the keyboard and holds text nobody typed; one whose page opened a tab or
+  popup, by script or by a link with a target, for as long as that is open (the
+  engine cannot tell whether the new page kept its `window.opener`); one that
+  is such a tab or popup itself, for as long as the tab that opened it is open,
+  since it would come back without its `window.opener` (the run log says "a
+  window it opened is still open", osmena's words for the other case); one with
+  a download it started still going or paused, since nobody has checked that a
+  download outlives its browser; and one whose page does not answer the check
+  within two seconds.
 - **A hidden tab's pixels.** A tab behind another for 30 s lets its pixels go,
   in the engine and in the window, and is white when shown again until its page
   paints (how long is for checklist item 36 to say). The active tab of a
