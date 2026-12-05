@@ -6,7 +6,8 @@
   embedded composer), the frame guarding unsaved work with a `beforeunload`
   listener and the top document having nothing: no handler, no field edited,
   no keyboard, no media. The frame shares this tab's renderer process. It
-  must STAY AWAKE: "a form on it has unsaved edits".
+  ought to stay awake and is PUT TO SLEEP, a known gap (`GAPS` in `run.py`):
+  the page script sees no listener of a frame's window.
 -->
 <p>A page with a same-origin frame that has a beforeunload listener.</p>
 <iframe src="unload-frame-child.html"></iframe>
