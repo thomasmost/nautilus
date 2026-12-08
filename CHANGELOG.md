@@ -19,20 +19,21 @@ updates section says how); this file keeps everything made on `main` under
   sound, uses the microphone or the camera, has the developer tools or
   an extension's debugger attached, has a changed form field or a text
   field with the keyboard and text in it, would warn you before you
-  leave it with unsaved changes (a `beforeunload` handler: a page that
-  keeps one with nothing unsaved never sleeps), is downloading, has a
-  tab or popup it opened (by script or by a link with a target) still
-  open, is such a tab or popup itself while the tab that opened it is
-  open, or shows a page that is not a web page. A tab that slept has
-  lost its Back and Forward history, its scroll position and whatever
-  the check missed. The check does not see sound played outside the
-  page's audio and video elements; fields and media inside frames; a
-  warning that a frame sets up with a listener, or that a frame of
-  another origin sets up in any way; a field typed into on a page that
-  rewrites the field's default as you type (as React does) once the
-  field has lost the keyboard; an editable area without the keyboard (a
-  `contenteditable`); or fields and media inside a closed shadow root
-  (osmena d8530b3).
+  leave it with unsaved changes (the page is sent a `beforeunload` event
+  and objects to it), is downloading, has a tab or popup it opened (by
+  script or by a link with a target) still open, is such a tab or popup
+  itself while the tab that opened it is open, or shows a page that is
+  not a web page. A tab that slept has lost its Back and Forward
+  history, its scroll position and whatever the check missed. The check
+  does not see sound played outside the page's audio and video elements;
+  fields and media inside frames; a warning that a frame of another
+  origin sets up; a field typed into on a page that rewrites the field's
+  default as you type (as React does) once the field has lost the
+  keyboard; an editable area without the keyboard (a `contenteditable`);
+  or fields and media inside a closed shadow root (osmena d8530b3).
+- On macOS, "About Nautilus" shows the build number in brackets after
+  the version, as in "Version 0.1.0 (112)"; a build made by hand, which
+  has no number, shows the version twice as before.
 - Diagnostics. Nautilus keeps a run log and writes a report when the
   browser freezes or panics, when a tab's page crashes or stops
   answering, and when it finds input held that nothing released, in
@@ -334,6 +335,13 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
+- Tabs of sites that keep a "leave this page?" handler on every page
+  (Gmail and GitHub among them) never went to sleep: build 112 took the
+  handler's presence for unsaved work. The page is now asked, with a
+  `beforeunload` event as a close would send, and stays awake only when
+  it objects. A warning set up by a listener inside a frame of the
+  page's own origin, which build 112 did not see, now keeps its tab
+  awake too.
 - Google Meet's "Use microphone and camera", "Use microphone" and "Use
   camera" buttons did nothing. They are the page's own permission
   control, the `<usermedia>` element, whose click asks through Chromium's

@@ -1,7 +1,8 @@
 // Evaluated in a tab's page when the browser asks whether the tab may
-// sleep. One expression answering { audio, edits, document }, three
-// booleans; anything else, a throw included, is no answer, which keeps the
-// tab awake.
+// sleep. One expression answering { audio, edits, document, sign }: three
+// booleans, and a word of this script's for which sign made an edit (for
+// the engine's log). Anything but the three booleans, a throw included, is
+// no answer, which keeps the tab awake.
 //
 // What it sees, in the top document and in every open shadow root in it,
 // however deep:
@@ -15,41 +16,39 @@
 //   element with the keyboard, followed into open shadow roots, being a
 //   contenteditable, or a text field (a <textarea>, or an <input> of type
 //   text, search, email, url, tel, password or number) holding text.
-//   Also an edit: a `beforeunload` handler, the page's own guard of unsaved
-//   work, which a tab put to sleep never runs (the browser closes it
-//   without asking the page). On the top window: the `onbeforeunload`
-//   property (which a <body onbeforeunload> attribute and
-//   `document.body.onbeforeunload` set too: they are the window's handler),
-//   and the listeners `getEventListeners` reports, the DevTools console's
-//   function, there because the engine evaluates this with the Command Line
-//   API (`devtools::evaluate_with_command_line_api`). On every same-origin
-//   frame's window below it, at most MAX_FRAMES windows in all: the
-//   property only. `getEventListeners` is asked about a frame's window too,
-//   but in real pages (CEF 156, `ci/memory/run.sh sleep`) it reported none
-//   of a frame's listeners; why was not looked into. Without that function
-//   only the property is seen; a window it refuses is passed over.
+//   Also an edit: a page that objects to being unloaded. A tab put to sleep
+//   is closed without the page's "leave?" prompt, so the page is asked
+//   here: a `beforeunload` event made by this script is dispatched on the
+//   top window and on every same-origin frame's window below it, at most
+//   MAX_FRAMES windows in all, and the page objects when a handler cancels
+//   the event or gives it a returnValue (what makes a browser prompt). A
+//   handler's presence alone is not an edit: many sites keep one on every
+//   page and object only while something is unsaved, and a tab of theirs
+//   would never sleep (the first form of this check, build 112, took
+//   presence for an edit; Gmail and GitHub never slept). The page is asked
+//   only when nothing else keeps the tab awake.
 // - document: the tab shows the browser's own viewer of a PDF, not a page.
 // What it does not see: sound that no media element in the page plays (a
 // `new Audio()` never attached, Web Audio); form fields and media inside an
-// <iframe> or a closed shadow root; a `beforeunload` listener added inside
-// a frame, even one of the same origin; a cross-origin frame's
-// `beforeunload` handler of either kind; unsaved work a page guards with no
-// `beforeunload` handler at all (or registers only once the user starts to
-// leave); a page that defines a global `getEventListeners` of its own,
-// which hides the console's; a field of a page that keeps defaultValue in
-// step with the value (React) once the field has lost the keyboard; a
-// contenteditable without the keyboard. What it sees though nobody typed
-// (the safe side: the tab stays awake): a field a script or autofill filled
-// through .value; a field with the keyboard holding text; a page that keeps
-// a `beforeunload` handler with nothing unsaved (some do, for analytics),
-// which never sleeps.
+// <iframe> or a closed shadow root; a cross-origin frame's `beforeunload`
+// handler; unsaved work a page guards with no `beforeunload` handler at all
+// (or registers only once the user starts to leave); a handler that objects
+// only to an event the browser made (`isTrusted`); a field of a page that
+// keeps defaultValue in step with the value (React) once the field has lost
+// the keyboard; a contenteditable without the keyboard. What it sees though
+// nobody typed (the safe side: the tab stays awake): a field a script or
+// autofill filled through .value; a field with the keyboard holding text.
+// What it costs the page: its `beforeunload` handlers run though it is not
+// leaving, each time the tab is asked and nothing else keeps it awake; a
+// handler that does work there (ends a connection, sends statistics) does
+// it then.
 //
 // Cost: one walk visits every element of the page once, those of each open
 // shadow root too, as a querySelectorAll('*') would; a field of a type the
 // browser cleans costs one input element more, never attached, and past
 // PROBES of them the default is taken as it is (which can only keep the
-// tab awake). The look for a `beforeunload` handler visits at most
-// MAX_FRAMES windows and stops at the first handler.
+// tab awake). The `beforeunload` question visits at most MAX_FRAMES windows
+// and stops at the first that objects.
 (() => {
   const viewer = document.contentType === 'application/pdf';
   // The walk: the form fields and the media elements of the document and of
@@ -166,26 +165,24 @@
           (active instanceof HTMLInputElement && TEXT.has(active.type))) &&
           active.value !== '')),
   );
-  // A `beforeunload` handler on a window: its property, or a listener the
-  // console's `getEventListeners` reports. Nothing here throws out.
-  const guards = (win) => {
+  const edited_field = fields.some(edited);
+  // Whether a window's page objects to being unloaded: a `beforeunload`
+  // event made here is dispatched on it, as a close would, and the page
+  // objects by cancelling it or by giving it a returnValue (a handler set
+  // through `onbeforeunload` that returns a string does both). A window that
+  // cannot be asked is taken to object. Nothing here throws out.
+  const objects = (win) => {
     try {
-      if (typeof win.onbeforeunload === 'function') {
-        return true;
-      }
+      const event = win.document.createEvent('BeforeUnloadEvent');
+      event.initEvent('beforeunload', false, true);
+      win.dispatchEvent(event);
+      return (
+        event.defaultPrevented ||
+        (typeof event.returnValue === 'string' && event.returnValue !== '')
+      );
     } catch (e) {
-      return false;
+      return true;
     }
-    try {
-      if (typeof getEventListeners === 'function') {
-        const listeners = getEventListeners(win);
-        const unload = listeners && listeners.beforeunload;
-        return Array.isArray(unload) && unload.length > 0;
-      }
-    } catch (e) {
-      // A window the function refuses: its property was read above.
-    }
-    return false;
   };
   // The top window, then the frames below it, breadth first, while a
   // frame's document can be read (a cross-origin frame's throws).
@@ -193,7 +190,7 @@
   const unloadGuard = () => {
     const windows = [window];
     for (let i = 0; i < windows.length; i += 1) {
-      if (guards(windows[i])) {
+      if (objects(windows[i])) {
         return true;
       }
       let count = 0;
@@ -209,18 +206,25 @@
             windows.push(child);
           }
         } catch (e) {
-          // Cross-origin: not seen.
+          // Cross-origin: not asked.
         }
       }
     }
     return false;
   };
+  // The page is asked only when nothing else keeps the tab awake, so a page
+  // is told it is about to be unloaded only when, but for its answer, it is.
   let unsaved = false;
-  try {
-    unsaved = unloadGuard();
-  } catch (e) {
-    // Not expected: the walk catches its own. Unsure is awake.
-    unsaved = true;
+  if (!viewer && !audio && !typing && !edited_field) {
+    try {
+      unsaved = unloadGuard();
+    } catch (e) {
+      // Not expected: the walk catches its own. Unsure is awake.
+      unsaved = true;
+    }
   }
-  return { audio, edits: typing || unsaved || fields.some(edited), document: viewer };
+  // Which sign made an edit, for the engine's log: one of these words, never
+  // text of the page's.
+  const sign = typing ? 'typing' : edited_field ? 'field' : unsaved ? 'unload' : 'none';
+  return { audio, edits: typing || edited_field || unsaved, document: viewer, sign };
 })()

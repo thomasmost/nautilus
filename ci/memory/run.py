@@ -43,12 +43,12 @@ plain pages, a page playing a quiet tone, one playing it muted, one with a
 tone loaded and never played, a form with a field changed, the same form
 untouched, a focused field that keeps its default in step with its text (as
 React does), a changed field in an open shadow root, a focused empty field,
-five pages whose only signal is a `beforeunload` handler (a listener on the
-window, the window's property, the body's attribute, the property of a
-same-origin frame's window, and a listener in such a frame), a PDF, and the
-tab on show. The run log must say, for each page, that it was put to sleep
-or that it stays awake for its reason: SLEEPERS asleep, AWAKE awake for their
-reasons, GAPS (the frame's listener, which the page script does not see)
+five pages whose only signal is a `beforeunload` handler that objects (a
+listener on the window, the window's property, the body's attribute, the
+property of a same-origin frame's window, and a listener in such a frame),
+one whose handlers do not object, a PDF, and the tab on show. The run log
+must say, for each page, that it was put to sleep or that it stays awake for
+its reason: SLEEPERS asleep, AWAKE awake for their reasons, GAPS (none now)
 asleep and named as known gaps, the tab on show never named, and no page left
 unanswered. The renderer processes must fall by one per tab put to sleep,
 the sleepers and the gaps (a same-origin frame shares its tab's process). The
@@ -126,7 +126,7 @@ SLEEP_TABS = ["plain-1.html", "plain-2.html", "plain-3.html", "audio.html", "mut
               "paused.html", "edited.html", "untouched.html", "react.html", "shadow.html",
               "focused-empty.html", "unload-listener.html", "unload-property.html",
               "unload-attribute.html", "unload-frame.html", "unload-frame-property.html",
-              "document.pdf", "shown.html"]
+              "unload-quiet.html", "document.pdf", "shown.html"]
 SHOWN = "shown.html"
 # The frames a tab of the sleep mode holds, each a page of ci/memory/pages
 # that its parent names in an <iframe src> of the same origin, so it is in its
@@ -135,14 +135,15 @@ SHOWN = "shown.html"
 FRAMES = {"unload-frame.html": ["unload-frame-child.html"],
           "unload-frame-property.html": ["unload-frame-property-child.html"]}
 # The tabs that must fall asleep: the plain pages, the muted and the unplayed
-# sound, the untouched form, and the focused field that holds nothing.
+# sound, the untouched form, the focused field that holds nothing, and the
+# page whose `beforeunload` handlers do not object when asked.
 SLEEPERS = ["plain-1.html", "plain-2.html", "plain-3.html", "muted.html", "paused.html",
-            "untouched.html", "focused-empty.html"]
+            "untouched.html", "focused-empty.html", "unload-quiet.html"]
 # The tabs that must stay awake, each with the reason core's SleepRefusal gives
-# for it. A `beforeunload` handler is an edit to the page script, so the pages
-# that have one give the edits' reason: a listener on the top window (seen only
-# through the Command Line API's `getEventListeners`), the window's property,
-# the body's attribute, and the property of a same-origin frame's window.
+# for it. A page that objects to the `beforeunload` the page script dispatches
+# has an edit, so the pages whose handler objects give the edits' reason: a
+# listener on the top window, the window's property, the body's attribute,
+# and a listener and a property of a same-origin frame's window.
 AWAKE = {
     "audio.html": "it is playing sound",
     "edited.html": "a form on it has unsaved edits",
@@ -151,22 +152,22 @@ AWAKE = {
     "unload-listener.html": "a form on it has unsaved edits",
     "unload-property.html": "a form on it has unsaved edits",
     "unload-attribute.html": "a form on it has unsaved edits",
+    "unload-frame.html": "a form on it has unsaved edits",
     "unload-frame-property.html": "a form on it has unsaved edits",
     "document.pdf": "it shows a document, not a web page",
 }
 # The known gaps: tabs that ought to stay awake and are put to sleep, each
 # with what the page script misses, judged as asleep so that the run says so
 # in every report and fails the day the gap is closed (then the tab moves to
-# AWAKE, and the documents change). A listener in a same-origin frame:
-# `getEventListeners`, called from the top document, reports none of the
-# frame's listeners (seen on 2026-12-04, CEF 156), though the walk reaches the
-# frame (unload-frame-property.html stays awake by its frame's property).
-GAPS = {
-    "unload-frame.html": "a beforeunload listener in a same-origin frame is not seen",
-}
-# The pages whose only signal is a `beforeunload` handler, in strip order.
+# AWAKE, and the documents change). None now: a listener in a same-origin
+# frame was one until 2026-12-08, when the page script began to ask each
+# window with a `beforeunload` of its own making, not to look for handlers.
+GAPS = {}
+# The pages whose only signal is a `beforeunload` handler, in strip order;
+# QUIET_UNLOAD are those whose handlers do not object, which must sleep.
 UNLOAD = ["unload-listener.html", "unload-property.html", "unload-attribute.html",
-          "unload-frame.html", "unload-frame-property.html"]
+          "unload-frame.html", "unload-frame-property.html", "unload-quiet.html"]
+QUIET_UNLOAD = ["unload-quiet.html"]
 
 MODES = ["live", "released", "minimised", "sleep"]
 
@@ -921,12 +922,13 @@ def sleep_self_test():
             "unload-frame-property.html", AWAKE_SENTENCE + "the page did not answer"),
         "sleep: unload-property.html stays awake (a form on it has unsaved edits)": changed(
             "unload-property.html", drop=True),
-        # A known gap closed (the frame's listener seen, the tab awake), or a
-        # gap's page with no answer: the gap's check fails, so that the run
-        # says the documents are out of date.
-        "sleep: unload-frame.html was put to sleep, a known gap (%s)" % GAPS[
-            "unload-frame.html"]: changed(
-                "unload-frame.html", AWAKE_SENTENCE + "a form on it has unsaved edits"),
+        # The frame's listener, once a known gap: put to sleep, it is caught.
+        "sleep: unload-frame.html was not put to sleep": changed(
+            "unload-frame.html", ASLEEP_SENTENCE),
+        # A page script that takes a handler's presence for unsaved work
+        # keeps the quiet page awake, and is caught.
+        "sleep: unload-quiet.html was put to sleep": changed(
+            "unload-quiet.html", AWAKE_SENTENCE + "a form on it has unsaved edits"),
         "sleep: the tab on show was never asked about": changed(
             extra="0021000 log INFO osmena_shell::app tab %d (http://127.0.0.1:9/%s) "
                   "was put to sleep\n" % (len(SLEEP_TABS), SHOWN)),
@@ -937,12 +939,13 @@ def sleep_self_test():
     for name, text in failing.items():
         hooked = name != "sleep: the test hook was announced"
         assert sleep_ok(text, hooked=hooked)[name] is False, name
-    # A whole log from a page script blind to `beforeunload`: the four awake
-    # pages that have only a handler are put to sleep, and exactly their eight
-    # checks fail (the gap sleeps either way); the renderers then fall by four
-    # more than the tabs meant to sleep.
+    # A whole log from a page script blind to `beforeunload`: the five awake
+    # pages that have only a handler are put to sleep, and exactly their ten
+    # checks fail (the quiet page sleeps either way); the renderers then fall
+    # by five more than the tabs meant to sleep.
     awake_unload = [name for name in UNLOAD if name in AWAKE]
-    assert len(awake_unload) == 4 and set(UNLOAD) - set(awake_unload) == set(GAPS), UNLOAD
+    assert len(awake_unload) == 5 and set(UNLOAD) - set(awake_unload) == set(QUIET_UNLOAD), UNLOAD
+    assert set(QUIET_UNLOAD) <= set(SLEEPERS), QUIET_UNLOAD
     blind_sentences = good_sleep_sentences()
     blind_sentences.update({name: ASLEEP_SENTENCE for name in awake_unload})
     blind = sleep_ok(sleep_sample(blind_sentences))

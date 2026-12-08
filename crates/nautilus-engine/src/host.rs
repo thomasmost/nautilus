@@ -1142,17 +1142,17 @@ impl TabHostApi for TabHost {
             return refuse(SleepRefusal::Busy);
         };
         // Nothing the engine knows keeps it awake: ask the page about
-        // sound, edited fields and a `beforeunload` handler. The answer
-        // comes to the observer, is settled in the engine's turn (where a
-        // yes is checked against a fresh reading), and is NoAnswer after
-        // two seconds. A question still pending for the tab is dropped
-        // (`DelegateState::begin_sleep_ask`).
+        // sound, edited fields and whether it objects to a `beforeunload`.
+        // The answer comes to the observer, is settled in the engine's
+        // turn (where a yes is checked against a fresh reading), and is
+        // NoAnswer after two seconds. A question still pending for the tab
+        // is dropped (`DelegateState::begin_sleep_ask`).
         let id = self.extensions.devtools_id();
         let mut observer = crate::delegate::SleepObserver::new(Rc::downgrade(&self.delegate));
         let registration = host.add_dev_tools_message_observer(Some(&mut observer));
         self.delegate
             .begin_sleep_ask(id, tab, Instant::now(), registration);
-        match crate::devtools::evaluate_with_command_line_api(&host, id, crate::sleep::SCRIPT) {
+        match crate::devtools::evaluate(&host, id, crate::sleep::SCRIPT) {
             Some(sent) if sent == id => {}
             // The id comes from a counter that never hands out a number
             // CEF gives its own messages (`Hub::next_devtools_id` with a

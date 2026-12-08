@@ -440,13 +440,14 @@ with CEF 156 (2026-12-04) in `ci/memory/run.sh sleep`:
 `unload-frame.html` (a listener in its frame) was put to sleep, and
 `unload-frame-property.html` (the property in its frame) stayed awake.
 The cause was not read from Chromium's source, and no upstream issue was
-looked for. **Blocks:** seeing a `beforeunload` listener inside a frame
-when the engine asks whether a tab may sleep (`sleep_check.js`): such a
-tab is put to sleep. **Workaround:** none; `GAPS` in `ci/memory/run.py`
-holds the page as a known gap, judged as asleep. Evaluating the check in
-each frame's own execution context was not tried. Re-check on a CEF bump
-with `ci/memory/run.sh sleep`: the gap's check fails the day the
-listener is seen.
+looked for. **Blocks:** nothing since 2026-12-08. It blocked seeing a
+`beforeunload` listener inside a frame when the engine asks whether a
+tab may sleep (`sleep_check.js`). **Workaround:** the check no longer
+looks for handlers and no longer uses the Command Line API: it
+dispatches a `beforeunload` event of its own making on each window it
+can reach and reads whether a handler objected, which a frame's listener
+answers like any other (`unload-frame.html` in `ci/memory/run.sh sleep`
+stays awake). Kept for whoever reaches for `getEventListeners` again.
 
 ## egui and winit
 

@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>memory run: beforeunload handlers that do not object</title>
+<!--
+  Stands for a page that keeps `beforeunload` handlers with nothing unsaved,
+  as many sites do on every page (to flush analytics, or to warn only once
+  something is typed): a listener on the window that cancels nothing, and an
+  `onbeforeunload` property that returns nothing. No field edited, no
+  keyboard, no media. It must SLEEP: asked, the page does not object. Each
+  handler logs that it was asked, so the run's notes show the question came.
+-->
+<p>A page with beforeunload handlers that do not object.</p>
+<script>
+  window.addEventListener('beforeunload', () => {
+    console.log('memory run page: unload-quiet.html: its listener was asked and did not object');
+  });
+  window.onbeforeunload = function () {
+    console.log('memory run page: unload-quiet.html: its property was asked and did not object');
+  };
+  console.log('memory run page: unload-quiet.html at load: a beforeunload '
+    + 'listener added, onbeforeunload ' + typeof window.onbeforeunload);
+</script>

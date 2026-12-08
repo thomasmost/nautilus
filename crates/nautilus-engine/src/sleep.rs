@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use osmena_core::{SleepRefusal, SleepVerdict};
 
-/// The script evaluated in the page: `{ audio, edits, document }`, with
-/// the DevTools console's Command Line API in scope
-/// (`devtools::evaluate_with_command_line_api`). A `beforeunload` handler
-/// is reported as an edit.
+/// The script evaluated in the page: `{ audio, edits, document, sign }`.
+/// A page that objects to a `beforeunload` the script dispatches is
+/// reported as an edit; `sign` names which sign made an edit
+/// (`edit_sign`).
 pub(crate) const SCRIPT: &str = include_str!("sleep_check.js");
 
 /// How long the page has to answer.
@@ -107,6 +107,26 @@ pub(crate) fn page_verdict(success: bool, result: &[u8]) -> SleepVerdict {
         (Some(false), Some(false), Some(true)) => refused(SleepRefusal::FormEdits),
         (Some(false), Some(false), Some(false)) => SleepVerdict::May,
         _ => refused(SleepRefusal::NoAnswer),
+    }
+}
+
+/// Which sign of unsaved edits the page script named, for the log: one of
+/// the script's own words (`typing`, a field with the keyboard holding
+/// text; `field`, a field changed; `unload`, the page objected to a
+/// `beforeunload`), and never text of the page's: anything else is
+/// `unknown`.
+pub(crate) fn edit_sign(result: &[u8]) -> &'static str {
+    let parsed: serde_json::Value = serde_json::from_slice(result).unwrap_or_default();
+    let sign = parsed
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .and_then(|v| v.get("sign"))
+        .and_then(|s| s.as_str());
+    match sign {
+        Some("typing") => "typing",
+        Some("field") => "field",
+        Some("unload") => "unload",
+        _ => "unknown",
     }
 }
 
@@ -411,6 +431,30 @@ mod tests {
         assert_eq!(
             page_verdict(true, threw_after_answering),
             SleepVerdict::Refused(SleepRefusal::NoAnswer)
+        );
+    }
+
+    #[test]
+    fn the_sign_of_an_edit_is_one_of_the_scripts_words_and_never_the_pages() {
+        let signed = |sign: &str| {
+            answer(&format!(
+                r#"{{"audio":false,"edits":true,"document":false,"sign":{sign}}}"#
+            ))
+        };
+        assert_eq!(edit_sign(&signed(r#""typing""#)), "typing");
+        assert_eq!(edit_sign(&signed(r#""field""#)), "field");
+        assert_eq!(edit_sign(&signed(r#""unload""#)), "unload");
+        assert_eq!(edit_sign(&signed(r#""a page's own text""#)), "unknown");
+        assert_eq!(edit_sign(&signed("7")), "unknown");
+        assert_eq!(
+            edit_sign(&answer(r#"{"audio":false,"edits":true,"document":false}"#)),
+            "unknown"
+        );
+        assert_eq!(edit_sign(b"not json"), "unknown");
+        // The sign changes no verdict: the three booleans decide.
+        assert_eq!(
+            page_verdict(true, &signed(r#""unload""#)),
+            SleepVerdict::Refused(SleepRefusal::FormEdits)
         );
     }
 

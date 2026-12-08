@@ -5,9 +5,9 @@
   Stands for a page that guards unsaved work the way most do today, with a
   `beforeunload` listener added to the window and nothing else: no field
   edited, no keyboard, no media, and its `onbeforeunload` property left null.
-  It must STAY AWAKE: "a form on it has unsaved edits". Only the DevTools
-  Command Line API's `getEventListeners` can see such a listener, so this page
-  is what shows that the sleep question has it in scope.
+  It must STAY AWAKE: "a form on it has unsaved edits". Nothing of the page
+  shows such a listener, so the sleep question dispatches a `beforeunload`
+  and this listener objects by cancelling it.
 -->
 <p>A page with a beforeunload listener.</p>
 <script>

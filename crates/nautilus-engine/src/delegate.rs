@@ -413,6 +413,13 @@ impl DelegateState {
                 continue;
             };
             let verdict = crate::sleep::page_verdict(success, &result);
+            if verdict == SleepVerdict::Refused(SleepRefusal::FormEdits) {
+                log::debug!(
+                    "tab {}: the page's sign of unsaved edits: {}",
+                    ask.tab.0,
+                    crate::sleep::edit_sign(&result)
+                );
+            }
             if verdict != SleepVerdict::May {
                 self.end_sleep_ask(ask, verdict);
                 continue;
