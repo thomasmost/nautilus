@@ -72,6 +72,10 @@ pub fn bundle_mac(root: &Path, version: &str, features: Option<&str>) -> Result<
     if !cfg!(target_os = "macos") {
         return Err("the macOS bundle is built on macOS (the binaries and the CEF framework are macOS builds)".to_string());
     }
+    let build_version = bundle_build(
+        version,
+        std::env::var("OSMENA_BUILD_NUMBER").ok().as_deref(),
+    );
     let mut build = vec!["build", "--release", "-p", "nautilus"];
     if let Some(features) = features {
         build.extend(["--features", features]);
@@ -120,7 +124,14 @@ pub fn bundle_mac(root: &Path, version: &str, features: Option<&str>) -> Result<
     };
     write(
         &contents.join("Info.plist"),
-        &info_plist(PRODUCT, IDENTIFIER, version, icon_file.as_deref(), false),
+        &info_plist(
+            PRODUCT,
+            IDENTIFIER,
+            version,
+            &build_version,
+            icon_file.as_deref(),
+            false,
+        ),
     )?;
 
     // The framework.
@@ -148,7 +159,7 @@ pub fn bundle_mac(root: &Path, version: &str, features: Option<&str>) -> Result<
         };
         write(
             &helper_contents.join("Info.plist"),
-            &info_plist(&name, &identifier, version, None, true),
+            &info_plist(&name, &identifier, version, &build_version, None, true),
         )?;
     }
 
@@ -209,10 +220,23 @@ fn cef_version(root: &Path) -> Option<String> {
     None
 }
 
+/// The bundle's build version (`CFBundleVersion`), which macOS shows in
+/// brackets after the version in the About panel: the build number CI
+/// packages with (`OSMENA_BUILD_NUMBER`, the number `Brand::build` and the
+/// release tag carry), or the package version for a local build, which has
+/// none.
+fn bundle_build(version: &str, build_number: Option<&str>) -> String {
+    match build_number.map(str::trim) {
+        Some(number) if number.parse::<u64>().is_ok() => number.to_string(),
+        _ => version.to_string(),
+    }
+}
+
 fn info_plist(
     name: &str,
     identifier: &str,
     version: &str,
+    build: &str,
     icon: Option<&str>,
     helper: bool,
 ) -> String {
@@ -226,7 +250,7 @@ fn info_plist(
         ("CFBundlePackageType", "APPL".to_string()),
         ("CFBundleShortVersionString", version.to_string()),
         ("CFBundleSignature", "????".to_string()),
-        ("CFBundleVersion", version.to_string()),
+        ("CFBundleVersion", build.to_string()),
         ("LSMinimumSystemVersion", MINIMUM_SYSTEM.to_string()),
         ("NSPrincipalClass", "NSApplication".to_string()),
     ];
@@ -382,14 +406,26 @@ mod tests {
     }
 
     #[test]
+    fn the_bundles_build_is_the_build_number_or_the_version_without_one() {
+        assert_eq!(bundle_build("0.1.0", Some("112")), "112");
+        assert_eq!(bundle_build("0.1.0", Some(" 112\n")), "112");
+        assert_eq!(bundle_build("0.1.0", None), "0.1.0");
+        assert_eq!(bundle_build("0.1.0", Some("")), "0.1.0");
+        assert_eq!(bundle_build("0.1.0", Some("a build")), "0.1.0");
+    }
+
+    #[test]
     fn the_property_list_names_the_executable_and_marks_helpers() {
         let main = info_plist(
             "Nautilus",
             "org.nautilus.software",
             "0.1.0",
+            "112",
             Some("Nautilus.icns"),
             false,
         );
+        assert!(main.contains("<key>CFBundleShortVersionString</key>\n\t<string>0.1.0</string>"));
+        assert!(main.contains("<key>CFBundleVersion</key>\n\t<string>112</string>"));
         assert!(main.contains("<key>CFBundleExecutable</key>\n\t<string>Nautilus</string>"));
         assert!(main.contains("<key>CFBundleIconFile</key>\n\t<string>Nautilus.icns</string>"));
         assert!(!main.contains("LSUIElement"));
@@ -401,6 +437,7 @@ mod tests {
         let helper = info_plist(
             "Nautilus Helper (GPU)",
             "org.nautilus.software.helper.gpu",
+            "0.1.0",
             "0.1.0",
             None,
             true,
