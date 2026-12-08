@@ -1145,6 +1145,21 @@ A task is complete only when:
   when a bug or feature turns out to be upstream; re-check every `C` entry
   on a CEF bump.
 
+## Status and handoff (2026-12-08, the Memory saved chip)
+
+The owner's report, on build 113: slept tabs reload when clicked, but no chip
+is seen. A scripted wake (`ci/side-panel/run.sh serve` with `LOAD=0`,
+`OSMENA_TEST_TAB_SLEEP_SECS=6` and `OSMENA_TEST_FAULT=next@16` on two tabs,
+the window captured) showed the chip drawn, small and grey; the owner's run
+log showed the wakes as designed. The change is osmena's (`e8891eb`, its
+handoff of this date): the chip in the profile's accent. Here the pins move
+from `d8530b3` to `2106e9b`, `Cargo.toml`'s four `rev`s and `Cargo.lock`'s
+five `source` lines, by hand; osmena's manifests did not change between them.
+Verified: fmt, clippy with and without `--all-features`, and
+`cargo test --workspace` both ways, against the local checkout at `2106e9b`.
+Not verified: the new chip in a real window (osmena's sheet only); no scripted
+run was made again, the change being a colour in the chrome.
+
 ## Status and handoff (2026-12-08, the sleep question asks the page)
 
 The owner's report: tabs do not appear to go to sleep in build 112. And a

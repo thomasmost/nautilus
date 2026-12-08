@@ -171,6 +171,11 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- The "Memory saved" chip of a tab that slept and was woken is drawn
+  in the profile's colour, with an edge, so it is seen: it was a small
+  grey label beside the bookmark star and was missed (osmena
+  `2106e9b`).
+
 - An extension's `chrome.tabs.discard` now puts the tab to sleep, where
   it did nothing before. The tab is held to the rules of Tab sleeping: a
   tab on show, and one that the reasons given there keep awake, stays
