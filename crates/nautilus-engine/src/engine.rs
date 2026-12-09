@@ -1149,10 +1149,22 @@ impl PumpScheduler {
 /// Nautilus does not have. On, the browser asks
 /// `www.google.com/async/folae` at every start whether the profile is
 /// eligible, with the profile's Google cookies.
+///
+/// `WebPayments` is the Payment Request API, and it follows no Thorium
+/// patch. Chromium shows its payment sheet only over the Chrome window
+/// that holds the tab, and a windowless browser has none: `show()`
+/// rejects at once with "Cannot show PaymentRequest UI in a preview page
+/// or a background tab", while `canMakePayment()` still says yes. Google
+/// Pay's script takes that path on a Chrome user agent and reports the
+/// rejection to the merchant as the user cancelling, so its button did
+/// nothing. With the API off, `window.PaymentRequest` is undefined and
+/// the script opens its own popup at `pay.google.com`, which is a tab
+/// with its opener (C24 in `docs/upstream-issues.md`).
 const DISABLED_FEATURES: &[&str] = &[
     "PrivacySandboxAdsAPIsM1Override",
     "AllowURNsInIframes",
     "AimEnabled",
+    "WebPayments",
 ];
 
 /// Blink features turned off: the page's own permission controls, the
@@ -1588,6 +1600,22 @@ mod tests {
             merged_list("SomethingElse", DISABLED_BLINK_FEATURES),
             "SomethingElse,UserMediaElement,GeolocationElement"
         );
+    }
+
+    /// Chromium's payment sheet cannot show in a windowless browser, so
+    /// the Payment Request API is off and Google Pay's script takes its
+    /// popup instead (C24). Pins that the browser process adds the name
+    /// to `disable-features`, beside the features that were there.
+    #[test]
+    fn web_payments_are_turned_off_beside_what_the_switch_holds() {
+        let switches = browser_list_switches();
+        let features = switches
+            .iter()
+            .find(|(name, _)| *name == "disable-features")
+            .expect("the browser process adds to disable-features");
+        assert!(features.1.contains(&"WebPayments"));
+        assert!(merged_list("SomethingElse", features.1).starts_with("SomethingElse,"));
+        assert!(merged_list("SomethingElse", features.1).ends_with(",WebPayments"));
     }
 
     #[test]

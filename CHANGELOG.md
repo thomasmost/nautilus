@@ -340,6 +340,13 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
+- Google Pay buttons did nothing when clicked. Chromium's payment sheet
+  cannot appear in Nautilus's tabs, and Google Pay's script used it and
+  was told the payment was cancelled. The Payment Request API is now
+  switched off, so Google Pay opens its own window at `pay.google.com`
+  instead, shown as a new tab. Sites that use the Payment Request API
+  directly now see it as missing, not as present and always cancelled
+  (C24 in `docs/upstream-issues.md`).
 - Tabs of sites that keep a "leave this page?" handler on every page
   (Gmail and GitHub among them) never went to sleep: build 112 took the
   handler's presence for unsaved work. The page is now asked, with a

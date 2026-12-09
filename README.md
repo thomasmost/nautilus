@@ -1434,6 +1434,11 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   switched off; a site gets the microphone and the camera through
   `getUserMedia` only (C21 in `docs/upstream-issues.md`).
 
+- The Payment Request API is switched off: Chromium's payment sheet
+  cannot be shown in a windowless tab. Google Pay opens its own window
+  as a tab instead, and other pages see no `PaymentRequest` (C24 in
+  `docs/upstream-issues.md`).
+
 - With four windows open a `<select>`'s list does not appear (three
   are fine); C15 in `docs/upstream-issues.md` has what is known.
 

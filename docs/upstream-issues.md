@@ -449,6 +449,36 @@ can reach and reads whether a handler objected, which a frame's listener
 answers like any other (`unload-frame.html` in `ci/memory/run.sh sleep`
 stays awake). Kept for whoever reaches for `getEventListeners` again.
 
+### C24: the Payment Request sheet needs a Chrome window, which a windowless browser lacks
+
+Chromium shows the Payment Request sheet only over the Chrome window that
+holds the tab and only while that window is active. A windowless browser
+is held by no Chrome window, so `PaymentRequest.show()` rejects at once
+(within 10 ms, with a user gesture) with `AbortError`, "Cannot show
+PaymentRequest UI in a preview page or a background tab". Before that,
+`canMakePayment()` answers true for `https://google.com/pay`. Google Pay's
+`pay.js` sees a Chrome user agent and `window.PaymentRequest`, takes that
+path, and hands the rejection to the merchant as `CANCELED`, which is what
+the user closing the sheet looks like, so the merchant's button did nothing.
+Seen with CEF 156 on 2026-12-09 on a local page served from `localhost`.
+The page loaded `pay.js` in its TEST environment and was driven through
+the test control's `devtools` command (`Target.attachToTarget`, then
+`Runtime.evaluate` with `userGesture`). The raw `show()` and
+`loadPaymentData` both rejected that way. No upstream issue was looked for.
+
+**Blocks:** the Payment Request API (`PaymentRequest`, and with it Secure
+Payment Confirmation and payment handlers), which pages see as missing.
+**Workaround:** `disable-features=WebPayments` (`DISABLED_FEATURES` in
+`engine.rs`). With it, `window.PaymentRequest` is undefined, and `pay.js`
+calls `window.open` on `pay.google.com/gp/p/ui/pay`. That opens as a tab
+with its opener, and the run went on to Google's sign-in page there. A
+payment was not completed: a scripted profile cannot sign in to Google.
+
+To re-check on a CEF bump: run the same page with
+`NAUTILUS_CHROMIUM_SWITCHES=enable-features=WebPayments` (an explicit
+enable outranks the disable). The bump has fixed this if `show()` opens a
+sheet rather than rejecting.
+
 ## egui and winit
 
 ### E1: IME is enabled only for egui's own text fields
