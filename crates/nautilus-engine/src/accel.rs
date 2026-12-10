@@ -29,6 +29,8 @@ pub(crate) use other::{AccelFrame, GlTarget};
 /// The image of what a page drags: premultiplied BGRA, `width` by
 /// `height`, to be drawn with its top left at `at` in the view's pixels.
 /// `serial` changes when the pixels do.
+// Read only where the views' pixels are kept on the GPU.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DragImage<'a> {
     pub bgra: &'a [u8],
