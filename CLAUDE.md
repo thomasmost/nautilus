@@ -1257,6 +1257,22 @@ per point): `cargo fmt --all --check`; `cargo clippy --workspace
   never been compiled.
 - Memory: at this window size no saving shows (the README's record).
 
+**The memory path's composition** (the review's sixth finding, the
+commit after): `Frame::pixels` takes `&mut self` and keeps the composed
+pixels (`Frame::composed`, `Behind`) while a popup widget or a drag
+image is shown, where it cloned the view on every `paint_page`. A view
+paint of rectangles, a popup repainted at its size and a drag image's
+move go through `Frame::change_rects`, which names the rectangles to
+the shell and to the next composition; everything else is
+`change_all`. A blended drag image is always drawn over the view's own
+pixels, so its place is put back first. Test:
+`frame::tests::kept_pixels_are_what_composing_afresh_gives_after_every_change`
+(it failed with the drag's place not put back). Gate: clippy both ways,
+nautilus-engine 514 passed (528 with `--all-features`), xtask 4. Seen:
+a `<select>`'s list drawn in its place with `NAUTILUS_PAINT=memory`, on
+a display at two pixels per point. Not seen: a drag image on either
+path; Windows. Not measured.
+
 **Known and left**: the window keeps no texture for a view, so osmena's
 texture release has nothing to do on macOS; `ci/memory/run.sh` fails its
 release check when the launched window comes up behind another

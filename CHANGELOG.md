@@ -171,6 +171,14 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- Where a page is painted through memory (Windows, or
+  `NAUTILUS_PAINT=memory`), a page with a `<select>`'s list open or
+  dragging one of its elements no longer copies its whole view every
+  time the window draws. The composed pixels are kept, handed out as
+  they are when nothing was painted, and put right only where something
+  changed: the rectangles a paint named, the place a drag image left.
+  The window is told those rectangles too, where it was told "all of
+  it" for every move of a drag image, so it uploads only them.
 - On macOS a page's frames no longer pass through system memory. Each
   tab's browser is made with shared textures: Chromium's GPU process
   hands the frame as an `IOSurface`, which is copied on the GPU into a

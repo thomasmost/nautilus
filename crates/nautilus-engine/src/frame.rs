@@ -10,13 +10,17 @@
 //! of it (what the system would carry in a native drag) is composed
 //! under the pointer as well, blended, since it is translucent.
 //!
+//! The composed pixels are kept between hand-outs (`composed`): a window
+//! that draws again with nothing painted gets them as they are, and a
+//! change puts back only what it touched (the rectangles a view paint
+//! named, the place a drag image left) before the popup and the drag
+//! image are drawn over again. Nothing is kept while neither is shown.
+//!
 //! CEF names the rectangles a view paint changed. When every change
 //! since the pixels were last handed out was a view paint of the same
 //! size, the frame copies only those rectangles in and reports them, so
 //! the shell uploads only those; anything else (a size change, the
 //! popup) makes the whole frame dirty.
-
-use std::borrow::Cow;
 
 use osmena_engine::PixelRect;
 
@@ -43,18 +47,50 @@ impl Image {
     /// Copy `rects` of `bgra`, an image of this one's size, over the
     /// same places here; the rest stays. Rectangles are clipped.
     fn copy_rects(&mut self, bgra: &[u8], rects: &[PixelRect]) {
-        let row_bytes = self.width as usize * 4;
-        for rect in rects {
-            let Some(rect) = clip(*rect, self.width, self.height) else {
-                continue;
-            };
-            let bytes = rect.width as usize * 4;
-            for row in rect.y..rect.y + rect.height {
-                let start = row as usize * row_bytes + rect.x as usize * 4;
-                self.bgra[start..start + bytes].copy_from_slice(&bgra[start..start + bytes]);
-            }
+        copy_rects(&mut self.bgra, bgra, self.width, self.height, rects);
+    }
+
+    /// The part of a `width` by `height` view this image covers with its
+    /// top left at (`x`, `y`); `None` when it is wholly outside.
+    fn placed(&self, (x, y): (i32, i32), width: u32, height: u32) -> Option<PixelRect> {
+        let (left, top) = (i64::from(x).max(0), i64::from(y).max(0));
+        let right = (i64::from(x) + i64::from(self.width)).min(i64::from(width));
+        let bottom = (i64::from(y) + i64::from(self.height)).min(i64::from(height));
+        (left < right && top < bottom).then(|| PixelRect {
+            x: left as u32,
+            y: top as u32,
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+        })
+    }
+}
+
+/// Copy `rects` of `from` over the same places of `to`, two BGRA images
+/// of `width` by `height`; the rest stays. Rectangles are clipped.
+fn copy_rects(to: &mut [u8], from: &[u8], width: u32, height: u32, rects: &[PixelRect]) {
+    let row_bytes = width as usize * 4;
+    for rect in rects {
+        let Some(rect) = clip(*rect, width, height) else {
+            continue;
+        };
+        let bytes = rect.width as usize * 4;
+        for row in rect.y..rect.y + rect.height {
+            let start = row as usize * row_bytes + rect.x as usize * 4;
+            to[start..start + bytes].copy_from_slice(&from[start..start + bytes]);
         }
     }
+}
+
+/// How much of the composed pixels no longer shows the view under the
+/// popup and the drag image.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Behind {
+    /// Everything: they are composed from the whole view.
+    #[default]
+    All,
+    /// These parts, which are put back from the view; none of them when
+    /// the list is empty.
+    Rects(Vec<PixelRect>),
 }
 
 /// `rect` clipped to `width` by `height`; `None` if nothing is left.
@@ -90,8 +126,14 @@ pub struct Frame {
     /// `partial` says they are the whole story.
     dirty_rects: Vec<PixelRect>,
     /// False once something changed since the last `take_dirty` that
-    /// `dirty_rects` cannot name: a paint of another size, the popup.
+    /// `dirty_rects` cannot name: a paint of another size, a popup
+    /// shown, hidden or moved.
     partial: bool,
+    /// The view with the popup and the drag image over it, as last
+    /// handed out; empty while neither is shown.
+    composed: Vec<u8>,
+    /// What of `composed` is behind the view.
+    behind: Behind,
 }
 
 impl Frame {
@@ -158,37 +200,67 @@ impl Frame {
         self.begin_change();
         self.partial = false;
         self.dirty_rects.clear();
+        self.behind = Behind::All;
+    }
+
+    /// `rects` changed and nothing else; they are what the composed
+    /// pixels have to take from the view again.
+    fn change_rects(&mut self, rects: &[PixelRect]) {
+        self.begin_change();
+        if self.partial {
+            self.dirty_rects.extend_from_slice(rects);
+            if self.dirty_rects.len() > MAX_DIRTY_RECTS {
+                self.change_all();
+            }
+        }
+        if let Behind::Rects(behind) = &mut self.behind {
+            behind.extend_from_slice(rects);
+            if behind.len() > MAX_DIRTY_RECTS {
+                self.behind = Behind::All;
+            }
+        }
     }
 
     /// The view with the popup and the drag image composed over it,
-    /// BGRA, row-major, tightly packed (`size()` pixels).
-    pub fn pixels(&self) -> Cow<'_, [u8]> {
-        let popup = (self.popup_shown && !self.popup.bgra.is_empty()).then_some((
-            &self.popup,
-            self.popup_rect,
-            false,
-        ));
-        let drag = (self.drag_shown && !self.drag.bgra.is_empty()).then_some((
-            &self.drag,
-            self.drag_rect,
-            true,
-        ));
-        if self.view.bgra.is_empty() || (popup.is_none() && drag.is_none()) {
-            return Cow::Borrowed(&self.view.bgra);
+    /// BGRA, row-major, tightly packed (`size()` pixels). Composed only
+    /// when something changed since the last call, and then only where
+    /// it changed.
+    pub fn pixels(&mut self) -> &[u8] {
+        let popup_shown = self.popup_shown && !self.popup.bgra.is_empty();
+        let drag_shown = self.drag_shown && !self.drag.bgra.is_empty();
+        if self.view.bgra.is_empty() || !(popup_shown || drag_shown) {
+            self.composed = Vec::new();
+            self.behind = Behind::All;
+            return &self.view.bgra;
         }
-        let mut out = self.view.bgra.clone();
-        for (image, (x, y), blend) in [popup, drag].into_iter().flatten() {
-            compose(
-                &mut out,
-                self.view.width,
-                self.view.height,
-                image,
-                x,
-                y,
-                blend,
-            );
+        let (width, height) = (self.view.width, self.view.height);
+        match &mut self.behind {
+            Behind::Rects(rects) if self.composed.len() == self.view.bgra.len() => {
+                if rects.is_empty() {
+                    return &self.composed;
+                }
+                // A blended image is drawn over the view's own pixels,
+                // never over itself.
+                if drag_shown && let Some(under) = self.drag.placed(self.drag_rect, width, height) {
+                    rects.push(under);
+                }
+                copy_rects(&mut self.composed, &self.view.bgra, width, height, rects);
+            }
+            _ => {
+                self.composed.clear();
+                self.composed.extend_from_slice(&self.view.bgra);
+            }
         }
-        Cow::Owned(out)
+        if popup_shown {
+            let (x, y) = self.popup_rect;
+            compose(&mut self.composed, width, height, &self.popup, x, y, false);
+        }
+        if drag_shown {
+            let (x, y) = self.drag_rect;
+            compose(&mut self.composed, width, height, &self.drag, x, y, true);
+        }
+        self.behind = Behind::Rects(Vec::new());
+        &self.composed
     }
 
     /// The view was painted: all of `bgra`, or, at an unchanged size,
@@ -197,23 +269,27 @@ impl Frame {
         let same_size = (width, height) == (self.view.width, self.view.height)
             && self.view.bgra.len() == bgra.len();
         if same_size && !rects.is_empty() {
-            self.begin_change();
             self.view.copy_rects(bgra, rects);
-            if self.partial {
-                self.dirty_rects.extend_from_slice(rects);
-                if self.dirty_rects.len() > MAX_DIRTY_RECTS {
-                    self.change_all();
-                }
-            }
+            self.change_rects(rects);
         } else {
             self.change_all();
             self.view.set(width, height, bgra);
         }
     }
 
+    /// The popup widget was painted. One of the size it had, where it
+    /// is shown, changes only the place it covers.
     pub(crate) fn paint_popup(&mut self, width: u32, height: u32, bgra: &[u8]) {
-        self.change_all();
+        let same_size = (width, height) == (self.popup.width, self.popup.height)
+            && self.popup.bgra.len() == bgra.len();
         self.popup.set(width, height, bgra);
+        let covered = self
+            .popup
+            .placed(self.popup_rect, self.view.width, self.view.height);
+        match covered {
+            Some(covered) if same_size && self.popup_shown => self.change_rects(&[covered]),
+            _ => self.change_all(),
+        }
     }
 
     pub(crate) fn set_popup_rect(&mut self, x: i32, y: i32) {
@@ -240,10 +316,24 @@ impl Frame {
 
     /// The drag image moved (with the pointer).
     pub(crate) fn set_drag_rect(&mut self, x: i32, y: i32) {
-        if self.drag_shown && self.drag_rect != (x, y) {
-            self.change_all();
-        }
+        let from = self.drag_rect;
         self.drag_rect = (x, y);
+        if !self.drag_shown || from == (x, y) {
+            return;
+        }
+        // Where the image was, and where it is now.
+        let (width, height) = (self.view.width, self.view.height);
+        let places: Vec<PixelRect> = [from, (x, y)]
+            .into_iter()
+            .filter_map(|at| self.drag.placed(at, width, height))
+            .collect();
+        if places.is_empty() {
+            // Off the view before and after: nothing to see, but said,
+            // as a move always was.
+            self.change_all();
+        } else {
+            self.change_rects(&places);
+        }
     }
 
     /// The drag ended: the image goes.
@@ -291,11 +381,12 @@ fn compose(out: &mut [u8], width: u32, height: u32, image: &Image, x: i32, y: i3
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, PixelRect};
+    use super::{Behind, Frame, PixelRect};
 
-    fn pixel(frame: &Frame, x: usize, y: usize) -> [u8; 4] {
+    fn pixel(frame: &mut Frame, x: usize, y: usize) -> [u8; 4] {
+        let width = frame.size().0 as usize;
         let pixels = frame.pixels();
-        let i = (y * frame.size().0 as usize + x) * 4;
+        let i = (y * width + x) * 4;
         pixels[i..i + 4].try_into().unwrap()
     }
 
@@ -308,6 +399,98 @@ mod tests {
         }
     }
 
+    /// What `pixels` gives against the same frame composed from nothing.
+    fn assert_as_composed_afresh(frame: &mut Frame) {
+        let mut afresh = frame.clone();
+        afresh.behind = Behind::All;
+        afresh.composed = Vec::new();
+        let afresh = afresh.pixels().to_vec();
+        assert_eq!(frame.pixels(), afresh);
+    }
+
+    fn solid(width: u32, height: u32, pixel: [u8; 4]) -> Vec<u8> {
+        pixel.repeat((width * height) as usize)
+    }
+
+    #[test]
+    fn kept_pixels_are_what_composing_afresh_gives_after_every_change() {
+        let mut frame = Frame::default();
+        frame.paint_view(8, 8, &solid(8, 8, [10, 20, 30, 255]), &[]);
+        frame.set_popup_rect(5, 5);
+        frame.show_popup(true);
+        // A popup that hangs over the view's edge.
+        frame.paint_popup(4, 4, &solid(4, 4, [1, 2, 3, 255]));
+        assert_as_composed_afresh(&mut frame);
+        // Nothing changed: the same pixels, kept, not composed again.
+        assert_eq!(frame.behind, Behind::Rects(Vec::new()));
+        let kept = frame.pixels().as_ptr();
+        assert_eq!(frame.pixels().as_ptr(), kept);
+        // The view repaints a part that runs under the popup.
+        let rect = PixelRect {
+            x: 2,
+            y: 4,
+            width: 5,
+            height: 3,
+        };
+        frame.paint_view(8, 8, &solid(8, 8, [200, 100, 50, 255]), &[rect]);
+        assert_eq!(frame.behind, Behind::Rects(vec![rect]));
+        assert_as_composed_afresh(&mut frame);
+        assert_eq!(pixel(&mut frame, 2, 4), [200, 100, 50, 255]);
+        assert_eq!(pixel(&mut frame, 6, 6), [1, 2, 3, 255]);
+        assert_eq!(pixel(&mut frame, 0, 0), [10, 20, 30, 255]);
+        // The popup repaints at its size: only its place is told.
+        frame.take_dirty();
+        frame.paint_popup(4, 4, &solid(4, 4, [9, 9, 9, 255]));
+        assert_eq!(
+            frame.dirty_rects(),
+            [PixelRect {
+                x: 5,
+                y: 5,
+                width: 3,
+                height: 3
+            }]
+        );
+        assert_as_composed_afresh(&mut frame);
+        // A translucent drag image, moved twice, then off the view and
+        // back: it is never blended over itself and leaves no trail.
+        frame.set_drag_image(3, 3, &solid(3, 3, [40, 40, 40, 128]));
+        frame.set_drag_rect(1, 1);
+        assert_as_composed_afresh(&mut frame);
+        frame.take_dirty();
+        frame.set_drag_rect(4, 4);
+        assert_eq!(frame.dirty_rects().len(), 2);
+        assert_as_composed_afresh(&mut frame);
+        // A view paint elsewhere while the image stays where it is.
+        let corner = PixelRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        frame.paint_view(8, 8, &solid(8, 8, [0, 0, 0, 255]), &[corner]);
+        assert_as_composed_afresh(&mut frame);
+        frame.set_drag_rect(-2, 6);
+        assert_as_composed_afresh(&mut frame);
+        frame.set_drag_rect(100, 100);
+        assert_as_composed_afresh(&mut frame);
+        frame.set_drag_rect(100, 120);
+        assert_as_composed_afresh(&mut frame);
+        frame.set_drag_rect(0, 0);
+        assert_as_composed_afresh(&mut frame);
+        // The popup moves, the view changes size, the popup goes.
+        frame.set_popup_rect(0, 3);
+        assert_as_composed_afresh(&mut frame);
+        frame.paint_view(6, 9, &solid(6, 9, [7, 7, 7, 255]), &[]);
+        assert_as_composed_afresh(&mut frame);
+        frame.show_popup(false);
+        assert_as_composed_afresh(&mut frame);
+        // With neither shown the view's own pixels are handed out and
+        // nothing is kept beside them.
+        frame.hide_drag_image();
+        assert_eq!(frame.pixels(), solid(6, 9, [7, 7, 7, 255]));
+        assert!(frame.composed.is_empty());
+    }
+
     #[test]
     fn a_painted_view_is_dirty_once() {
         let mut frame = Frame::default();
@@ -316,7 +499,7 @@ mod tests {
         assert_eq!(frame.size(), (2, 1));
         assert!(frame.take_dirty());
         assert!(!frame.take_dirty());
-        assert_eq!(pixel(&frame, 1, 0), [5, 6, 7, 8]);
+        assert_eq!(pixel(&mut frame, 1, 0), [5, 6, 7, 8]);
         assert!(frame.dirty_rects().is_empty(), "a first paint is all of it");
     }
 
@@ -332,10 +515,10 @@ mod tests {
         // A buffer of nines, but only (1,1) and (2,0) are claimed.
         frame.paint_view(3, 3, &[9; 36], &[rect(1, 1, 1, 1)]);
         frame.paint_view(3, 3, &[9; 36], &[rect(2, 0, 1, 1)]);
-        assert_eq!(pixel(&frame, 1, 1), [9; 4]);
-        assert_eq!(pixel(&frame, 2, 0), [9; 4]);
+        assert_eq!(pixel(&mut frame, 1, 1), [9; 4]);
+        assert_eq!(pixel(&mut frame, 2, 0), [9; 4]);
         assert_eq!(
-            pixel(&frame, 0, 0),
+            pixel(&mut frame, 0, 0),
             [0; 4],
             "unclaimed pixels keep their value"
         );
@@ -350,7 +533,7 @@ mod tests {
         assert_eq!(frame.dirty_rects(), [rect(0, 0, 1, 1)]);
         // A rectangle off the edge is clipped, not a panic.
         frame.paint_view(3, 3, &[7; 36], &[rect(2, 2, 5, 5)]);
-        assert_eq!(pixel(&frame, 2, 2), [7; 4]);
+        assert_eq!(pixel(&mut frame, 2, 2), [7; 4]);
         assert!(frame.take_dirty());
 
         // A popup change: everything.
@@ -371,13 +554,13 @@ mod tests {
         frame.set_popup_rect(2, 2);
         frame.paint_popup(2, 2, &[9; 16]);
         // Hidden: the view alone.
-        assert_eq!(pixel(&frame, 2, 2), [0; 4]);
+        assert_eq!(pixel(&mut frame, 2, 2), [0; 4]);
         frame.show_popup(true);
-        assert_eq!(pixel(&frame, 2, 2), [9; 4]);
-        assert_eq!(pixel(&frame, 1, 1), [0; 4]);
+        assert_eq!(pixel(&mut frame, 2, 2), [9; 4]);
+        assert_eq!(pixel(&mut frame, 1, 1), [0; 4]);
         assert_eq!(frame.pixels().len(), 36);
         frame.show_popup(false);
-        assert_eq!(pixel(&frame, 2, 2), [0; 4]);
+        assert_eq!(pixel(&mut frame, 2, 2), [0; 4]);
     }
 
     /// The drag image is blended over the view (premultiplied, so a
@@ -394,19 +577,19 @@ mod tests {
         frame.set_drag_rect(1, 1);
         assert!(frame.take_dirty());
         assert!(frame.dirty_rects().is_empty());
-        assert_eq!(pixel(&frame, 1, 1), [199, 99, 99, 255]);
-        assert_eq!(pixel(&frame, 0, 0), [200, 200, 200, 255]);
+        assert_eq!(pixel(&mut frame, 1, 1), [199, 99, 99, 255]);
+        assert_eq!(pixel(&mut frame, 0, 0), [200, 200, 200, 255]);
         frame.set_drag_rect(2, 0);
         assert!(frame.take_dirty());
-        assert_eq!(pixel(&frame, 1, 1), [200, 200, 200, 255]);
-        assert_eq!(pixel(&frame, 2, 0), [199, 99, 99, 255]);
+        assert_eq!(pixel(&mut frame, 1, 1), [200, 200, 200, 255]);
+        assert_eq!(pixel(&mut frame, 2, 0), [199, 99, 99, 255]);
         // Off the edge: clipped.
         frame.set_drag_rect(-1, 5);
         assert_eq!(frame.pixels().len(), 36);
         frame.take_dirty();
         frame.hide_drag_image();
         assert!(frame.take_dirty());
-        assert_eq!(pixel(&frame, 2, 0), [200, 200, 200, 255]);
+        assert_eq!(pixel(&mut frame, 2, 0), [200, 200, 200, 255]);
         assert!(!frame.take_dirty());
     }
 
@@ -429,6 +612,6 @@ mod tests {
         frame.paint_view(2, 1, &[8, 7, 6, 5, 4, 3, 2, 1], &[rect(0, 0, 1, 1)]);
         assert!(frame.take_dirty());
         assert!(frame.dirty_rects().is_empty(), "all of it");
-        assert_eq!(pixel(&frame, 1, 0), [4, 3, 2, 1]);
+        assert_eq!(pixel(&mut frame, 1, 0), [4, 3, 2, 1]);
     }
 }
