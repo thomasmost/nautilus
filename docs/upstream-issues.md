@@ -34,9 +34,15 @@ and separate renderer processes still apply.
 
 The default off-screen path (`on_paint`) hands BGRA buffers that Nautilus
 uploads to GL textures every frame. CEF's `shared_texture_enabled` path
-(`on_accelerated_paint`) shares a D3D11/Metal texture instead; the `cef`
-crate exposes it behind the `accelerated_osr` feature with wgpu. **Blocks:**
-smooth video and scrolling at 4K. **Workaround:** the software path.
+(`on_accelerated_paint`) shares a D3D11 texture or, on macOS, an
+`IOSurface` instead; the `cef` crate's `accelerated_osr` feature wraps it
+for wgpu, but the callback and the surface are there without the feature.
+**macOS (2026-12-10):** taken. `accel.rs` binds the surface in the
+window's own GL context (`CGLTexImageIOSurface2D`) and copies it on the
+GPU inside the callback, since the surface goes back to Chromium's pool
+when the callback returns. **Windows:** still the software path; a D3D11
+texture needs an interop layer to reach a GL context. **Blocks:** smooth
+video and scrolling at 4K on Windows.
 
 ### C3: macOS needs an app bundle with helper apps
 

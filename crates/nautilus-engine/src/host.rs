@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use cef::{
     Browser, BrowserSettings, CefString, DragOperationsMask, Frame as CefFrame, ImplBrowser,
     ImplBrowserHost, ImplFrame, ImplMediaAccessCallback, ImplUnresponsiveProcessCallback, KeyEvent,
-    KeyEventType, MouseButtonType, MouseEvent, WindowInfo,
+    KeyEventType, MouseButtonType, MouseEvent,
 };
 use dpi::PhysicalSize;
 use keyboard_types::{Key, KeyState, NamedKey};
@@ -20,6 +20,7 @@ use osmena_engine::{EngineError, FrameRef, PagePaint, ScreenRect, TabHost as Tab
 use raw_window_handle::RawWindowHandle;
 use url::Url;
 
+use crate::accel::GlTarget;
 use crate::delegate::{
     ClipboardImageCallback, DelegateState, Pending, ViewState, apply_tab_settings, client_for,
 };
@@ -62,6 +63,9 @@ pub struct TabHost {
     /// Chromium opens itself.
     parent: cef::sys::cef_window_handle_t,
     scale: Cell<f32>,
+    /// The window's GL context, where it takes Chromium's shared
+    /// textures: its views' pixels are kept there (`accel.rs`).
+    target: Option<Rc<GlTarget>>,
     /// The sizes of the views in physical pixels: the page area, which
     /// every tab of the window shares, and each side panel's own.
     sizes: RefCell<ViewSizes>,
@@ -94,10 +98,11 @@ struct LastClick {
 impl TabHost {
     /// A host for tabs shown in the native window `parent`, at the
     /// window's scale factor.
-    pub fn new(
+    pub(crate) fn new(
         engine: &Engine,
         parent: RawWindowHandle,
         scale: f32,
+        target: Option<Rc<GlTarget>>,
     ) -> Result<TabHost, EngineError> {
         let parent = native_handle(parent)?;
         Ok(TabHost {
@@ -113,6 +118,7 @@ impl TabHost {
             button_flags: Cell::new(0),
             last_click: RefCell::new(None),
             wheel_carry: Cell::new((0.0, 0.0)),
+            target,
         })
     }
 
@@ -529,8 +535,9 @@ impl TabHostApi for TabHost {
             scale,
             self.origin.clone(),
         ));
+        view.accelerate(self.target.clone());
         let mut client = client_for(view.clone());
-        let window_info = WindowInfo::default().set_as_windowless(self.parent);
+        let window_info = crate::delegate::windowless_info(self.parent, self.target.is_some());
         let mut settings = BrowserSettings::default();
         apply_tab_settings(&mut settings);
         let mut context = self.delegate.request_context();
@@ -647,8 +654,9 @@ impl TabHostApi for TabHost {
             Rc::new(Cell::new(self.origin.get())),
             self.shown_tab.clone(),
         ));
+        state.accelerate(self.target.clone());
         let mut client = client_for(state.clone());
-        let window_info = WindowInfo::default().set_as_windowless(self.parent);
+        let window_info = crate::delegate::windowless_info(self.parent, self.target.is_some());
         let mut settings = BrowserSettings::default();
         apply_tab_settings(&mut settings);
         let mut context = self.delegate.request_context();
@@ -1270,11 +1278,19 @@ impl TabHostApi for TabHost {
         self.with_host(tab, |host| host.set_zoom_level(level));
     }
 
-    /// The tab's latest frame, if it painted one yet.
+    /// The tab's latest frame, if it painted one yet: a blit of its
+    /// pixels on the GPU where they are kept there, else the pixels.
     fn paint_page(&self, tab: TabId, sink: &mut dyn FnMut(PagePaint<'_>)) {
         let Some(entry) = self.tabs.get(tab) else {
             return;
         };
+        if let Some(accel) = entry.view.accel.borrow_mut().as_mut() {
+            let frame = entry.view.frame.borrow();
+            if let Some(blit) = accel.blit(frame.popup_place(), frame.drag_image()) {
+                sink(PagePaint::Blit(blit));
+            }
+            return;
+        }
         let mut frame = entry.view.frame.borrow_mut();
         if frame.is_empty() {
             return;

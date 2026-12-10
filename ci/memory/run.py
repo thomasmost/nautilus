@@ -383,11 +383,18 @@ def switch_lines(text):
     return [line for line in text.splitlines() if SWITCH_LINE in line]
 
 
-def release_problems(frames, textures, switches, switches_expected, hidden):
+# The engine's line for a window whose views keep their pixels on the GPU
+# (engine.rs, `open_host`; macOS): the shell then has no texture per tab, so
+# it lets none go, and the engine's release is the only one.
+ON_GPU_MARK = "a window's views keep their pixels on the GPU"
+
+
+def release_problems(frames, textures, switches, switches_expected, hidden, on_gpu=False):
     """What is wrong with a release run's counts, as sentences; [] when nothing
     is. Every switch must be logged, and the frames and the textures let go must
     each be exactly one per hidden tab (a tab shown by the cycle keeps its frame
-    and texture, so the count is not the total).
+    and texture, so the count is not the total). With `on_gpu` (the log has
+    ON_GPU_MARK) the window keeps no texture, and must let none go.
 
     The check is exact on purpose, so a working release can fail it in two ways:
     a tab whose first paint lands after its 2 s on show may have no frame when
@@ -400,7 +407,10 @@ def release_problems(frames, textures, switches, switches_expected, hidden):
         problems.append("next-tab switches logged: %d, expected %d" % (switches, switches_expected))
     if frames != hidden:
         problems.append("frames let go: %d, hidden tabs: %d" % (frames, hidden))
-    if textures != hidden:
+    if on_gpu:
+        if textures != 0:
+            problems.append("textures let go: %d, by a window that keeps none" % textures)
+    elif textures != hidden:
         problems.append("textures let go: %d, hidden tabs: %d" % (textures, hidden))
     return problems
 
@@ -699,6 +709,10 @@ def self_test():
     # The judgement of a release run's counts (`release_problems`): each named, none when right.
     assert release_problems(7, 7, 8, 8, 7) == []
     assert release_problems(8, 7, 8, 8, 7) == ["frames let go: 8, hidden tabs: 7"]
+    assert release_problems(7, 0, 8, 8, 7, on_gpu=True) == []
+    assert release_problems(7, 0, 8, 8, 7) == ["textures let go: 0, hidden tabs: 7"]
+    assert release_problems(7, 7, 8, 8, 7, on_gpu=True) == [
+        "textures let go: 7, by a window that keeps none"]
     assert release_problems(7, 6, 7, 8, 7) == [
         "next-tab switches logged: 7, expected 8", "textures let go: 6, hidden tabs: 7"]
     # The release wait is the engine's: RELEASE_WAIT must be the seconds of
@@ -1317,7 +1331,8 @@ def released(scratch, base):
                "(marked above)") % (len(late), plural(len(late)), to_ms), flush=True)
     frames_by_end = released_by(log, FRAMES_RELEASED, to_ms)
     textures_by_end = released_by(log, TEXTURES_LET_GO, to_ms)
-    problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS, RELEASE_EXPECTED)
+    problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS,
+                                RELEASE_EXPECTED, on_gpu=ON_GPU_MARK in log)
     check("released: every switch was logged, and by the second reading the frames and textures let go "
           "are the hidden tabs, once each", not problems, "; ".join(problems) or
           "%d switches, %d frames, %d textures by %d ms" % (
@@ -1397,7 +1412,8 @@ def minimised(scratch, base):
     switches = switch_lines(log)
     frames_by_end = released_by(log, FRAMES_RELEASED, to_ms)
     textures_by_end = released_by(log, TEXTURES_LET_GO, to_ms)
-    problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS, RELEASE_EXPECTED)
+    problems = release_problems(frames_by_end, textures_by_end, len(switches), TABS,
+                                RELEASE_EXPECTED, on_gpu=ON_GPU_MARK in log)
     check("minimised: by the end of the stretch every switch was logged, and the frames and textures "
           "let go are the hidden tabs, once each (the covered tab on show kept both)", not problems,
           "; ".join(problems) or "%d switches, %d frames, %d textures by %d ms" % (

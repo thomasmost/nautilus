@@ -147,8 +147,8 @@ this repository holds only what is Chromium's.
 | Language  | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024       |
 | Engine    | Chromium 156 through CEF (the `cef` crate 156.7), confined to `crates/nautilus-engine` |
 | Shell     | [osmena](https://github.com/thomasmost/osmena): the model, the egui 0.34 chrome on winit 0.30, the settings window, pinned by git revision |
-| Chrome GL | osmena's glutin surface (Chromium paints into memory, so the chrome owns the GL context) |
-| Pages     | CEF off-screen rendering: each tab paints BGRA frames that osmena draws as a texture |
+| Chrome GL | osmena's glutin surface (Chromium paints off screen, so the chrome owns the GL context) |
+| Pages     | CEF off-screen rendering. On macOS each tab's frame is a shared texture of Chromium's GPU process, copied on the GPU into a texture of the window's own (`accel.rs`); on Windows each tab paints BGRA frames that osmena draws as a texture |
 | Packaging | `cargo xtask bundle-mac` for the macOS `.app` (CI zips it), cargo-packager's NSIS installer on Windows |
 | CI        | GitHub Actions on macOS and Windows runners                       |
 
@@ -449,8 +449,9 @@ under `<dir>` instead, for a second Nautilus beside the first.
   of them back on the tab the run started on. It prints the footprints
   at 30 s, right after the cycle, and at 65 s, 36 s after its last
   switch, then checks the run log: every switch is logged, and by 65 s
-  the frames and the textures let go are seven each, one per hidden tab.
-  A release line after 65 s is noted and not counted. `minimised` makes
+  the frames and the textures let go are seven each, one per hidden tab
+  (on macOS, where a view's pixels are kept on the GPU, seven frames and
+  no texture). A release line after 65 s is noted and not counted. `minimised` makes
   the same cycle, minimises the window with a test fault at 35 s and
   restores it at 129 s, and reads the browser's CPU time over an idle
   minute from 64 s to 124 s: after the last release's scheduled time (59
@@ -778,7 +779,31 @@ under `<dir>` instead, for a second Nautilus beside the first.
   closes the known gap; the whole browser 1378.0 MB -> 1014.0 MB, a fall
   of 364.0 MB; the renderers 785.0 MB in 22 processes -> 495.0 MB in 14,
   a fall of 290.0 MB, 36.2 MB a tab over the eight. The other three
-  modes were not run again. Not in CI.
+  modes were not run again. **Shared textures.** 2026-12-10, on osmena's
+  `render-perf` branch, the same Mac on a display at one pixel per point
+  (the records above were made at two, so their megabytes do not compare
+  with these): on macOS a view's frame arrives as a shared texture and
+  the window keeps no texture of its own, so `released` and `minimised`
+  expect seven frames let go by the engine and none by the window (the
+  run log's line `a window's views keep their pixels on the GPU` tells
+  the judge which). `ci/memory/run.sh live released minimised`: exit 0,
+  RESULT PASS, 26 checks; `live` total 690.0 MB then 677.0 MB, browser
+  110.0 MB and 112.0 MB, idle CPU 0.46 s over 58 s (0.8% of a core);
+  `released` browser 180.0 MB -> 110.0 MB, 8 switches, 7 frames, 0
+  textures; `minimised` idle CPU 0.43 s over 60 s (0.7%). `released`
+  alone on the two paths, same bundle: `NAUTILUS_PAINT=memory` browser
+  164.0 MB -> 118.0 MB, GPU process 159.0 MB -> 145.0 MB; shared textures
+  browser 135.0 MB -> 112.0 MB, GPU process 153.0 MB -> 149.0 MB. At
+  1024 by 688 pixels a frame is 2.8 MB, and no saving of memory is
+  claimed from these. What changed is the cost of a frame: on a page
+  whose every pixel changes every frame, the main thread spent 372 of
+  about 2940 one-millisecond samples copying and uploading the frame on
+  the memory path, and 105 copying it on the GPU and drawing it on the
+  shared path; the browser process's CPU time over the same ten seconds
+  was 2.60 s and 1.94 s. The run needs its window in view: a launch
+  that comes up behind another application's window is covered from the
+  start, shows no tab of the cycle, and fails the release check with one
+  frame let go; run it again. Not in CI.
 - **`NAUTILUS_TEST_CONTROL` is for scripted runs only.** It makes the
   browser read commands from the named directory: `load` an unpacked
   extension, `click` an action (which opens or closes a side panel
@@ -1460,8 +1485,14 @@ Upstream causes and the features they block are tracked in
   updater (`update.googleapis.com`, kept on purpose: it brings the
   certificate revocation sets). The AI Mode eligibility check is
   switched off (`DISABLED_FEATURES` in `engine.rs`).
-- Page frames go through system memory (CEF's software off-screen path);
-  CEF's shared-texture path would skip the copy and is a later step.
+- On Windows, page frames go through system memory (CEF's software
+  off-screen path). On macOS they are shared textures
+  (`on_accelerated_paint`), and three things about that are not yet seen:
+  a display at two pixels per point (the Mac it was made on ran at one),
+  the drag image a page shows while it drags (drawn by a small shader no
+  scripted run exercises), and a Mac whose GPU Chromium refuses to
+  composite on, where no frame may arrive at all. `NAUTILUS_PAINT=memory`
+  in the environment puts a launch back on the memory path.
 - A popup is always a tab: the size and position a page gives
   `window.open` are ignored.
 - No IME composition for page text fields yet: egui-winit only enables IME
@@ -1674,7 +1705,8 @@ Upstream causes and the features they block are tracked in
 
 - [ ] macOS `.dmg`, and a Developer ID signature in place of the ad-hoc one
 - [ ] Renderer sandbox (`bootstrap.exe` on Windows, helper layout on macOS)
-- [ ] Accelerated off-screen rendering (shared textures)
+- [x] Accelerated off-screen rendering (shared textures) on macOS
+- [ ] Accelerated off-screen rendering on Windows (a D3D11 shared texture, which a GL context cannot take without an interop layer)
 - [ ] IME composition for page text fields, and text from the emoji
       palette and dictation (E2)
 - [ ] Register as a browser on Windows (the installer's `Capabilities`

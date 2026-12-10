@@ -171,6 +171,20 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- On macOS a page's frames no longer pass through system memory. Each
+  tab's browser is made with shared textures: Chromium's GPU process
+  hands the frame as an `IOSurface`, which is copied on the GPU into a
+  texture of the window's own and drawn from there (`accel.rs`, osmena's
+  `PagePaint::Blit`). A `<select>`'s list and the image of what a page
+  drags are drawn over it the same way. On a page whose every pixel
+  changes every frame, the main thread's time spent on the frame fell
+  from about 13% to under 4% (a 1024 by 688 window at one pixel per
+  point; a larger or denser window copies more on the old path and no
+  more on the new). A hidden tab lets its textures go after 30 s, as it
+  let its frame go. Windows is unchanged. `NAUTILUS_PAINT=memory` in the
+  environment puts a launch back on the old path. Not yet seen: a display
+  at two pixels per point, the drag image, and a Mac whose GPU Chromium
+  will not composite on.
 - The "Memory saved" chip of a tab that slept and was woken is drawn
   in the profile's colour, with an edge, so it is seen: it was a small
   grey label beside the bookmark star and was missed (osmena

@@ -48,6 +48,7 @@ use url::Url;
 use osmena_engine::PixelRect;
 
 #[cfg(any(windows, target_os = "macos"))]
+use crate::accel::{AccelFrame, GlTarget};
 use crate::bridge::side_panel::SidePanelStore;
 use crate::extensions::ExtensionManager;
 use crate::frame::Frame;
@@ -909,6 +910,11 @@ pub(crate) struct ViewState {
     /// updates it as the window moves.
     pub origin: Rc<Cell<(i32, i32)>>,
     pub frame: RefCell<Frame>,
+    /// The view's pixels on the GPU, in a window whose context takes
+    /// Chromium's shared textures (`accel.rs`); `frame` then holds only
+    /// where the popup widget and the drag image go. `None` where the
+    /// view is painted through `on_paint`.
+    pub accel: RefCell<Option<AccelFrame>>,
     /// Set when the host asked the browser to close, so `do_close` can
     /// tell a close by the page (`window.close()`) from ours.
     pub closing: Cell<bool>,
@@ -1072,8 +1078,12 @@ impl ViewState {
         let Ok(mut frame) = self.frame.try_borrow_mut() else {
             return false;
         };
-        if frame.is_empty() {
+        let Ok(mut accel) = self.accel.try_borrow_mut() else {
             return false;
+        };
+        let on_gpu = accel.as_mut().is_some_and(AccelFrame::release);
+        if frame.is_empty() {
+            return on_gpu;
         }
         frame.release();
         true
@@ -1105,6 +1115,13 @@ impl ViewState {
         }
         let files = self.files_over.replace(false);
         self.files_seen.set(None);
+        // The renderer's last pixels go with it; a view that lives on
+        // paints again.
+        if let Ok(mut accel) = self.accel.try_borrow_mut()
+            && let Some(accel) = accel.as_mut()
+        {
+            accel.release();
+        }
         let menu = self.context_menu.borrow_mut().take();
         let media: Vec<(MediaAccessCallback, u32)> = self
             .media_requests
@@ -1184,6 +1201,7 @@ impl ViewState {
             scale: Cell::new(scale),
             origin,
             frame: RefCell::new(Frame::default()),
+            accel: RefCell::new(None),
             closing: Cell::new(false),
             context_menu: RefCell::new(None),
             focused: Cell::new(false),
@@ -1267,6 +1285,18 @@ impl ViewState {
         }
     }
 
+    /// This view's pixels are kept in `target`'s context from now on.
+    /// Said before its browser is made, which is made to match
+    /// (`windowless_info`).
+    pub(crate) fn accelerate(&self, target: Option<Rc<GlTarget>>) {
+        *self.accel.borrow_mut() = target.map(AccelFrame::new);
+    }
+
+    /// The context this view's pixels are kept in, if they are.
+    pub(crate) fn gl_target(&self) -> Option<Rc<GlTarget>> {
+        self.accel.borrow().as_ref().map(AccelFrame::target)
+    }
+
     /// The tab this view is, if it is one yet.
     pub(crate) fn tab(&self) -> Option<TabId> {
         self.tab.get()
@@ -1328,6 +1358,20 @@ impl ViewState {
             PopupPlan::Tab { background } => self.delegate.request_tab(opener, url, background),
         }
     }
+}
+
+/// How a tab's, a popup's or a side panel's windowless browser is made
+/// in the native window `parent`. `accelerated`: Chromium hands each frame
+/// as a shared texture (`on_accelerated_paint`), for a view that has
+/// somewhere to keep it (`ViewState::accelerate`), and calls `on_paint`
+/// no more.
+pub(crate) fn windowless_info(
+    parent: cef::sys::cef_window_handle_t,
+    accelerated: bool,
+) -> cef::WindowInfo {
+    let mut info = cef::WindowInfo::default().set_as_windowless(parent);
+    info.shared_texture_enabled = i32::from(accelerated);
+    info
 }
 
 /// The settings of a tab's windowless browser.
@@ -1716,6 +1760,11 @@ wrap_render_handler! {
                     if show != 0 { "shown" } else { "hidden" }
                 );
                 self.view.frame.borrow_mut().show_popup(show != 0);
+                if show == 0
+                    && let Some(accel) = self.view.accel.borrow_mut().as_mut()
+                {
+                    accel.hide_popup();
+                }
                 self.view.report(EngineEvent::FrameReady);
             })
         }
@@ -1771,6 +1820,35 @@ wrap_render_handler! {
                 }
                 drop(frame);
                 self.view.frame_painted();
+            })
+        }
+
+        // A view made with shared textures (`windowless_info`) is painted
+        // here and not through `on_paint`. The surface is lent for this
+        // call only: its pixels are copied before it returns
+        // (`AccelFrame::paint`).
+        #[cfg(target_os = "macos")]
+        fn on_accelerated_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            info: Option<&cef::AcceleratedPaintInfo>,
+        ) {
+            crate::guard::run("TabRenderHandler::on_accelerated_paint", || {
+                let Some(info) = info else {
+                    return;
+                };
+                let popup = type_ == PaintElementType::POPUP;
+                let painted = self
+                    .view
+                    .accel
+                    .borrow_mut()
+                    .as_mut()
+                    .is_some_and(|accel| accel.paint(popup, info.shared_texture_io_surface));
+                if painted {
+                    self.view.frame_painted();
+                }
             })
         }
 
@@ -1946,7 +2024,9 @@ wrap_life_span_handler! {
                     return 1;
                 };
                 let view = Rc::new(self.view.popup_of(opener, background));
-                *window_info = cef::WindowInfo::default().set_as_windowless(self.view.parent);
+                let target = self.view.gl_target();
+                *window_info = windowless_info(self.view.parent, target.is_some());
+                view.accelerate(target);
                 if let Some(settings) = settings {
                     apply_tab_settings(settings);
                 }

@@ -33,6 +33,7 @@ use osmena_engine::raw_window_handle::{DisplayHandle, WindowHandle};
 use osmena_engine::{EngineError, GlutinSurface, PhysicalSize, Waker, WindowStrip};
 use url::Url;
 
+use crate::accel::GlTarget;
 use crate::delegate::DelegateState;
 use crate::extensions::{ExtensionManager, UnpackQueue};
 use crate::host::TabHost;
@@ -627,11 +628,32 @@ impl osmena_engine::Engine for Engine {
 
     fn open_host(
         &self,
-        _surface: &GlutinSurface,
+        surface: &GlutinSurface,
         window: WindowHandle<'_>,
         scale: f32,
     ) -> Result<TabHost, EngineError> {
-        TabHost::new(self, window.as_raw(), scale)
+        // The window's context, to keep its views' pixels in: read while
+        // it is the thread's current one.
+        let target = match osmena_engine::Surface::make_current(surface) {
+            // `NAUTILUS_PAINT=memory` keeps the path every other system
+            // has, for a machine whose GPU hands over no frames and for
+            // comparing the two.
+            Ok(()) if std::env::var_os("NAUTILUS_PAINT").is_some_and(|v| v == "memory") => {
+                log::info!("NAUTILUS_PAINT=memory: views are painted through memory");
+                None
+            }
+            Ok(()) => GlTarget::current(osmena_engine::Surface::gl(surface)),
+            Err(e) => {
+                log::warn!("the window's views are painted through memory: {e}");
+                None
+            }
+        };
+        if target.is_some() {
+            // `ci/memory/run.py` reads this line: such a window keeps no
+            // texture of its own to let go.
+            log::debug!("a window's views keep their pixels on the GPU");
+        }
+        TabHost::new(self, window.as_raw(), scale, target)
     }
 
     fn install_extension(&self, source: ExtensionSource) {

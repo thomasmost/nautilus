@@ -82,6 +82,9 @@ pub struct Frame {
     /// view: the pointer less the image's hotspot.
     drag_rect: (i32, i32),
     drag_shown: bool,
+    /// Counts the drag images set, so whoever keeps a copy of the
+    /// pixels knows when they changed.
+    drag_serial: u64,
     dirty: bool,
     /// The parts of the view changed since the last `take_dirty`, while
     /// `partial` says they are the whole story.
@@ -92,6 +95,24 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Where the popup widget goes, from the view's top left, while one
+    /// is shown: for a view whose pixels are not kept here (`accel.rs`).
+    pub(crate) fn popup_place(&self) -> Option<(i32, i32)> {
+        self.popup_shown.then_some(self.popup_rect)
+    }
+
+    /// The image of what the page drags and where it goes, while there
+    /// is one: for a view whose pixels are not kept here.
+    pub(crate) fn drag_image(&self) -> Option<crate::accel::DragImage<'_>> {
+        (self.drag_shown && !self.drag.bgra.is_empty()).then(|| crate::accel::DragImage {
+            bgra: &self.drag.bgra,
+            width: self.drag.width,
+            height: self.drag.height,
+            at: self.drag_rect,
+            serial: self.drag_serial,
+        })
+    }
+
     /// Width and height in physical pixels; zero before the first paint.
     pub fn size(&self) -> (u32, u32) {
         (self.view.width, self.view.height)
@@ -214,6 +235,7 @@ impl Frame {
         self.change_all();
         self.drag.set(width, height, bgra);
         self.drag_shown = true;
+        self.drag_serial = self.drag_serial.wrapping_add(1);
     }
 
     /// The drag image moved (with the pointer).
