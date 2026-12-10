@@ -10,6 +10,13 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Added
 
+- On macOS a touchpad's pinch magnifies the page about the pointer, as
+  Chromium's own pinch does: the picture grows where the fingers are, up
+  to three times, and the page is not laid out again. It was a step of
+  the page zoom, which zooms about no point, and it moved about twice as
+  fast. The magnification is the page's until it navigates; the page
+  zoom (Cmd and plus or minus, Ctrl and the wheel, the chip) is as it
+  was. `pinch.rs`; C25 in `docs/upstream-issues.md`.
 - Tab sleeping. A tab left in the background for the time set in
   Settings ("Tab sleep": 5, 10, 15 or 30 minutes, or Off; 15 to begin
   with) is put to sleep: its page is closed and its memory given back,

@@ -39,6 +39,7 @@ mod keycodes;
 #[cfg(target_os = "macos")]
 mod mac_app;
 mod panel;
+mod pinch;
 mod popup;
 mod popup_pause;
 mod sleep;

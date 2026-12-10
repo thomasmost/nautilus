@@ -945,6 +945,10 @@ pub(crate) struct ViewState {
     pub paused: Cell<bool>,
     /// The drag the page is carrying out, while it is.
     pub drag: RefCell<Option<DragSession>>,
+    /// A touchpad's pinch on the view (`pinch.rs`), and the observer that
+    /// hears its answers, registered at the first one.
+    pub(crate) pinch: RefCell<crate::pinch::Pinch>,
+    pub(crate) pinch_observer: RefCell<Option<Registration>>,
     /// Files dragged in from another application are over the view:
     /// Chromium's drop target was told they entered and not yet that
     /// they left or were dropped (`EngineInput::FilesHovered`).
@@ -1202,6 +1206,8 @@ impl ViewState {
             origin,
             frame: RefCell::new(Frame::default()),
             accel: RefCell::new(None),
+            pinch: RefCell::default(),
+            pinch_observer: RefCell::new(None),
             closing: Cell::new(false),
             context_menu: RefCell::new(None),
             focused: Cell::new(false),
@@ -1437,6 +1443,39 @@ wrap_dev_tools_message_observer! {
                     return;
                 };
                 delegate.sleep_answered(message_id, success != 0, result.unwrap_or_default());
+            })
+        }
+    }
+}
+
+// Hears every DevTools result on a view's browser and takes the answers
+// to its pinch's messages (`pinch.rs`): the page's scale, from which the
+// next round of the gesture is sent at once. Nothing of the view is
+// borrowed across the sending.
+wrap_dev_tools_message_observer! {
+    pub(crate) struct PinchObserver {
+        view: Weak<ViewState>,
+        ids: Rc<dyn Fn() -> i32>,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            browser: Option<&mut Browser>,
+            message_id: ::std::os::raw::c_int,
+            success: ::std::os::raw::c_int,
+            result: Option<&[u8]>,
+        ) {
+            crate::guard::run("PinchObserver::on_dev_tools_method_result", || {
+                let Some(view) = self.view.upgrade() else {
+                    return;
+                };
+                let seen = crate::pinch::seen_of(success != 0, result.unwrap_or_default());
+                let round = view.pinch.borrow_mut().answered(message_id, seen);
+                let (Some(round), Some(host)) = (round, browser.and_then(|b| b.host())) else {
+                    return;
+                };
+                crate::host::send_pinch(&view, &host, &*self.ids, Some(round));
             })
         }
     }

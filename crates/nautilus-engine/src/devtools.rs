@@ -36,6 +36,22 @@ pub(crate) fn evaluate(host: &BrowserHost, id: i32, expression: &str) -> Option<
     (sent != 0).then_some(sent)
 }
 
+/// `Emulation.setPageScaleFactor` through `host`'s DevTools agent: how
+/// much the page's picture is magnified, without laying it out again
+/// (`pinch.rs`). `id` is the message id to use. Returns whether the call
+/// was sent.
+pub(crate) fn set_page_scale(host: &BrowserHost, id: i32, scale: f64) -> bool {
+    let Some(mut params) = cef::dictionary_value_create() else {
+        return false;
+    };
+    params.set_double(Some(&"pageScaleFactor".into()), scale);
+    host.execute_dev_tools_method(
+        id,
+        Some(&"Emulation.setPageScaleFactor".into()),
+        Some(&mut params),
+    ) != 0
+}
+
 /// Open the developer tools of `host`'s browser, inspecting the element
 /// at `point` (logical pixels from the view's top left) if given.
 pub(crate) fn open(delegate: &Rc<DelegateState>, host: &BrowserHost, point: Option<(i32, i32)>) {

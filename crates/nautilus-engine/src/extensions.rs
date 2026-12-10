@@ -329,6 +329,12 @@ mod stub {
             NEXT_DEVTOOLS_ID.fetch_add(1, Ordering::Relaxed)
         }
 
+        /// [`Self::devtools_id`] for whoever outlives a borrow of the
+        /// manager: a view's pinch observer.
+        pub(crate) fn devtools_ids(&self) -> std::rc::Rc<dyn Fn() -> i32> {
+            std::rc::Rc::new(|| NEXT_DEVTOOLS_ID.fetch_add(1, Ordering::Relaxed))
+        }
+
         pub(crate) fn release_bridge(&self) {}
 
         pub(crate) fn strip_changed(&self, _windows: &[osmena_engine::WindowStrip<'_>]) {}
@@ -1019,6 +1025,13 @@ mod native {
             self.hub.next_devtools_id()
         }
 
+        /// [`Self::devtools_id`] for whoever outlives a borrow of the
+        /// manager: a view's pinch observer.
+        pub(crate) fn devtools_ids(&self) -> Rc<dyn Fn() -> i32> {
+            let hub = self.hub.clone();
+            Rc::new(move || hub.next_devtools_id())
+        }
+
         /// Called after CEF's work on every turn: strips held for a tab's
         /// id, answers held for a strip, and the side panels that opened
         /// or closed since the last turn, for the extensions that listen.
@@ -1419,6 +1432,26 @@ mod native {
                 log::info!(
                     "TEST HOOK: command {number}: view_focus {focused} for {tab:?}: {outcome}"
                 );
+            } else if let Some(pinch) = command.get("pinch") {
+                // A touchpad's pinch on the tab's view, as the shell
+                // sends it (`EngineInput::Pinch`): `factor`, and the
+                // pointer as fractions of the view, `x` and `y`.
+                let number_of = |name: &str| pinch.get(name).and_then(|v| v.as_f64());
+                let tab = self.control_tab();
+                let found = tab.and_then(|tab| self.bridge.tracked(tab));
+                let outcome = match (found, number_of("factor")) {
+                    (None, _) => Self::no_tab_outcome(self.hub.strip_described()),
+                    (_, None) => "no factor",
+                    (Some((browser, view)), Some(factor)) => match browser.host() {
+                        None => "no browser host",
+                        Some(host) => {
+                            let at = (number_of("x").unwrap_or(0.5), number_of("y").unwrap_or(0.5));
+                            crate::host::pinch(&view, &host, self.devtools_ids(), factor, at);
+                            "sent to the view"
+                        }
+                    },
+                };
+                log::info!("TEST HOOK: command {number}: pinch for {tab:?}: {outcome}");
             } else {
                 log::warn!("TEST HOOK: command {number} is not understood: {command}");
             }

@@ -455,6 +455,20 @@ can reach and reads whether a handler objected, which a frame's listener
 answers like any other (`unload-frame.html` in `ci/memory/run.sh sleep`
 stays awake). Kept for whoever reaches for `getEventListeners` again.
 
+### C25: a windowless browser is given no pinch, and ignores a synthesised one
+
+CEF has no call that hands a windowless browser a touchpad's pinch, and
+`Input.synthesizePinchGesture` through DevTools answers with success and
+changes nothing there, with a touch source or a mouse source, with or
+without `--enable-pinch` (seen 2026-12-10, CEF 156, macOS; the page's
+`visualViewport.scale` stayed 1). **Blocks:** Chromium's own pinch, which
+runs on the compositor. **Workaround:** `pinch.rs`:
+`Emulation.setPageScaleFactor` for the scale and a `scrollIntoView` on a
+momentary element to put the pointer's point back, a round trip to the
+page's main thread for each step, and an element added and removed that
+a page's `MutationObserver` on the document can see. Re-check on a CEF
+bump: a real gesture call would replace all of it.
+
 ### C24: the Payment Request sheet needs a Chrome window, which a windowless browser lacks
 
 Chromium shows the Payment Request sheet only over the Chrome window that

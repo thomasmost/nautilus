@@ -521,6 +521,51 @@ fn enter_files(
     entry.view.files_over.set(true);
 }
 
+/// Send one step of a view's pinch (`pinch.rs`): with a round, the new
+/// scale and then the script that puts the pointer's point back and
+/// answers with the page's scale; without one, the script that only
+/// answers. Called from the host's input and from the observer that hears
+/// the answer, so it borrows the view's pinch only to note what was sent.
+pub(crate) fn send_pinch(
+    view: &ViewState,
+    host: &cef::BrowserHost,
+    ids: &dyn Fn() -> i32,
+    round: Option<crate::pinch::Round>,
+) {
+    if let Some(round) = &round
+        && !crate::devtools::set_page_scale(host, ids(), round.to)
+    {
+        view.pinch.borrow_mut().failed();
+        return;
+    }
+    let script = crate::pinch::script(round.as_ref());
+    match crate::devtools::evaluate(host, ids(), &script) {
+        Some(sent) => view.pinch.borrow_mut().sent(sent, Instant::now()),
+        None => view.pinch.borrow_mut().failed(),
+    }
+}
+
+/// A touchpad's pinch on `view`: magnify by `factor` about `at`, the
+/// pointer as fractions of the view. The first one registers the observer
+/// that hears the answers and sends the rounds after the first.
+pub(crate) fn pinch(
+    view: &Rc<ViewState>,
+    host: &cef::BrowserHost,
+    ids: Rc<dyn Fn() -> i32>,
+    factor: f64,
+    at: (f64, f64),
+) {
+    if view.pinch_observer.borrow().is_none() {
+        let mut observer = crate::delegate::PinchObserver::new(Rc::downgrade(view), ids.clone());
+        *view.pinch_observer.borrow_mut() =
+            host.add_dev_tools_message_observer(Some(&mut observer));
+    }
+    let ask = view.pinch.borrow_mut().gesture(factor, at, Instant::now());
+    if ask {
+        send_pinch(view, host, &*ids, None);
+    }
+}
+
 impl TabHostApi for TabHost {
     /// Create a tab loading `url`.
     fn create_tab(&mut self, tab: TabId, url: Url) {
@@ -1042,6 +1087,23 @@ impl TabHostApi for TabHost {
                     return;
                 }
                 host.send_mouse_wheel_event(Some(&mouse(x, y, flags)), steps_x, steps_y);
+            }
+            // A touchpad's pinch: the page's own scale, about the
+            // pointer (`pinch.rs`). The first one registers the observer
+            // that hears the answers.
+            EngineInput::Pinch { factor, x, y } => {
+                let (width, height) = entry.view.dip_size.get();
+                let at = (
+                    f64::from(x / scale) / f64::from(width.max(1)),
+                    f64::from(y / scale) / f64::from(height.max(1)),
+                );
+                pinch(
+                    &entry.view,
+                    &host,
+                    self.extensions.devtools_ids(),
+                    factor,
+                    at,
+                );
             }
             EngineInput::Key(key) => {
                 // What `delegate::unhandled_key` reads the key back from,

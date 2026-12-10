@@ -77,6 +77,7 @@ pub static INFO: EngineInfo = EngineInfo {
     // CEF calls the keyboard handler for a key the page did not handle
     // (`delegate::unhandled_key`), which reports it.
     unhandled_keys: true,
+    pinch_zoom: true,
 };
 
 /// Run this process as one of Chromium's helper processes if it is one.

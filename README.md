@@ -810,7 +810,9 @@ under `<dir>` instead, for a second Nautilus beside the first.
   where the toolbar's button would, and never opens a popup),
   `extension_command` (an extension's shortcut as if pressed for the
   focused tab), `page_command` (an editing command of the Edit menu,
-  as if picked from the menu bar for the focused tab), `view_focus`
+  as if picked from the menu bar for the focused tab), `pinch` (a
+  touchpad's pinch on the focused tab's view: `factor`, and the pointer
+  as fractions `x` and `y` of the view), `view_focus`
   (tell the focused tab's view it has the keyboard, or has not), send
   a raw DevTools message on the
   management browser's browser-wide channel (its answers go to
