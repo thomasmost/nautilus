@@ -514,6 +514,37 @@ To re-check on a CEF bump: run the same page with
 enable outranks the disable). The bump has fixed this if `show()` opens a
 sheet rather than rejecting.
 
+### C27: Chromium's passkey dialog asks the external pump for work hundreds of times a second
+
+While the WebAuthn dialog ("Use a saved passkey for <site>", a native
+Views window Chromium opens itself) is on screen,
+`on_schedule_message_pump_work` is called with a delay of 0 about 200
+times a second, against a handful a second otherwise, and every
+`do_message_loop_work` then runs its full 10 ms slice. Seen with CEF 156
+on 2026-12-10 on a local page calling `navigator.credentials.get` with a
+user gesture (the test control's `devtools` command, as for C24), and in
+the owner's browser on Schwab's passkey sign-in. Before osmena served a
+wake once a pass of the event loop, each ask became a spin and winit's
+macOS drain never returned to AppKit, so every window froze (stalls of 3
+to 72 s and hangs "in pump/engine.spin" in the run log); with that rule
+the browser stays usable and the main thread is busy for as long as the
+dialog is up. Not looked into in Chromium's source: which of the dialog's
+tasks asks. No upstream issue was looked for.
+
+Beside it, and not a bug: in a bundle signed ad hoc, the passkeys of
+iCloud Keychain and Touch ID are not offered. Chromium's FIDO log says
+"Touch ID authenticator unavailable because keychain-access-group
+entitlement is missing or incorrect": they need the
+`keychain-access-groups` entitlement, which needs a signing identity from
+Apple. A phone or security key through the dialog (hybrid needs Bluetooth,
+and the bundle's `Info.plist` has no `NSBluetoothAlwaysUsageDescription`)
+was not tried.
+
+**Blocks:** nothing now; the main thread's time while the dialog is up.
+**Workaround:** osmena's rule (its convention "An engine's wake is served
+once a pass"). To re-check on a CEF bump: run the repro with
+`NAUTILUS_PUMP_LOG=1` in a `test-hooks` bundle and read the rate of asks.
+
 ## egui and winit
 
 ### E1: IME is enabled only for egui's own text fields

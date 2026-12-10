@@ -375,6 +375,13 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
+- A passkey sign-in (Schwab's, and any site's that opens Chromium's
+  passkey dialog) no longer freezes the whole browser. While that dialog
+  was up Chromium asked for work hundreds of times a second and the shell
+  served every ask before any click, key or frame (osmena's fix: an
+  engine's wake is served once a pass of the event loop). The browser is
+  still busy while the dialog is open. Passkeys kept in iCloud Keychain
+  are not offered: that needs a signing identity from Apple (C27).
 - A Mac whose GPU Chromium cannot use (a virtual machine, a broken
   driver) lost the browser seconds after launch, with Chromium's "GPU
   process isn't usable", from build 117 on: a view made with shared
