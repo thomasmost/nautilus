@@ -1220,9 +1220,11 @@ A task is complete only when:
 The owner's report: zoom is about twice too sensitive and zooms on the
 middle of the page, not where the pointer is. The change is the
 convention "A pinch is the page's scale, set in rounds", with osmena's
-half (its handoff of this date). On the branch `pinch-zoom` in the
-`render-perf` worktree, built against osmena's `pinch-zoom` through the
-patch table; the pins are not moved.
+half (its handoff of this date). Made on the branch `pinch-zoom` in
+the `render-perf` worktree and shipped the same day on the owner's
+word: osmena `main` at `945b71a`, its CI awaited, the pins here moved to
+it by hand (osmena's manifests did not change), this branch pushed to
+`main`. The performance round before it is build 117.
 
 What was tried first (C25): `Input.synthesizePinchGesture`, ignored;
 `window.scrollTo` and `scrollBy`, which move the page's own scroll and
