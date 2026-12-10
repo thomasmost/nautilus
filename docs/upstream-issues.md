@@ -455,6 +455,21 @@ can reach and reads whether a handler objected, which a frame's listener
 answers like any other (`unload-frame.html` in `ci/memory/run.sh sleep`
 stays awake). Kept for whoever reaches for `getEventListeners` again.
 
+### C26: with shared textures, a GPU process that cannot start ends the browser
+
+A windowless browser made with `shared_texture_enabled` has no software
+fallback. Where the GPU process fails its initialisation, Chromium
+launches it again in lesser modes; the last one exits at once
+(`GPU process exited unexpectedly: exit_code=5`, three times) and the
+browser process ends itself: `GPU process isn't usable. Goodbye.` (seen
+2026-12-10, CEF 156: on CI's Intel macOS runner, and here with
+`NAUTILUS_CHROMIUM_SWITCHES=use-angle=vulkan`). Without shared textures
+the same failures leave the browser running. CEF reports nothing of the
+GPU process's health; the launches are visible only through
+`on_before_child_process_launch`. **Blocks:** choosing the paint path by
+asking. **Workaround:** `gpu.rs`: shared textures only once the first GPU
+process launched has painted a frame. Re-check on a CEF bump.
+
 ### C25: a windowless browser is given no pinch, and ignores a synthesised one
 
 CEF has no call that hands a windowless browser a touchpad's pinch, and

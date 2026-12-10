@@ -251,6 +251,7 @@ impl Shared {
     fn initialize(root: &Path, waker: Arc<dyn Waker>) -> Result<Shared, EngineError> {
         let root = resolved_dir(root)?;
         forget_chromium_session(&root.join(DEFAULT_PROFILE_DIRECTORY));
+        crate::gpu::begin(&root);
         #[cfg(target_os = "macos")]
         crate::mac_app::adopt_cef_app_protocol();
         let cache_path = CefString::from(root.to_string_lossy().as_ref());
@@ -643,7 +644,22 @@ impl osmena_engine::Engine for Engine {
                 log::info!("NAUTILUS_PAINT=memory: views are painted through memory");
                 None
             }
-            Ok(()) => GlTarget::current(osmena_engine::Surface::gl(surface)),
+            // `NAUTILUS_PAINT=gpu` trusts the GPU process unproven, for a
+            // scripted run on a scratch data directory.
+            Ok(())
+                if crate::gpu::trusted()
+                    || std::env::var_os("NAUTILUS_PAINT").is_some_and(|v| v == "gpu") =>
+            {
+                GlTarget::current(osmena_engine::Surface::gl(surface))
+            }
+            Ok(()) => {
+                if cfg!(target_os = "macos") {
+                    log::info!(
+                        "the GPU process is not proven yet: this window's views are painted through memory"
+                    );
+                }
+                None
+            }
             Err(e) => {
                 log::warn!("the window's views are painted through memory: {e}");
                 None
@@ -1383,6 +1399,19 @@ wrap_browser_process_handler! {
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             crate::guard::run("NautilusBrowserProcessHandler::on_schedule_message_pump_work", || {
                 self.pump.schedule(delay_ms);
+            })
+        }
+
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            crate::guard::run("NautilusBrowserProcessHandler::on_before_child_process_launch", || {
+                // CEF may call this on its launcher thread: it touches
+                // nothing of the handler's own.
+                let kind = command_line.map(|line| {
+                    CefString::from(&line.switch_value(Some(&CefString::from("type")))).to_string()
+                });
+                if kind.as_deref() == Some("gpu-process") {
+                    crate::gpu::launched();
+                }
             })
         }
 

@@ -375,11 +375,16 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
-- A Mac with no Metal device (a virtual machine) could lose the browser
-  seconds after launch, with Chromium's "GPU process isn't usable", from
-  build 117 on: a view made with shared textures has no other way to be
-  painted. Such a Mac's views are painted through memory again, as
-  before build 117.
+- A Mac whose GPU Chromium cannot use (a virtual machine, a broken
+  driver) lost the browser seconds after launch, with Chromium's "GPU
+  process isn't usable", from build 117 on: a view made with shared
+  textures has no other way to be painted. A window's views are now kept
+  on the GPU only once Chromium's GPU process has been seen to paint a
+  frame, in this run or an earlier one, and are painted through memory
+  until then: so the first launch after this update, and of a new
+  profile folder, paints through memory. A GPU that stops working later
+  costs one more such ending, and the launch after it paints through
+  memory. `NAUTILUS_PAINT=gpu` skips the proof.
 - Google Pay buttons did nothing when clicked. Chromium's payment sheet
   cannot appear in Nautilus's tabs, and Google Pay's script used it and
   was told the payment was cancelled. The Payment Request API is now

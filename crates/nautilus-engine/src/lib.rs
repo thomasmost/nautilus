@@ -32,6 +32,7 @@ mod engine;
 mod extensions;
 mod facts;
 mod frame;
+mod gpu;
 mod guard;
 mod host;
 mod input;

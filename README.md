@@ -1492,9 +1492,15 @@ Upstream causes and the features they block are tracked in
   (`on_accelerated_paint`), and three things about that are not yet seen:
   a display at two pixels per point (the Mac it was made on ran at one),
   the drag image a page shows while it drags (drawn by a small shader no
-  scripted run exercises), and a Mac whose GPU Chromium refuses to
-  composite on, where no frame may arrive at all. `NAUTILUS_PAINT=memory`
-  in the environment puts a launch back on the memory path.
+  scripted run exercises), and a real Mac whose GPU Chromium refuses to
+  composite on (only a forced failure and CI's Intel runner were seen).
+  A window takes the shared path only once the GPU process has painted a
+  frame in this run or an earlier one (`gpu.rs`, the file `gpu-proven`
+  in the default profile's `chromium/`), so a first launch, and every
+  scripted launch on a scratch data directory, paints through memory.
+  `NAUTILUS_PAINT=memory` in the environment keeps a launch on the
+  memory path, and `NAUTILUS_PAINT=gpu` puts it on the shared path
+  unproven.
 - A popup is always a tab: the size and position a page gives
   `window.open` are ignored.
 - No IME composition for page text fields yet: egui-winit only enables IME

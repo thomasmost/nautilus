@@ -1858,6 +1858,7 @@ wrap_render_handler! {
                     frame.paint_view(width as u32, height as u32, pixels, &rects);
                 }
                 drop(frame);
+                crate::gpu::painted();
                 self.view.frame_painted();
             })
         }
@@ -1886,6 +1887,7 @@ wrap_render_handler! {
                     .as_mut()
                     .is_some_and(|accel| accel.paint(popup, info.shared_texture_io_surface));
                 if painted {
+                    crate::gpu::painted();
                     self.view.frame_painted();
                 }
             })
