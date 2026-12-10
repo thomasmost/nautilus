@@ -130,6 +130,25 @@ mod mac {
         cgl: *mut c_void,
     }
 
+    #[link(name = "Metal", kind = "framework")]
+    unsafe extern "C" {
+        fn MTLCreateSystemDefaultDevice() -> *mut c_void;
+    }
+
+    /// Whether this Mac has a Metal device at all.
+    fn metal_device_present() -> bool {
+        // SAFETY: the call takes nothing and answers an object this
+        // function owns, or null; the object is let go at once.
+        unsafe {
+            let device = MTLCreateSystemDefaultDevice();
+            if device.is_null() {
+                return false;
+            }
+            CFRelease(device.cast());
+            true
+        }
+    }
+
     impl GlTarget {
         /// The target for the context that is current on this thread
         /// now, which `gl` must be the functions of.
@@ -137,6 +156,14 @@ mod mac {
             // SAFETY: a plain query of the thread's state.
             let cgl = unsafe { CGLGetCurrentContext() };
             if cgl.is_null() {
+                return None;
+            }
+            // Chromium's GPU process draws through Metal, and a view made
+            // with shared textures cannot be painted any other way: on a
+            // Mac with no Metal device (a virtual machine) that process
+            // fails to start until Chromium ends the browser.
+            if !metal_device_present() {
+                log::warn!("no Metal device: the window's views are painted through memory");
                 return None;
             }
             // SAFETY: the context is live, being current; the hold is

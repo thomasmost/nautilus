@@ -453,7 +453,8 @@ Ninja on `PATH`:
   pixels, only the popup's place and the drag image. `release_frame`
   and `renderer_ended` let the textures go (`AccelFrame::release`), and
   dropping the view deletes what is left. Where `GlTarget::current`
-  answers `None` (every other system, or `NAUTILUS_PAINT=memory`) the
+  answers `None` (every other system, a Mac with no Metal device,
+  `accel::metal_device_present`, or `NAUTILUS_PAINT=memory`) the
   view is painted through `on_paint` as before; keep both paths
   working. `ci/memory/run.py` tells the paths apart by the engine's
   line `a window's views keep their pixels on the GPU`. Tests:
@@ -1256,6 +1257,21 @@ in fractions of the view, so it should hold); Windows, where nothing of
 this runs. An earlier run of the same script drifted vertically: the
 owner's own pointer was scrolling the test window (the page was
 scrolled before the script began).
+
+**The release** (the same day): the push's Intel package job failed its
+smoke test twice, the browser ended by Chromium's `GPU process isn't
+usable. Goodbye.` six seconds after launch, so no build 118 was made.
+The runner has no GPU; its GPU process failed to start before build 117
+too, and the browser went on, painting through memory. With shared
+textures nothing falls back. Build 117's own run passed because the
+failures came slower than its 30 s. The fix, committed and not pushed
+(the owner's to say): `GlTarget::current` answers `None` on a Mac with
+no Metal device (`metal_device_present`, a warning in the log). Seen
+here: this Mac still logs `a window's views keep their pixels on the
+GPU`. Assumed, and CI's to show: that the runner has no Metal device,
+and that the memory path survives there as it did before build 117. A
+Mac with a Metal device whose GPU process still cannot start is not
+covered; `NAUTILUS_PAINT=memory` is its way out.
 
 **Known and left**: nothing shows the magnification or resets it but a
 pinch back or a navigation (Chromium's own behaviour; Cmd+0 resets the
