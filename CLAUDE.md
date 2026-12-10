@@ -1197,9 +1197,15 @@ into the `Frame`, the `Frame` into a GL texture) and held twice. The
 change is the convention "On macOS a view's pixels stay on the GPU".
 Made on the branch `render-perf` in a worktree
 (`.worktrees/render-perf/nautilus`, beside osmena's), built against
-osmena's `render-perf` through the worktree's patch table; not merged,
-not pushed, and the pins not moved (osmena's branch has
-`osmena_engine::glow`, which this needs).
+osmena's `render-perf` through the worktree's patch table. Shipped the
+same day on the owner's word: osmena `main` pushed at `7cb5af1` and its
+CI awaited, the pins here moved to it (`Cargo.toml`'s four `rev`s and
+`Cargo.lock`'s five `source` lines, by hand; osmena's manifests did not
+change), and this branch pushed to `main`. With the pins come osmena's
+four changes of the round (its handoff of this date): a pointer move
+over a page draws no frame, the swap does not wait for the refresh and
+frames are paced, the session and history are written off the main
+thread, and the address suggestions are kept between frames.
 
 What changed, by file: `accel.rs` (new); `delegate.rs`
 (`ViewState::accel`, `accelerate`, `gl_target`, `windowless_info`,

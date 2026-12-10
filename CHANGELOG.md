@@ -171,6 +171,12 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- osmena `7cb5af1`: moving the pointer over a page no longer redraws
+  the window; the window's swap no longer blocks the main thread for the
+  display's refresh (frames are paced to it instead); the session and
+  the history are written on a thread of their own, and only when they
+  changed; the address bar's and the Launch Panel's matches are worked
+  out when the typing changes, not on every frame.
 - Where a page is painted through memory (Windows, or
   `NAUTILUS_PAINT=memory`), a page with a `<select>`'s list open or
   dragging one of its elements no longer copies its whole view every
