@@ -8,6 +8,17 @@ updates section says how); this file keeps everything made on `main` under
 
 ## [Unreleased]
 
+### Fixed
+
+- Links that open another application work: a Zoom meeting's "Launch
+  Meeting" (and the page's own launch), `mailto:`, Microsoft Teams and the
+  like. Chromium dropped them without a word, or showed "This page could
+  not be loaded" in the tab where the page itself went to the link. Now
+  a dialog of the
+  system's asks "Open Zoom?" (naming the application macOS opens it with),
+  and Open hands the link to it. The answer holds for that kind of link
+  on the page until the tab goes elsewhere.
+
 ### Added
 
 - On macOS a touchpad's pinch magnifies the page about the pointer, as

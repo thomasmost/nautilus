@@ -2490,7 +2490,27 @@ wrap_request_handler! {
                         });
                         1
                     }
-                    None => 0,
+                    None => match external_link(&url) {
+                        // An address for another application: Chromium
+                        // drops it in an Alloy browser, so it is refused
+                        // here and the shell asks whether to hand it to
+                        // the system. Only its scheme is logged.
+                        Some(link) => {
+                            log::info!(
+                                "tab {}: a link for another application ({}), from {}",
+                                self.view.label(),
+                                crate::logged_url(&link),
+                                if main_frame { "the page" } else { "a frame" }
+                            );
+                            self.view
+                                .report(move |tab| EngineEvent::ExternalLinkRequested {
+                                    tab,
+                                    url: link,
+                                });
+                            1
+                        }
+                        None => 0,
+                    },
                 }
             })
         }
@@ -2758,6 +2778,37 @@ pub(crate) fn blocked_navigation(sites: &BlockedSites, url: &str, main_frame: bo
     let url = Url::parse(url).ok()?;
     sites.blocks(&url)?;
     Some(url)
+}
+
+/// Schemes Chromium shows itself. Any other is an address for another
+/// application (`zoommtg:`, `mailto:`), which an Alloy browser drops
+/// unless the embedder hands it to the system.
+const CHROMIUM_SCHEMES: &[&str] = &[
+    "http",
+    "https",
+    "ws",
+    "wss",
+    "file",
+    "filesystem",
+    "data",
+    "blob",
+    "about",
+    "javascript",
+    "view-source",
+    "chrome",
+    "chrome-extension",
+    "chrome-untrusted",
+    "chrome-error",
+    "chrome-search",
+    "devtools",
+];
+
+/// The navigation `on_before_browse` refuses and reports as a link for
+/// another application: one to a URL whose scheme Chromium does not
+/// show, from any frame. Over plain text so tests need no CEF.
+pub(crate) fn external_link(url: &str) -> Option<Url> {
+    let url = Url::parse(url).ok()?;
+    (!CHROMIUM_SCHEMES.contains(&url.scheme())).then_some(url)
 }
 
 /// A string CEF hands back, as Rust text.
@@ -4247,7 +4298,7 @@ mod tests {
         assert_eq!(edit_command(0, 0x43), None);
     }
 
-    use super::blocked_navigation;
+    use super::{blocked_navigation, external_link};
     use osmena_core::BlockedSites;
 
     fn blocking(site: &str) -> BlockedSites {
@@ -4286,6 +4337,40 @@ mod tests {
             "not a url",
         ] {
             assert!(blocked_navigation(&b, url, true).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_scheme_chromium_does_not_show_is_a_link_for_another_application() {
+        for url in [
+            "zoommtg://us06web.zoom.us/join?action=join&confno=1&pwd=x",
+            "mailto:someone@example.com",
+            "msteams:/l/meetup-join/x",
+            "tel:+15551234567",
+            "slack://open",
+        ] {
+            assert_eq!(
+                external_link(url).map(|u| u.to_string()),
+                Some(url.to_string()),
+                "{url}"
+            );
+        }
+        for url in [
+            "https://zoom.us/j/1",
+            "http://example.com/",
+            "file:///tmp/a.html",
+            "about:blank",
+            "data:text/html,x",
+            "blob:https://example.com/0",
+            "javascript:void(0)",
+            "view-source:https://example.com/",
+            "chrome://extensions/",
+            "chrome-error://chromewebdata/",
+            "devtools://devtools/bundled/inspector.html",
+            "chrome-extension://abcdefghijklmnop/popup.html",
+            "not a url",
+        ] {
+            assert!(external_link(url).is_none(), "{url}");
         }
     }
 }

@@ -1241,7 +1241,15 @@ engine glue. Each item must pass.
     the run log's `frames since the last beat` lines for that minute
     should be absent or name a cause; write down what they name.
 
-Items 27 to 36 have not yet been run by hand.
+37. **A link for another application.** Open a Zoom meeting's link
+    (`https://<x>.zoom.us/j/<n>?pwd=…`) with Zoom installed: a dialog of
+    the system's asks "Open Zoom?" and names the site. Open: Zoom
+    starts on the meeting. The page's "Launch Meeting" button then opens
+    Zoom again with no dialog. Cancel instead: nothing opens, and the
+    button does nothing until the tab goes to another address. A
+    `mailto:` link asks to open Mail (or the mail application set).
+
+Items 27 to 37 have not yet been run by hand.
 
 ## Packaging
 
