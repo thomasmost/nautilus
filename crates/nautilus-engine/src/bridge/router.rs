@@ -2154,6 +2154,7 @@ mod tests {
             id: FolderId(7),
             name: "Research".to_string(),
             expanded: true,
+            icon: Default::default(),
         }];
         World::new(snapshot(vec![
             first,

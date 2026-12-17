@@ -8,8 +8,17 @@ updates section says how); this file keeps everything made on `main` under
 
 ## [Unreleased]
 
+### Changed
+
+- An expanded tab folder is one shape in the strip: its chip and its
+  tabs share one body, which reaches a pixel over the tabs and a pixel
+  past the last (osmena `a412e6f`).
+
 ### Fixed
 
+- The Launch Panel's field shows the icon of the site it completes to
+  for any site that ever kept one. It showed a globe unless the site
+  was a bookmark or among the most visited (osmena).
 - Links that open another application work: a Zoom meeting's "Launch
   Meeting" (and the page's own launch), `mailto:`, Microsoft Teams and the
   like. Chromium dropped them without a word, or showed "This page could
@@ -21,6 +30,17 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Added
 
+- A tab folder has "New tab in folder", first in the menu of its chip:
+  the Launch Panel opens, and what it opens lands at the folder's end
+  (osmena `a412e6f`).
+- A tab folder has an icon. The dialog that names a folder ("Move to
+  folder…", and a folder's "Rename…") shows a palette of 24 outline
+  icons, the folder first and chosen to begin with; the chip leads with
+  the pick, and it is kept across restarts. A group an extension makes
+  gets the folder icon (osmena).
+- The address bar of a tab leads with an icon: the page's own at rest,
+  and while typing the icon of what Enter opens, a globe for a site
+  with no icon kept, a magnifier for a search (osmena).
 - On macOS a touchpad's pinch magnifies the page about the pointer, as
   Chromium's own pinch does: the picture grows where the fingers are, up
   to three times, and the page is not laid out again. It was a step of

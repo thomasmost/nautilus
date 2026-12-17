@@ -2828,6 +2828,7 @@ mod tests {
                     id: FolderId(7),
                     name: name.to_string(),
                     expanded,
+                    icon: Default::default(),
                 }];
             }
             one.tabs = vec![first, tab(2, "b")];
@@ -2993,6 +2994,7 @@ mod tests {
                 id: FolderId(7),
                 name: name.to_string(),
                 expanded: true,
+                icon: Default::default(),
             }];
             snapshot(vec![one])
         };

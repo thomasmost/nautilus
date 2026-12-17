@@ -163,6 +163,7 @@ pub(crate) mod tests {
             id: FolderId(7),
             name: "Work".to_string(),
             expanded: true,
+            icon: Default::default(),
         }];
         let panel = SidePanel {
             extension: "abcdefghijklmnopabcdefghijklmnop".to_string(),

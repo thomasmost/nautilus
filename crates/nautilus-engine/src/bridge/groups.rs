@@ -465,6 +465,7 @@ mod tests {
             id: FolderId(id),
             name: name.to_string(),
             expanded,
+            icon: Default::default(),
         }
     }
 

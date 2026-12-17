@@ -114,8 +114,9 @@ this repository holds only what is Chromium's.
   menu imports and exports an HTML bookmarks file; bookmarks appear
   among the address bar's suggestions with a star.
 - **Tab folders and bookmark groups.** Fold a selection of tabs behind
-  one chip in the strip, or bookmark it as a named group to reopen from
-  the menu.
+  one chip in the strip, with a name and an icon of your choosing, open
+  a new tab straight into a folder from its chip's menu, or bookmark a
+  selection as a named group to reopen from the menu.
 - **Chromium's right-click menu.** Open a link in a new tab or window,
   save or copy it, copy or save an image, loop a video, copy, paste, or
   search selected text, print, view the source, or inspect an element in
