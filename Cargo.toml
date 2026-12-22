@@ -16,10 +16,10 @@ publish = false
 # at once. For local work, patch the source to a checkout in
 # ~/.cargo/config.toml (see osmena's README). winit, egui, and glow come
 # through these crates, pinned there.
-osmena-core = { git = "https://github.com/thomasmost/osmena", rev = "a412e6f63d4b63119ee1169f2068963659bf0cb2" }
-osmena-engine = { git = "https://github.com/thomasmost/osmena", rev = "a412e6f63d4b63119ee1169f2068963659bf0cb2" }
-osmena-shell = { git = "https://github.com/thomasmost/osmena", rev = "a412e6f63d4b63119ee1169f2068963659bf0cb2" }
-osmena-xtask = { git = "https://github.com/thomasmost/osmena", rev = "a412e6f63d4b63119ee1169f2068963659bf0cb2" }
+osmena-core = { git = "https://github.com/thomasmost/osmena", rev = "a1887dbccb6b36fa63061574a42bdfa4598f0101" }
+osmena-engine = { git = "https://github.com/thomasmost/osmena", rev = "a1887dbccb6b36fa63061574a42bdfa4598f0101" }
+osmena-shell = { git = "https://github.com/thomasmost/osmena", rev = "a1887dbccb6b36fa63061574a42bdfa4598f0101" }
+osmena-xtask = { git = "https://github.com/thomasmost/osmena", rev = "a1887dbccb6b36fa63061574a42bdfa4598f0101" }
 raw-window-handle = "0.6"
 dpi = "0.1"
 keyboard-types = { version = "0.8.3", features = ["serde"] }

@@ -1346,6 +1346,15 @@ mod native {
                 if host.is_none_or(|host| host.send_dev_tools_message(Some(&bytes)) == 0) {
                     log::warn!("TEST HOOK: command {number} could not be sent");
                 }
+            } else if command.get("close_tab").is_some() {
+                // The strip's × cannot be clicked from a script: the model
+                // hears that the active tab closed, and closes it the way
+                // it does for the × (`TabHost::close_tab`).
+                let tab = self.control_tab();
+                if let Some(tab) = tab {
+                    self.delegate.push(osmena_core::EngineEvent::TabClosed(tab));
+                }
+                log::info!("TEST HOOK: command {number}: close_tab {tab:?}");
             } else if command.get("table").is_some() {
                 log::info!("TEST HOOK: command {number}: table");
                 self.bridge.log_table();

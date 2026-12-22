@@ -561,6 +561,8 @@ impl osmena_engine::Engine for Engine {
         self.extensions.poll_bridge();
         let started = Instant::now();
         cef::do_message_loop_work();
+        // A closed tab's browser that stayed for a download goes with it.
+        self.delegate.sweep_lingering();
         // A view hidden for `FRAME_RELEASE_AFTER` gives its frame back.
         crate::popup_pause::release_hidden_frames(Instant::now());
         // Sleep questions whose page answered, or that have waited long
@@ -742,6 +744,7 @@ impl Drop for Engine {
             }
         }
         self.extensions.shutdown();
+        self.delegate.end_lingering();
         let deadline = Instant::now() + Duration::from_secs(3);
         while (self.delegate.live_browsers() > 0 || !self.extensions.is_closed())
             && Instant::now() < deadline

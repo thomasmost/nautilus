@@ -93,7 +93,8 @@ this repository holds only what is Chromium's.
   names) under their names; a button at the toolbar's right end fills a
   ring as they arrive and opens a list (Ctrl+J) with pause, resume,
   cancel, open, show in folder, retry and clear; quitting mid-download
-  asks first.
+  asks first. A download goes on when its tab is closed, and a tab opened
+  only for a file closes itself.
 - **Page zoom.** Ctrl and + or − (or the wheel) zoom the page through
   Chromium's steps; every tab on the site follows and the site remembers
   its level; a chip beside the address bar shows it; Ctrl+0 resets.
@@ -1084,7 +1085,13 @@ engine glue. Each item must pass.
     program, Show in folder selects it in Explorer, × forgets it. Load
     a large file: the ring on the button fills as it arrives, the row
     shows received of total and the speed, Pause and Resume work, and
-    Cmd+Q asks before quitting; Cancel leaves a row with Retry.
+    Cmd+Q asks before quitting; Cancel leaves a row with Retry. Click a
+    link that opens a file in a new tab: the tab goes by itself, the page
+    is shown again and the ring fills. Close the tab a download came from:
+    the ring goes on. On a Mac, `python3 -I ci/downloads/run.py` checks both
+    on a bundle built with `--features test-hooks`. By hand only: the same
+    link with "ask where to save" on, where the tab goes once the place is
+    chosen or the dialog cancelled.
 19. **Session restore.** Turn on "Continue where you left off" in
     Settings, open a second tab, move the window, quit. Launch again:
     the window is where it was with both tabs, the one that was active
@@ -1437,8 +1444,8 @@ disabled in it. A rerun of a workflow run replaces that run's release.
   the tab that opened it is open, since it would come back without its
   `window.opener` (the run log says "a window it opened is still open",
   osmena's words for the other case); one with a download it started still
-  going or paused, since nobody has checked that a download outlives its
-  browser; and one whose page does not answer the check within two seconds.
+  going or paused, since Chromium ends a download with the browser it came
+  from; and one whose page does not answer the check within two seconds.
 - **A hidden tab's pixels.** A tab behind another for 30 s lets its pixels go,
   in the engine and in the window, and is white when shown again until its page
   paints (how long is for checklist item 36 to say). The active tab of a

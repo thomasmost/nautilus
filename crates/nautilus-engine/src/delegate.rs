@@ -7,7 +7,7 @@
 //! pump is external), so plain `RefCell`s suffice.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -23,18 +23,20 @@ use cef::{
     ImplContextMenuHandler, ImplContextMenuParams, ImplDevToolsMessageObserver, ImplDialogHandler,
     ImplDisplayHandler, ImplDownloadHandler, ImplDownloadImageCallback, ImplDownloadItem,
     ImplDragData, ImplFileDialogCallback, ImplFindHandler, ImplFrame, ImplImage,
-    ImplKeyboardHandler, ImplLifeSpanHandler, ImplLoadHandler, ImplMediaAccessCallback,
-    ImplPermissionHandler, ImplRenderHandler, ImplRequest, ImplRequestContext, ImplRequestHandler,
-    ImplRunContextMenuCallback, KeyEvent, KeyEventType, KeyboardHandler, LifeSpanHandler,
-    LoadHandler, LogSeverity, MediaAccessCallback, MenuModel, PaintElementType, PermissionHandler,
-    ProcessId, ProcessMessage, Rect, Registration, RenderHandler, Request, RequestContext,
-    RequestHandler, RunContextMenuCallback, ScreenInfo, TerminationStatus, TransitionType,
-    UnresponsiveProcessCallback, WindowOpenDisposition, WrapClient, WrapContextMenuHandler,
-    WrapDevToolsMessageObserver, WrapDialogHandler, WrapDisplayHandler, WrapDownloadHandler,
-    WrapDownloadImageCallback, WrapFindHandler, WrapKeyboardHandler, WrapLifeSpanHandler,
-    WrapLoadHandler, WrapPermissionHandler, WrapRenderHandler, WrapRequestHandler, wrap_client,
-    wrap_context_menu_handler, wrap_dev_tools_message_observer, wrap_dialog_handler,
-    wrap_display_handler, wrap_download_handler, wrap_download_image_callback, wrap_find_handler,
+    ImplJsdialogCallback, ImplJsdialogHandler, ImplKeyboardHandler, ImplLifeSpanHandler,
+    ImplLoadHandler, ImplMediaAccessCallback, ImplPermissionHandler, ImplRenderHandler,
+    ImplRequest, ImplRequestContext, ImplRequestHandler, ImplRunContextMenuCallback,
+    JsdialogCallback, JsdialogHandler, JsdialogType, KeyEvent, KeyEventType, KeyboardHandler,
+    LifeSpanHandler, LoadHandler, LogSeverity, MediaAccessCallback, MenuModel, PaintElementType,
+    PermissionHandler, ProcessId, ProcessMessage, Rect, Registration, RenderHandler, Request,
+    RequestContext, RequestHandler, RunContextMenuCallback, ScreenInfo, TerminationStatus,
+    TransitionType, UnresponsiveProcessCallback, WindowOpenDisposition, WrapClient,
+    WrapContextMenuHandler, WrapDevToolsMessageObserver, WrapDialogHandler, WrapDisplayHandler,
+    WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler, WrapJsdialogHandler,
+    WrapKeyboardHandler, WrapLifeSpanHandler, WrapLoadHandler, WrapPermissionHandler,
+    WrapRenderHandler, WrapRequestHandler, wrap_client, wrap_context_menu_handler,
+    wrap_dev_tools_message_observer, wrap_dialog_handler, wrap_display_handler,
+    wrap_download_handler, wrap_download_image_callback, wrap_find_handler, wrap_jsdialog_handler,
     wrap_keyboard_handler, wrap_life_span_handler, wrap_load_handler, wrap_permission_handler,
     wrap_render_handler, wrap_request_handler,
 };
@@ -131,9 +133,12 @@ pub(crate) struct DelegateState {
     /// is going, by Chromium's id for it.
     downloads: RefCell<HashMap<u32, DownloadItemCallback>>,
     /// The tab each running download was started from, by Chromium's
-    /// download id: a tab with one is not put to sleep, since nobody has
-    /// checked that a download outlives its browser.
+    /// download id: a tab with one is not put to sleep.
     download_tabs: RefCell<HashMap<u32, TabId>>,
+    /// Closed views whose downloads are still going, with their browsers
+    /// (`close_view`): Chromium's side of a download ends with the browser
+    /// it was started from, so the browser goes when the last one ends.
+    lingering: RefCell<Vec<(Rc<ViewState>, Browser)>>,
     /// Sleep questions in flight, by DevTools message id.
     sleep_asks: RefCell<HashMap<i32, SleepAsk>>,
     /// Their results as the observers heard them, for the next turn.
@@ -255,6 +260,59 @@ impl DelegateState {
             }
             _ => {
                 tabs.remove(&id);
+            }
+        }
+    }
+
+    /// Close `view`'s browser: at once, or, while a download it started is
+    /// still going, when that ends (`sweep_lingering`). CEF aborts every
+    /// request of a browser that is destroyed, a download's among them, so
+    /// until then the browser stays, hidden, muted and silent to the model,
+    /// with its page unloaded: only the download outlives the tab.
+    pub(crate) fn close_view(&self, view: Rc<ViewState>, browser: Browser) {
+        view.closing.set(true);
+        let Some(host) = browser.host() else {
+            return;
+        };
+        if !view.downloading() {
+            host.close_browser(1);
+            return;
+        }
+        log::info!(
+            "tab {}: closed; its browser stays until its download ends",
+            view.label()
+        );
+        view.linger();
+        host.set_audio_muted(1);
+        host.was_hidden(1);
+        if view.paged.get()
+            && let Some(frame) = browser.main_frame()
+        {
+            frame.load_url(Some(&CefString::from("about:blank")));
+        }
+        self.lingering.borrow_mut().push((view, browser));
+    }
+
+    /// Close the browsers that stayed for a download that has ended. Called
+    /// on the engine's turn, never from a CEF callback.
+    pub(crate) fn sweep_lingering(&self) {
+        self.close_lingering(|view| !view.downloading());
+    }
+
+    /// The profile is closing: its downloads end with it.
+    pub(crate) fn end_lingering(&self) {
+        self.close_lingering(|_| true);
+    }
+
+    fn close_lingering(&self, done: impl Fn(&ViewState) -> bool) {
+        let ended: Vec<(Rc<ViewState>, Browser)> = self
+            .lingering
+            .borrow_mut()
+            .extract_if(.., |(view, _)| done(view))
+            .collect();
+        for (_, browser) in ended {
+            if let Some(host) = browser.host() {
+                host.close_browser(1);
             }
         }
     }
@@ -519,6 +577,13 @@ impl DelegateState {
             drop(taken);
         }
         drop(focused);
+        // A lingering browser that went by itself.
+        let gone: Vec<(Rc<ViewState>, Browser)> = self
+            .lingering
+            .borrow_mut()
+            .extract_if(.., |(_, browser)| browser.identifier() == id)
+            .collect();
+        drop(gone);
         self.forget_views(id);
     }
 
@@ -720,7 +785,7 @@ impl DelegateState {
     /// `background` when it should open beside the opener without taking
     /// its place.
     pub(crate) fn request_tab(&self, opener: TabId, url: Url, background: bool) {
-        self.request(opener, Pending::Url(url), background);
+        self.request(opener, Pending::Url { opener, url }, background);
     }
 
     /// Record that Chromium created `browser` for a popup of `opener`
@@ -754,7 +819,7 @@ pub(crate) enum Pending {
     /// A URL to load in a browser of its own, unrelated to the page that
     /// asked (a middle- or Ctrl-click on a link, a tab Chromium opened
     /// on its own).
-    Url(Url),
+    Url { opener: TabId, url: Url },
     /// A popup Chromium created itself, so that it and its opener keep
     /// their handles to each other (`window.open`'s result,
     /// `window.opener`, a window found again by its name).
@@ -768,10 +833,8 @@ impl Pending {
     /// Nothing adopted the tab: a popup's browser is closed.
     pub(crate) fn discard(self) {
         if let Pending::Popup { view, browser } = self {
-            view.closing.set(true);
-            if let Some(host) = browser.host() {
-                host.close_browser(1);
-            }
+            let delegate = view.delegate.clone();
+            delegate.close_view(view, browser);
         }
     }
 }
@@ -898,6 +961,19 @@ pub(crate) struct ViewState {
     /// put to sleep while this view is open: the engine cannot tell whether
     /// the new page kept its `window.opener`, and if it did, that would die.
     opened_by: Cell<Option<TabId>>,
+    /// The tab whose page asked for this one, by a link or a script, until
+    /// a download turns out to be what it was opened for
+    /// (`ViewState::was_download`); `None` for a tab the user opened.
+    pub asked_by: Cell<Option<TabId>>,
+    /// Whether a page (a document, `about:blank` included) has ever begun
+    /// to load in the view: an address that is a download never brings one.
+    paged: Cell<bool>,
+    /// The downloads started from this view that are still going, by
+    /// Chromium's ids.
+    downloads: RefCell<HashSet<u32>>,
+    /// The tab is closed and the browser stays for its downloads
+    /// (`DelegateState::close_view`): the view reports nothing as a tab.
+    lingering: Cell<bool>,
     /// The native window the tab belongs to, which a popup of this tab
     /// belongs to as well.
     pub parent: cef::sys::cef_window_handle_t,
@@ -1179,6 +1255,59 @@ impl ViewState {
         }
     }
 
+    /// A download started from this view is `running`, or has ended.
+    fn note_download(&self, id: u32, running: bool) {
+        if running {
+            self.downloads.borrow_mut().insert(id);
+        } else {
+            self.downloads.borrow_mut().remove(&id);
+        }
+        // A closed tab owns nothing any more.
+        let tab = self.tab.get().filter(|_| !self.lingering.get());
+        self.delegate.note_download(id, tab, running);
+    }
+
+    /// Whether a download started from this view is still going.
+    pub(crate) fn downloading(&self) -> bool {
+        !self.downloads.borrow().is_empty()
+    }
+
+    /// A download began in this view. If the view is a tab a page opened and
+    /// no page ever came to it, the download is all it was for: the model is
+    /// told, once, and closes it.
+    fn was_download(&self) {
+        if self.paged.get() || self.closing.get() {
+            return;
+        }
+        if let Some(opener) = self.asked_by.take() {
+            log::debug!("tab {}: opened for a download only", self.label());
+            self.report(move |tab| EngineEvent::TabWasDownload { tab, opener });
+        }
+    }
+
+    /// The tab is closed and the browser stays: let go of its pixels and of
+    /// all it held for its page.
+    fn linger(&self) {
+        self.lingering.set(true);
+        self.note_hidden(Instant::now());
+        self.let_go();
+        self.frame.borrow_mut().release();
+        let accel = self.accel.borrow_mut().take();
+        drop(accel);
+    }
+
+    /// The view is going, or its page is: what it held for the renderer is
+    /// let go of, so no callback is left unanswered.
+    fn let_go(&self) {
+        let ended = self.renderer_ended();
+        for (callback, _) in ended.media {
+            callback.cancel();
+        }
+        drop(ended.callback);
+        drop(ended.drag);
+        drop(ended.menu);
+    }
+
     /// Report an event that names no tab.
     fn push(&self, event: EngineEvent) {
         self.delegate.push(event);
@@ -1199,6 +1328,10 @@ impl ViewState {
             held: RefCell::new(Vec::new()),
             popup: Cell::new(None),
             opened_by: Cell::new(None),
+            asked_by: Cell::new(None),
+            paged: Cell::new(false),
+            downloads: RefCell::new(HashSet::new()),
+            lingering: Cell::new(false),
             parent,
             delegate,
             dip_size: Cell::new(dip_size),
@@ -1280,6 +1413,7 @@ impl ViewState {
             tab: Cell::new(None),
             popup: Cell::new(Some(PopupRequest { opener, background })),
             opened_by: Cell::new(Some(opener)),
+            asked_by: Cell::new(Some(opener)),
             ..ViewState::new(
                 opener,
                 self.delegate.clone(),
@@ -1321,6 +1455,9 @@ impl ViewState {
     /// view becomes a tab. A side panel's view says only what a panel
     /// may (`panel_reports`).
     pub(crate) fn report(&self, event: impl FnOnce(TabId) -> EngineEvent + 'static) {
+        if self.lingering.get() {
+            return;
+        }
         match self.tab.get() {
             Some(tab) => {
                 let event = event(tab);
@@ -1402,6 +1539,7 @@ pub(crate) fn client_for(view: Rc<ViewState>) -> Client {
         permission: TabPermissionHandler::new(view.clone()),
         keyboard: TabKeyboardHandler::new(view.clone()),
         dialog,
+        jsdialog: TabJsdialogHandler::new(view.clone()),
         view,
     }))
 }
@@ -1419,6 +1557,7 @@ struct TabHandlers {
     permission: PermissionHandler,
     keyboard: KeyboardHandler,
     dialog: DialogHandler,
+    jsdialog: JsdialogHandler,
     view: Rc<ViewState>,
 }
 
@@ -1563,6 +1702,12 @@ wrap_client! {
 
         fn find_handler(&self) -> Option<FindHandler> {
             crate::guard::run("TabClient::find_handler", || Some(self.handlers.find.clone()))
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            crate::guard::run("TabClient::jsdialog_handler", || {
+                Some(self.handlers.jsdialog.clone())
+            })
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
@@ -2103,6 +2248,12 @@ wrap_life_span_handler! {
                         self.view.retire();
                     }
                     self.view.report(EngineEvent::TabClosed);
+                    if !self.view.is_panel() && self.view.downloading() {
+                        // Not yet: the browser would take its download with
+                        // it. The model closes the tab, and `close_view`
+                        // keeps the browser until the download ends.
+                        return 1;
+                    }
                 }
                 // Let the close proceed; `on_before_close` follows.
                 0
@@ -2121,13 +2272,7 @@ wrap_life_span_handler! {
                 // The view is going with its browser: what it held for a
                 // renderer that is gone is let go of here too, so an
                 // unresponsive callback is never left unanswered.
-                let ended = self.view.renderer_ended();
-                for (callback, _) in ended.media {
-                    callback.cancel();
-                }
-                drop(ended.callback);
-                drop(ended.drag);
-                drop(ended.menu);
+                self.view.let_go();
                 if let Some(browser) = browser {
                     delegate.forget_browser(browser);
                 }
@@ -2160,6 +2305,9 @@ wrap_load_handler! {
                     .filter(|f| f.is_main() != 0)
                     .map(|f| text(f.url()));
                 let main = main_url.is_some();
+                if main {
+                    self.view.paged.set(true);
+                }
                 if let Some(url) = &main_url {
                     log::debug!(
                         "tab {}: load started at {}",
@@ -3030,6 +3178,56 @@ wrap_find_handler! {
     }
 }
 
+// A closed tab whose browser stays for a download has its page unloaded
+// (`DelegateState::close_view`), and that page can no longer ask anything:
+// "Leave site?" is answered yes, and its other dialogs are not shown. For
+// every other tab the answer is 0, CEF's own dialogs, as with no handler.
+wrap_jsdialog_handler! {
+    struct TabJsdialogHandler {
+        view: Rc<ViewState>,
+    }
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _origin_url: Option<&CefString>,
+            _dialog_type: JsdialogType,
+            _message_text: Option<&CefString>,
+            _default_prompt_text: Option<&CefString>,
+            _callback: Option<&mut JsdialogCallback>,
+            suppress_message: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            crate::guard::run("TabJsdialogHandler::on_jsdialog", || {
+                if self.view.lingering.get()
+                    && let Some(suppress) = suppress_message
+                {
+                    *suppress = 1;
+                }
+                0
+            })
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: ::std::os::raw::c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> ::std::os::raw::c_int {
+            crate::guard::run("TabJsdialogHandler::on_before_unload_dialog", || {
+                match callback {
+                    Some(callback) if self.view.lingering.get() => {
+                        callback.cont(1, None);
+                        1
+                    }
+                    _ => 0,
+                }
+            })
+        }
+    }
+}
+
 wrap_download_handler! {
     struct TabDownloadHandler {
         view: Rc<ViewState>,
@@ -3077,6 +3275,11 @@ wrap_download_handler! {
                     return 0;
                 };
                 let policy = self.view.delegate.download_policy.borrow().clone();
+                // A Save As dialog belongs to the tab: that tab goes once the
+                // place is chosen (`on_download_updated`).
+                if policy.as_ref().is_some_and(|policy| !policy.ask) {
+                    self.view.was_download();
+                }
                 match policy {
                     Some(policy) => {
                         let name = if suggested.is_empty() {
@@ -3154,11 +3357,11 @@ wrap_download_handler! {
                     }
                 };
                 drop(displaced);
-                self.view.delegate.note_download(
-                    id,
-                    self.view.tab(),
-                    matches!(state, DownloadState::InProgress | DownloadState::Paused),
-                );
+                let running = matches!(state, DownloadState::InProgress | DownloadState::Paused);
+                self.view.note_download(id, running);
+                if !full_path.is_empty() || !running {
+                    self.view.was_download();
+                }
                 let Ok(url) = Url::parse(&url_text) else {
                     return;
                 };
@@ -3643,6 +3846,69 @@ mod tests {
             "a view with no tab owns nothing"
         );
         assert_eq!(delegate.downloads_of(TabId(6)), 1);
+    }
+
+    #[test]
+    fn a_view_is_downloading_until_its_last_download_ends() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        assert!(!tab.downloading());
+        tab.note_download(11, true);
+        tab.note_download(12, true);
+        tab.note_download(11, false);
+        assert!(tab.downloading());
+        assert_eq!(delegate.downloads_of(TabId(5)), 1);
+        // The tab closes and the browser stays: the download is the
+        // view's still, and no tab's.
+        tab.linger();
+        tab.note_download(12, true);
+        assert!(tab.downloading());
+        assert_eq!(delegate.downloads_of(TabId(5)), 0);
+        tab.note_download(12, false);
+        assert!(!tab.downloading());
+    }
+
+    #[test]
+    fn a_closed_tabs_view_that_stays_reports_nothing_as_a_tab() {
+        let delegate = Rc::new(DelegateState::default());
+        let tab = view(&delegate, TabId(5));
+        tab.report(EngineEvent::TabClosed);
+        assert_eq!(delegate.drain().len(), 1);
+        tab.linger();
+        tab.report(EngineEvent::TabClosed);
+        assert!(delegate.drain().is_empty());
+    }
+
+    #[test]
+    fn only_a_tab_a_page_opened_that_never_had_a_page_was_a_download() {
+        let was = |event: &EngineEvent| {
+            matches!(
+                event,
+                EngineEvent::TabWasDownload {
+                    tab: TabId(6),
+                    opener: TabId(5)
+                }
+            )
+        };
+        let delegate = Rc::new(DelegateState::default());
+        let opener = view(&delegate, TabId(5));
+        // A tab the user opened keeps its place.
+        opener.was_download();
+        assert!(delegate.drain().is_empty());
+        // A popup's is said once, and held until it is a tab.
+        let popup = opener.popup_of(TabId(5), false);
+        popup.was_download();
+        popup.was_download();
+        assert!(delegate.drain().is_empty());
+        popup.adopt(TabId(6));
+        let said = delegate.drain();
+        assert!(said.len() == 1 && was(&said[0]), "{said:?}");
+        // One that shows a page is a tab like any other.
+        let page = opener.popup_of(TabId(5), false);
+        page.adopt(TabId(6));
+        page.paged.set(true);
+        page.was_download();
+        assert!(delegate.drain().is_empty());
     }
 
     fn sleep_answers(delegate: &DelegateState) -> Vec<(TabId, SleepVerdict)> {

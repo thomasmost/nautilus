@@ -16,6 +16,11 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Fixed
 
+- A download goes on when the tab it was started from is closed. It
+  stopped, and the list showed it as going for ever.
+- A link or a script that opens a file in a new tab no longer leaves an
+  empty tab behind: the tab closes as the download starts, and the page it
+  came from is shown again.
 - The Launch Panel's field shows the icon of the site it completes to
   for any site that ever kept one. It showed a globe unless the site
   was a bookmark or among the most visited (osmena).

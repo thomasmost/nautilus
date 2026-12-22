@@ -614,8 +614,11 @@ impl TabHostApi for TabHost {
     fn adopt_tab(&mut self, pending: PendingTab, tab: TabId) -> bool {
         match self.delegate.take_pending(pending) {
             None => false,
-            Some(Pending::Url(url)) => {
+            Some(Pending::Url { opener, url }) => {
                 self.create_tab(tab, url);
+                if let Some(entry) = self.tabs.get(tab) {
+                    entry.view.asked_by.set(Some(opener));
+                }
                 true
             }
             Some(Pending::Popup { view, browser }) => {
@@ -640,7 +643,8 @@ impl TabHostApi for TabHost {
     }
 
     /// Close the tab's browser, and its developer tools if they are
-    /// open. It finishes closing on the message loop.
+    /// open. It finishes closing on the message loop, or once the
+    /// downloads started from it have ended (`DelegateState::close_view`).
     fn close_tab(&mut self, tab: TabId) {
         if let Some(entry) = self.tabs.take(tab) {
             // A closed tab is no longer the one a panel opens beside;
@@ -660,12 +664,12 @@ impl TabHostApi for TabHost {
             // Let go of the session after its borrow: it holds CEF drag data.
             let session = entry.view.drag.borrow_mut().take();
             drop(session);
-            if let Some(host) = entry.browser.host() {
-                if host.has_dev_tools() != 0 {
-                    host.close_dev_tools();
-                }
-                host.close_browser(1);
+            if let Some(host) = entry.browser.host()
+                && host.has_dev_tools() != 0
+            {
+                host.close_dev_tools();
             }
+            self.delegate.close_view(entry.view, entry.browser);
         }
     }
 
