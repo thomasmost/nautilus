@@ -10,6 +10,12 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- A new tab opens right of the current tab, in its folder when that is
+  expanded, and no longer at the end of the strip. A link from another
+  application and a bookmark group open there too (osmena `be0a1ef`).
+- Reopening a closed tab (Shift+Cmd+T, Ctrl+Shift+T) puts it back where it
+  was, in its folder, or as near as the strip now allows, also after a
+  restart that brings the windows back (osmena `be0a1ef`).
 - An expanded tab folder is one shape in the strip: its chip and its
   tabs share one body, which reaches a pixel over the tabs and a pixel
   past the last (osmena `a412e6f`).

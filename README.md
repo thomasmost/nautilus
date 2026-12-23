@@ -855,8 +855,8 @@ engine glue. Each item must pass.
    buttons enable and disable with the history and the pages change. Reload
    reloads the current page; while a page loads, a Stop button appears
    beside it and stops the load.
-4. **Tabs.** "+" or Cmd+T (Ctrl+T on Windows) opens a new tab, activates
-   it, and puts the keyboard focus in the address bar with its text
+4. **Tabs.** "+" or Cmd+T (Ctrl+T on Windows) opens a new tab right of
+   the current one, activates it, and puts the keyboard focus in the address bar with its text
    selected, so typing a URL and pressing Enter loads it in the new tab;
    clicking a tab title switches tabs and the address bar follows; "×" and
    middle-click close a tab and the neighbour to the right becomes active;
@@ -947,7 +947,7 @@ engine glue. Each item must pass.
    tabs, address bar, and page are independent, and closing one leaves the
    other working.
 10. **Shortcuts.** With Cmd on macOS or Ctrl on Windows: T new tab, W close
-   tab (also Ctrl+F4 on Windows), Shift+T reopens the last closed tab,
+   tab (also Ctrl+F4 on Windows), Shift+T reopens the last closed tab where it was,
    Shift+W close window, N new window, L focus the address bar with its
    text selected (also Alt+D on Windows), R reload (also F5 on Windows),
    period Stop, Shift+] and Shift+[ on macOS or Tab and
