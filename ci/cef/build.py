@@ -1270,16 +1270,22 @@ def recipe_checks():
         + "\n\n# a trailing note\n\n"
     )
     check("the same pin with other comments and whitespace has the same id", recipe_id(parse_pin(reworded), {}) == base)
-    for key in RECIPE_FIELDS:
+    # The fields come from the pin's own keys, not from RECIPE_FIELDS, which
+    # is the list under test: a field added to the pin and left out of the
+    # digest (or dropped from RECIPE_FIELDS) fails here.
+    fields = [key for key in PIN_KEYS if key != "patches"]
+    check("the recipe's fields are every pin key but the patches", set(RECIPE_FIELDS) == set(fields), f"got {sorted(RECIPE_FIELDS)}")
+    for key in fields:
         value = pin[key]
         changed = dict(pin, **{key: value + 1 if isinstance(value, int) else value + "x"})
         check(f"changing {key} changes the id", recipe_id(changed, {}) != base, "the id did not change")
     listed = parse_pin(sample_pin(patches=["lto.patch"]))
     one = recipe_id(listed, {"lto.patch": b"a patch\n"})
     check("a listed patch changes the id", one != base, "the id did not change")
+    # Same length as b"a patch\n": a digest of the length alone would pass it.
     check(
-        "a patch edited in place changes the id",
-        recipe_id(listed, {"lto.patch": b"a patch edited in place\n"}) != one,
+        "a patch edited in place, to the same length, changes the id",
+        recipe_id(listed, {"lto.patch": b"A patch\n"}) != one,
         "the id did not change",
     )
     renamed = dict(listed, patches=["other.patch"])
