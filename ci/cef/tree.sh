@@ -4,12 +4,11 @@
 #   ci/cef/tree.sh save    <work dir> <parts dir>
 #   ci/cef/tree.sh restore <work dir> <parts dir>
 #
-# The tree goes through tar and zstd into one file, which is then cut
-# into parts of 1 GB (an upload of many files resumes better than one
-# of tens of GB; writing the file first and cutting it after is twice
-# as fast as cutting a pipe). The tree is removed as it is packed: a
-# runner has no room for both. Test data that the build files do not
-# name is dropped first.
+# The tree goes through tar and zstd into one file, which is then split
+# into parts of a fixed size, 1 GB each (writing the file first and
+# cutting it after is twice as fast as cutting a pipe). The tree is
+# removed as it is packed: a runner has no room for both. Test data that
+# the build files do not name is dropped first.
 #
 # The build files name the tree's own path, so `save` records it
 # (work.txt) and `restore` puts the tree back there, whatever <work
@@ -28,6 +27,12 @@ whole="$parts/tree.tar.zst"
 
 tar=tar
 command -v gtar > /dev/null 2>&1 && tar=gtar
+# Which tar was chosen, and what it is: a log line on stderr (restore's
+# stdout is the work dir's path). No pipe: parameter expansion takes the
+# version's first line.
+tar_version=$("$tar" --version 2> /dev/null || true)
+tar_first_line=${tar_version%%$'\n'*}
+echo "tar: $(command -v "$tar") ($tar_first_line)" >&2
 
 # Git Bash's tar cannot make a link whose target comes later in the
 # archive, and exits 2 having unpacked everything else. Make those
@@ -35,7 +40,9 @@ command -v gtar > /dev/null 2>&1 && tar=gtar
 repair_links() {
   local errors=$1 dest=$2 line link target
   local pattern="^tar: (.+): Cannot create symlink to '(.+)': No such file or directory$"
-  if grep -Ev "Cannot create symlink to|Exiting with failure status" "$errors" | grep -q .; then
+  # One grep over the file, with no pipe: a grep -q that exits early
+  # would SIGPIPE an upstream grep under pipefail and read as "no errors".
+  if grep -Evq "Cannot create symlink to|Exiting with failure status" "$errors"; then
     return 1
   fi
   while IFS= read -r line; do
@@ -46,7 +53,7 @@ repair_links() {
     (
       cd "$(dirname "$link")" || exit 0
       MSYS=winsymlinks:nativestrict ln -s "$target" "$(basename "$link")" 2> /dev/null && exit 0
-      [ -e "$target" ] && cp -r "$target" "$(basename "$link")"
+      [ -e "$target" ] && cp -R "$target" "$(basename "$link")"
       exit 0
     )
   done < "$errors"
@@ -69,15 +76,22 @@ case "$mode" in
     # GNU tar removes each file once it is packed; a tar that cannot
     # (the one macOS ships) packs first and the tree is removed after.
     remove=""
-    if "$tar" --version 2> /dev/null | grep -q "GNU tar"; then
-      remove="--remove-files"
-    fi
+    case "$tar_version" in
+      *"GNU tar"*) remove="--remove-files" ;;
+    esac
     "$tar" $remove -C "$(dirname "$work")" -cf - "$(basename "$work")" \
       | zstd -q -T0 -10 --long=27 -o "$whole"
     rm -rf "$work"
     split -b 1000m "$whole" "$whole."
     rm "$whole"
-    ls -l "$parts" | awk '$5 ~ /^[0-9]+$/ { n += 1; total += $5 } END { printf "saved %d files, %.1f GB\n", n, total / 1e9 }'
+    # Counts the tree's parts only (work.txt is a line of metadata, not tree).
+    count=0
+    bytes=0
+    for part in "$whole".??; do
+      count=$((count + 1))
+      bytes=$((bytes + $(wc -c < "$part" | tr -d ' ')))
+    done
+    awk -v n="$count" -v b="$bytes" 'BEGIN { printf "saved the tree in %d part(s), %.1f GB\n", n, b / 1e9 }'
     ;;
   restore)
     if ! ls "$whole".?? > /dev/null 2>&1; then
