@@ -119,6 +119,8 @@ jobs:
       - macos-arm64-7
       - macos-arm64-8
     if: always()
+    # No token: the verdict reads only the needs context, not the API.
+    permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
