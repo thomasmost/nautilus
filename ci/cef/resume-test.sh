@@ -244,8 +244,8 @@ run_object "$root/others" .github/workflows/cef.yml "$repo" "$real_sha"
 artifacts "$root/others" cef-archive-macos-x64 cef-tree-windows-x64-4 cef-tree-macos-x64-7
 commit_file "$root/others" "$real_sha" ci/cef/pin.toml "$plain_pin"
 run_case others
-check "other targets' artifacts are ignored: the chain starts afresh" \
-  "$([ "$code" -eq 0 ] && grep -q 'starting afresh' <<< "$output" && [ ! -s "$outdir" ] && [ -z "$(downloads)" ] && echo true || echo false)" \
+check "other targets' artifacts are ignored: the chain starts afresh, with a warning" \
+  "$([ "$code" -eq 0 ] && grep -q -F "::warning::run 51649356415 left nothing unexpired for macos-arm64: starting afresh" <<< "$output" && [ ! -s "$outdir" ] && [ -z "$(downloads)" ] && echo true || echo false)" \
   "code $code, output $output"
 
 # 8. Expired artifacts are ignored: an expired archive and the expired tree 5 are not taken; tree 4 is.
@@ -262,8 +262,8 @@ run_object "$root/nothing" .github/workflows/cef.yml "$repo" "$real_sha"
 artifacts "$root/nothing"
 commit_file "$root/nothing" "$real_sha" ci/cef/pin.toml "$plain_pin"
 run_case nothing
-check "nothing left for the target: the chain starts afresh" \
-  "$([ "$code" -eq 0 ] && grep -q 'starting afresh' <<< "$output" && [ ! -s "$outdir" ] && echo true || echo false)" \
+check "nothing left for the target: the chain starts afresh, with a warning" \
+  "$([ "$code" -eq 0 ] && grep -q -F "::warning::run 51649356415 left nothing unexpired for macos-arm64: starting afresh" <<< "$output" && [ ! -s "$outdir" ] && echo true || echo false)" \
   "code $code, output $output"
 
 # 10. A commit with no pin is refused.

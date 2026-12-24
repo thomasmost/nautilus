@@ -6,7 +6,8 @@
 #                 to $WORK/publish, and the stage does no build
 #   kind=tree     the run saved a tree of this target: the newest one is
 #                 downloaded to $PARTS, and the stage restores it
-#   (neither)     the run left nothing for this target: the chain starts afresh
+#   (neither)     the run left nothing unexpired for this target: the chain
+#                 starts afresh, with a ::warning:: that says so
 #
 # Refused (::error::, exit 1) unless the run is cef.yml's run in this
 # repository, and was built from this checkout's recipe: build.py's
@@ -114,5 +115,5 @@ if [ -n "$tree" ]; then
   gh run download "$RESUME" --repo "$REPO" --name "$tree" --dir "$PARTS"
   echo "kind=tree" >> "$GITHUB_OUTPUT"
 else
-  echo "run $RESUME left nothing for $TARGET: starting afresh"
+  echo "::warning::run $RESUME left nothing unexpired for $TARGET: starting afresh"
 fi
