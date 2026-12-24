@@ -1,7 +1,8 @@
 # The CEF the stable channel is built against, and how it is built.
-# ci/cef/build.py reads this file and nothing else; a change here on
-# main starts a CEF build (.github/workflows/cef.yml). xtask's tests
-# hold cef_version to the cef crate in Cargo.lock.
+# ci/cef/build.py reads this file and nothing else. Nothing starts a CEF
+# build from a change here yet: .github/workflows/cef.yml is started by
+# hand, by an admin. xtask's tests hold cef_version to the cef crate in
+# Cargo.lock.
 
 # CEF's version, as the cef crate's build metadata has it.
 cef_version = "156.0.31"
