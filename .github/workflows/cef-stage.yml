@@ -1,7 +1,10 @@
 # One stage of the chained CEF build: restore the tree the stage before
 # left, go on building until the time is spent, and save the tree; or,
 # when the build is finished and verified, upload the archive. Called
-# by cef.yml once per stage and target.
+# by cef.yml once per stage and target. Stage 1 may carry on from what
+# another run (resume_run_id) left for its target: a finished archive
+# is taken as it is, else the newest saved tree is restored, else the
+# chain starts afresh.
 name: CEF stage
 
 on:
@@ -24,7 +27,7 @@ on:
         type: number
         default: 0
       resume_run_id:
-        description: A run whose saved tree stage 1 starts from; empty to start afresh
+        description: A run whose archive or saved tree stage 1 carries on from; empty to start afresh
         required: false
         type: string
         default: ""
@@ -37,6 +40,10 @@ permissions:
   contents: read
   actions: write
 
+defaults:
+  run:
+    shell: bash
+
 env:
   # Minutes from the job's start after which ninja is stopped, leaving
   # the rest of the six hours to save the tree.
@@ -47,11 +54,15 @@ jobs:
     name: ${{ inputs.target }} stage ${{ inputs.stage }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 355
+    # A stage that carried an archive over is done; otherwise the build's
+    # own word (running, done or failed) is the stage's.
     outputs:
-      status: ${{ steps.build.outputs.status }}
+      status: ${{ steps.carried.outputs.status || steps.build.outputs.status }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: ${{ inputs.target }}
     steps:
       - name: Note when the job started
-        shell: bash
         run: echo "STOP_AT=$(( $(date +%s) + BUDGET_MINUTES * 60 ))" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7
@@ -62,7 +73,6 @@ jobs:
 
       - name: Free disk and choose where the tree goes (macOS)
         if: runner.os == 'macOS'
-        shell: bash
         run: |
           df -h /
           # One Xcode for every stage: compile commands name its path,
@@ -87,6 +97,10 @@ jobs:
             echo "PARTS=/Users/runner/cef-parts"
           } >> "$GITHUB_ENV"
 
+      - name: Free disk and choose where the tree goes (Windows)
+        if: runner.os == 'Windows'
+        run: bash ci/cef/windows-prepare.sh
+
       - name: The tree of the stage before
         if: inputs.stage > 1
         uses: actions/download-artifact@v8
@@ -94,42 +108,54 @@ jobs:
           name: cef-tree-${{ inputs.target }}-${{ inputs.previous }}
           path: ${{ env.PARTS }}
 
-      - name: The tree of another run
+      # resume_run_id: carry on from whatever that run left for this
+      # target. A finished archive is taken as it is (it passed verify
+      # there); else the newest saved tree; else the chain starts afresh.
+      - name: What another run left
+        id: carried
         if: inputs.stage == 1 && inputs.resume_run_id != ''
-        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          # Passed in, never written into the script: the input is text.
-          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
-          TARGET: ${{ inputs.target }}
+          RESUME: ${{ inputs.resume_run_id }}
           REPO: ${{ github.repository }}
         run: |
-          if [[ ! $RESUME_RUN_ID =~ ^[0-9]+$ ]]; then
-            echo "::error::resume_run_id must be a run id (digits only), not '$RESUME_RUN_ID'"
+          # Passed in, never written into the script: the input is text.
+          if [[ ! $RESUME =~ ^[0-9]+$ ]]; then
+            echo "::error::resume_run_id must be a run id (digits only), not '$RESUME'"
             exit 1
           fi
-          # The newest tree that run saved for this target.
-          name=$(gh api "repos/$REPO/actions/runs/$RESUME_RUN_ID/artifacts" --paginate \
-            --jq '.artifacts[] | select(.expired == false) | .name' \
-            | grep "^cef-tree-$TARGET-" | sort -t- -k5 -n | tail -1 || true)
-          if [ -z "$name" ]; then
-            echo "::error::run $RESUME_RUN_ID holds no saved tree for $TARGET"
-            exit 1
+          names=$(gh api "repos/$REPO/actions/runs/$RESUME/artifacts" --paginate \
+            --jq '.artifacts[] | select(.expired == false) | .name')
+          if grep -q -x -F "cef-archive-$TARGET" <<< "$names"; then
+            echo "run $RESUME finished $TARGET: taking its archive"
+            mkdir -p "$WORK/publish"
+            gh run download "$RESUME" --repo "$REPO" --name "cef-archive-$TARGET" --dir "$WORK/publish"
+            ls -l "$WORK/publish"
+            echo "status=done" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "resuming from $name of run $RESUME_RUN_ID"
-          gh run download "$RESUME_RUN_ID" --repo "$REPO" --name "$name" --dir "$PARTS"
+          # The newest tree that run saved for this target: the stage number
+          # is the name's last field, whatever the target's hyphens.
+          tree=$(grep "^cef-tree-$TARGET-" <<< "$names" \
+            | awk -F- '{ print $NF "\t" $0 }' | sort -n -k1,1 | tail -1 | cut -f2- || true)
+          if [ -n "$tree" ]; then
+            echo "resuming from $tree of run $RESUME"
+            mkdir -p "$PARTS"
+            gh run download "$RESUME" --repo "$REPO" --name "$tree" --dir "$PARTS"
+            echo "kind=tree" >> "$GITHUB_OUTPUT"
+          else
+            echo "run $RESUME left nothing for $TARGET: starting afresh"
+          fi
 
       - name: Restore the tree
-        if: inputs.stage > 1 || inputs.resume_run_id != ''
-        shell: bash
+        if: inputs.stage > 1 || steps.carried.outputs.kind == 'tree'
         run: bash ci/cef/tree.sh restore "$WORK" "$PARTS"
 
       - name: Build
         id: build
-        shell: bash
+        if: steps.carried.outputs.status != 'done'
         run: |
           set +e
-          python -I ci/cef/build.py stage --target "${{ inputs.target }}" --work "$WORK" --stop-at "$STOP_AT"
+          python -I ci/cef/build.py stage --target "$TARGET" --work "$WORK" --stop-at "$STOP_AT"
           code=$?
           # 0: done. 3: the time was spent, a later stage goes on. Anything
           # else is a failure, and the tree is still saved below so that a
@@ -141,7 +167,7 @@ jobs:
           exit 0
 
       - name: The archive
-        if: steps.build.outputs.status == 'done'
+        if: steps.carried.outputs.status == 'done' || steps.build.outputs.status == 'done'
         uses: actions/upload-artifact@v7
         with:
           name: cef-archive-${{ inputs.target }}
@@ -151,12 +177,11 @@ jobs:
           if-no-files-found: error
 
       - name: Pack the tree
-        if: steps.build.outputs.status != 'done'
-        shell: bash
+        if: steps.carried.outputs.status != 'done' && steps.build.outputs.status != 'done'
         run: bash ci/cef/tree.sh save "$WORK" "$PARTS"
 
       - name: Save the tree
-        if: steps.build.outputs.status != 'done'
+        if: steps.carried.outputs.status != 'done' && steps.build.outputs.status != 'done'
         uses: actions/upload-artifact@v7
         with:
           name: cef-tree-${{ inputs.target }}-${{ inputs.stage }}
@@ -172,18 +197,22 @@ jobs:
       - name: Drop the tree of the stage before
         if: inputs.stage > 1 && steps.build.outputs.status != 'failed'
         continue-on-error: true
-        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
         run: |
-          id=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate \
-            --jq ".artifacts[] | select(.name == \"cef-tree-${{ inputs.target }}-${{ inputs.previous }}\") | .id")
-          [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
-          echo "dropped the tree of stage ${{ inputs.previous }}"
+          name="cef-tree-$TARGET-$PREVIOUS"
+          id=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --paginate \
+            --jq ".artifacts[] | select(.name == \"$name\") | .id")
+          [ -n "$id" ] && gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+          echo "dropped the tree of stage $PREVIOUS"
 
       - name: Fail a stage whose build failed
         if: steps.build.outputs.status == 'failed'
-        shell: bash
+        env:
+          STAGE: ${{ inputs.stage }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          echo "::error::the build failed; its tree is saved as cef-tree-${{ inputs.target }}-${{ inputs.stage }} for seven days. Fix, then run cef.yml with resume_run_id=${{ github.run_id }}"
+          echo "::error::the build failed; its tree is saved as cef-tree-$TARGET-$STAGE for seven days. Fix, then run cef.yml with resume_run_id=$RUN_ID"
           exit 1
