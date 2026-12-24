@@ -7,7 +7,8 @@
 # pin.toml and ffmpeg-revision-<target>.txt for each target. Each revision
 # is a link to its commit in Chromium's third_party/ffmpeg, one or several.
 # The CEF and Chromium versions are read by build.py's parser of the pin.
-# Exits 1 when a revision is not a commit id, or a version is missing or empty.
+# Exits 1 when a revision is not a commit id, or the pin is not usable (a
+# version is missing, empty or not a version); nothing is printed then.
 set -euo pipefail
 
 if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
@@ -17,10 +18,19 @@ fi
 dir=$1
 here=$(cd "$(dirname "$0")" && pwd)
 python=${PYTHON:-python3}
-cef=$("$python" -I "$here/build.py" pin-value cef_version --pin "$dir/pin.toml") \
-  || { echo "::error::the release's pin.toml has no usable cef_version" >&2; exit 1; }
-chromium=$("$python" -I "$here/build.py" pin-value chromium --pin "$dir/pin.toml") \
-  || { echo "::error::the release's pin.toml has no usable chromium" >&2; exit 1; }
+errfile=$(mktemp)
+trap 'rm -f "$errfile"' EXIT
+# build.py's parser checks every key of the pin at its first read, so a pin
+# that is unusable for one field is unusable here: the annotation gives the
+# parser's own reason (its first line, without the "[cef] FAILED: " prefix).
+pin_unusable() {
+  local reason
+  reason=$(sed 's/^\[cef\] FAILED: //' "$errfile" | head -n 1)
+  echo "::error::the release's pin.toml is not usable: $reason" >&2
+  exit 1
+}
+cef=$("$python" -I "$here/build.py" pin-value cef_version --pin "$dir/pin.toml" 2> "$errfile") || pin_unusable
+chromium=$("$python" -I "$here/build.py" pin-value chromium --pin "$dir/pin.toml" 2> "$errfile") || pin_unusable
 
 links=""
 count=0

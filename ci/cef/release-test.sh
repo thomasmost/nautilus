@@ -121,6 +121,9 @@ pin_text | sed 's/^cef_version = /cef_version    =    /; s/^chromium = /chromium
 notes_spaced=$(bash "$here/release-notes.sh" "$root/spaced")
 check "a respaced pin: the notes still name CEF and Chromium, not a blank" \
   "$(grep -q -F "$want_head" <<< "$notes_spaced" && echo true || echo false)" "$notes_spaced"
+check "a respaced pin: the respacing changed both version lines" \
+  "$(grep -Fxq 'cef_version    =    "156.0.31"' "$root/spaced/pin.toml" && grep -Fxq 'chromium   =    "156.0.8078.100"' "$root/spaced/pin.toml" && echo true || echo false)" \
+  "$(cat "$root/spaced/pin.toml")"
 
 # 7. A revision that is not a commit id is refused.
 mkdir -p "$root/bad"
@@ -146,23 +149,34 @@ for field in cef_version chromium; do
   code_blank=$?
   set -e
   err=$(cat "$root/blank-$field.err")
-  check "an empty $field: exit 1, an ::error:: naming it" \
-    "$([ "$code_blank" -eq 1 ] && grep -q "^::error::the release's pin.toml has no usable $field" <<< "$err" && echo true || echo false)" "code $code_blank: $err"
+  check "an empty $field: exit 1, and the annotation names it and says why" \
+    "$([ "$code_blank" -eq 1 ] && grep -Fxq "::error::the release's pin.toml is not usable: $root/blank-$field/pin.toml: $field is '', not a version" <<< "$err" && echo true || echo false)" "code $code_blank: $err"
   check "an empty $field: no notes are printed" "$([ -z "$notes" ] && echo true || echo false)" "$notes"
 done
 
-# 9. A pin with no chromium at all: the parser's reason is printed, the
-# notes are not, and the step fails with an ::error:: (the first field read,
-# cef_version, is the one that finds the pin unusable).
-mkdir -p "$root/missing-chromium"
-cp "$root/one/ffmpeg-revision-"*.txt "$root/missing-chromium/"
-pin_text | grep -v '^chromium = ' > "$root/missing-chromium/pin.toml"
-set +e
-notes=$(bash "$here/release-notes.sh" "$root/missing-chromium" 2> "$root/missing-chromium.err")
-code_missing=$?
-set -e
-check "a pin with no chromium: exit 1, the reason and an ::error::, no notes" \
-  "$([ "$code_missing" -eq 1 ] && [ -z "$notes" ] && grep -q 'pin.toml has no chromium' "$root/missing-chromium.err" && grep -q '^::error::' "$root/missing-chromium.err" && echo true || echo false)" "code $code_missing: $(cat "$root/missing-chromium.err")"
+# 9. A pin that is not usable for one field: the annotation is the parser's
+# reason for it (the first read finds it, whichever field is at fault), no
+# notes are printed, and the step fails. Three cases, the annotation exact.
+for scenario in missing-chromium missing-cef-version non-version; do
+  mkdir -p "$root/$scenario"
+  cp "$root/one/ffmpeg-revision-"*.txt "$root/$scenario/"
+  case $scenario in
+    missing-chromium) pin_text | grep -v '^chromium = ' > "$root/$scenario/pin.toml" ;;
+    missing-cef-version) pin_text | grep -v '^cef_version = ' > "$root/$scenario/pin.toml" ;;
+    non-version) pin_text | sed 's/^cef_version = "156.0.31"/cef_version = "156.0.31 beta"/' > "$root/$scenario/pin.toml" ;;
+  esac
+  case $scenario in
+    missing-chromium) want="pin.toml has no chromium" ;;
+    missing-cef-version) want="pin.toml has no cef_version" ;;
+    non-version) want="$root/non-version/pin.toml: cef_version is '156.0.31 beta', not a version" ;;
+  esac
+  set +e
+  notes=$(bash "$here/release-notes.sh" "$root/$scenario" 2> "$root/$scenario.err")
+  code_case=$?
+  set -e
+  check "$scenario: exit 1, no notes, and the annotation gives the reason" \
+    "$([ "$code_case" -eq 1 ] && [ -z "$notes" ] && grep -Fxq "::error::the release's pin.toml is not usable: $want" "$root/$scenario.err" && echo true || echo false)" "code $code_case: $(cat "$root/$scenario.err")"
+done
 
 echo "RESULT $([ "$fails" -eq 0 ] && echo PASS || echo "FAIL ($fails)")"
 [ "$fails" -eq 0 ]
