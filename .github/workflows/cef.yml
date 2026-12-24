@@ -66,12 +66,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: The CI scripts' trials
+        run: |
+          python -I ci/cef/build.py --self-test
+          bash ci/cef/resume-test.sh
+          bash ci/cef/verdict-test.sh
+          bash ci/cef/release-test.sh
       - name: Read the pin, and see whether there is anything to do
         id: pin
         env:
           FORCE: ${{ inputs.force }}
         run: |
-          python -I ci/cef/build.py --self-test
           tag=$(python -I ci/cef/build.py tag)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           names=$(gh release view "$tag" --json assets --jq '.assets[].name' 2> /dev/null || true)
@@ -267,44 +272,24 @@ jobs:
       - windows-x64-6
       - windows-x64-7
       - windows-x64-8
+    # Runs even when the run was cancelled: its report names the trees to
+    # resume from, which is what an admin needs after a cancel. It writes
+    # nothing and reads only the needs context and the checkout.
     if: always()
-    # No token: the verdict reads only the needs context, not the API.
+    # No token scope. The checkout reads a public repository's files, which
+    # needs none; the verdict itself reads only the needs context.
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Did each chain finish the build
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUN_ID: ${{ github.run_id }}
-        run: |
-          if [ "$(jq -r '.gate.result' <<< "$NEEDS")" != "success" ]; then
-            echo "::error::the gate did not pass, so no stage ran"
-            exit 1
-          fi
-          if [ "$(jq -r '.gate.outputs.go' <<< "$NEEDS")" != "true" ]; then
-            echo "nothing to do: the release already holds all three archives (force builds it again)"
-            exit 0
-          fi
-          status=0
-          for target in macos-arm64 macos-x64 windows-x64; do
-            failed=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS" | paste -sd ' ' -)
-            built=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.outputs.status == "done") | .key' <<< "$NEEDS" | paste -sd ' ' -)
-            running=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.outputs.status == "running") | .key' <<< "$NEEDS" | paste -sd ' ' -)
-            if [ -n "$failed" ]; then
-              echo "::error::$target: a stage failed or was cancelled: $failed. A failed stage saves its tree; to resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID"
-              status=1
-            elif [ -n "$built" ]; then
-              echo "$target: built, $built uploaded the archive"
-            elif [ -n "$running" ]; then
-              echo "::error::$target: the build is not finished: $running ended running, and no stage follows it. Its tree is saved. To go on, run cef.yml on the same branch with resume_run_id=$RUN_ID (gh workflow run cef.yml --ref <branch> -f resume_run_id=$RUN_ID)"
-              status=1
-            else
-              echo "::error::$target: no stage reported a state, so there is no archive"
-              status=1
-            fi
-          done
-          exit "$status"
+        run: bash ci/cef/verdict.sh
 
   # Runs when every chain has ended, however it ended, on main only:
   # it publishes when all three archives are there and fails, naming
@@ -314,7 +299,8 @@ jobs:
   publish:
     name: publish
     needs: [gate, macos-arm64-8, macos-x64-8, windows-x64-8]
-    if: always() && needs.gate.outputs.go == 'true' && github.ref == 'refs/heads/main'
+    # Not cancelled by a person: a cancelled run publishes nothing.
+    if: "!cancelled() && needs.gate.outputs.go == 'true' && github.ref == 'refs/heads/main'"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -331,18 +317,15 @@ jobs:
           path: dist
           merge-multiple: true
       - name: The release's files
-        run: bash ci/cef/release-files.sh dist
+        run: |
+          # With no archive at all, download-artifact leaves no dist: then
+          # release-files.sh names the nine missing files, not its usage.
+          mkdir -p dist
+          bash ci/cef/release-files.sh dist
       - name: Publish
         run: |
+          bash ci/cef/release-notes.sh dist > notes.md
           cd dist
-          ffmpeg=$(sort -u ffmpeg-revision-*.txt | paste -sd ' ' -)
-          cat > ../notes.md <<EOF
-          CEF $(sed -n 's/^cef_version = "\(.*\)"/\1/p' pin.toml) (Chromium $(sed -n 's/^chromium = "\(.*\)"/\1/p' pin.toml)), built from source by this repository's CEF workflow with the stock distribution's arguments plus \`proprietary_codecs=true ffmpeg_branding=Chrome\`: H.264 video and AAC audio. Nautilus's stable channel is built against it.
-
-          Each archive is a minimal CEF distribution under a plain name; its stock name is the one \`ci/cef/build.py name --target <target>\` prints. \`args-<target>.gn\` are the build arguments, \`pin.toml\` the recipe's input, \`SHA256SUMS\` the sums of all of them.
-
-          FFmpeg is compiled in, under the LGPL 2.1 or later, from Chromium's \`third_party/ffmpeg\` at ${ffmpeg}(https://chromium.googlesource.com/chromium/third_party/ffmpeg). Third-party notices are \`CREDITS.html\` in each archive; CEF's licence is \`LICENSE.txt\` there. H.264 and AAC are covered by patents; whoever distributes a build is responsible for the licences.
-          EOF
           files=(cef-*.tar.bz2 args-*.gn ffmpeg-revision-*.txt pin.toml SHA256SUMS)
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "the release $TAG exists: replacing its files"

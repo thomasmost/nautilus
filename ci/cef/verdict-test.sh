@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Trials of ci/cef/verdict.sh over the needs of a cef.yml run. Each case
+# builds the needs JSON that GitHub would give (a result and a status
+# output per stage; a stage that did not run is skipped with no outputs)
+# and checks the verdict's exit status and its lines.
+#
+#   bash ci/cef/verdict-test.sh
+#
+# Exit 0 when every row passes. Needs bash and jq.
+set -eo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+fails=0
+check() {
+  if [ "$2" = true ]; then
+    echo "PASS $1"
+  else
+    echo "FAIL $1: ${3:-}"
+    fails=$((fails + 1))
+  fi
+}
+
+# needs_json GATE_RESULT GATE_GO ARM64 X64 WIN: each target's stages as
+# "result:status" tokens, stage 1 first; "-" for no status output. Stages
+# after the last token are skipped.
+needs_json() {
+  local entries="\"gate\":{\"result\":\"$1\",\"outputs\":{\"go\":\"$2\",\"tag\":\"cef-156.0.31-r1\"}}"
+  local target spec tokens token result status n
+  for target in macos-arm64 macos-x64 windows-x64; do
+    case $target in
+      macos-arm64) spec=$3 ;;
+      macos-x64) spec=$4 ;;
+      *) spec=$5 ;;
+    esac
+    read -r -a tokens <<< "$spec"
+    for n in 1 2 3 4 5 6 7 8; do
+      token=${tokens[$((n - 1))]:-skipped:-}
+      result=${token%%:*}
+      status=${token#*:}
+      if [ "$status" = "-" ]; then
+        entries="$entries,\"$target-$n\":{\"result\":\"$result\",\"outputs\":{}}"
+      else
+        entries="$entries,\"$target-$n\":{\"result\":\"$result\",\"outputs\":{\"status\":\"$status\"}}"
+      fi
+    done
+  done
+  printf '{%s}\n' "$entries"
+}
+
+# verdict NAME NEEDS: runs the verdict over NEEDS, sets code and output.
+verdict() {
+  set +e
+  output=$(NEEDS="$2" RUN_ID=4242 bash "$here/verdict.sh" 2>&1)
+  code=$?
+  set -e
+}
+
+nothing_running="skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-"
+
+# 1. Each target built, at stages 1, 3 and 2: the archive of each is uploaded.
+verdict built "$(needs_json success true "success:done" "success:running success:running success:done" "success:running success:done")"
+check "built at stages 1, 3 and 2: exit 0" "$([ "$code" -eq 0 ] && echo true || echo false)" "code $code: $output"
+check "each target's line names the stage that uploaded its archive" \
+  "$(grep -q '^macos-arm64: built, macos-arm64-1 uploaded the archive$' <<< "$output" \
+    && grep -q '^macos-x64: built, macos-x64-3 uploaded the archive$' <<< "$output" \
+    && grep -q '^windows-x64: built, windows-x64-2 uploaded the archive$' <<< "$output" && echo true || echo false)" \
+  "$output"
+
+# 2. A chain that ran out of stages: one line naming its last stage only.
+eight="success:running success:running success:running success:running success:running success:running success:running success:running"
+verdict out-of-stages "$(needs_json success true "$eight" "success:done" "success:done")"
+ran_out=$(grep 'ran out of stages' <<< "$output" || true)
+check "a chain out of stages: exit 1" "$([ "$code" -eq 1 ] && echo true || echo false)" "code $code"
+check "a chain out of stages names only its last stage" \
+  "$([ "$(grep -o 'macos-arm64-[0-9]' <<< "$ran_out" | wc -l | tr -d ' ')" -eq 1 ] \
+    && grep -q 'macos-arm64-8 ended running' <<< "$ran_out" && echo true || echo false)" "$ran_out"
+check "a chain out of stages says its tree is saved, and how to go on" \
+  "$(grep -q 'Its tree is saved. To go on, run cef.yml on the same branch with resume_run_id=4242' <<< "$ran_out" && echo true || echo false)" "$ran_out"
+
+# 3. A stage failed at 2: the stage is named, and the tree wording is the new one.
+verdict failed-at-2 "$(needs_json success true "success:running failure:failed" "success:done" "success:done")"
+failed_line=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
+check "a failure at stage 2: exit 1, and stage 2 is named" \
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64: a stage failed or was cancelled: macos-arm64-2\.' <<< "$failed_line" && echo true || echo false)" \
+  "code $code: $output"
+check "a failure says the newest saved tree (this stage's, or the one before) is kept" \
+  "$(grep -q "The newest saved tree (this stage's, or the one before) is kept; to resume after a fix, run cef.yml on the same branch with resume_run_id=4242" <<< "$failed_line" && echo true || echo false)" \
+  "$failed_line"
+check "the failure line no longer says a failed stage saves its tree" \
+  "$(grep -q 'A failed stage saves its tree' <<< "$output" && echo false || echo true)" "$output"
+
+# 4. A stage cancelled at 1: the same wording, naming the cancelled stage.
+verdict cancelled-at-1 "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")"
+cancel_line=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
+check "a stage cancelled at 1: exit 1, and stage 1 is named" \
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$cancel_line" && echo true || echo false)" "$output"
+check "a cancelled stage gets the same wording" \
+  "$(grep -q "The newest saved tree (this stage's, or the one before) is kept" <<< "$cancel_line" && echo true || echo false)" "$cancel_line"
+
+# 5. A stage that failed before it reported (no status output): the failure line.
+verdict before-reporting "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")"
+check "a failure before reporting: exit 1, the failure line, not a tree-saving claim" \
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64: a stage failed or was cancelled: macos-arm64-1\.' <<< "$output" && ! grep -q 'A failed stage saves its tree' <<< "$output" && echo true || echo false)" "$output"
+
+# 6. Nothing to do: the gate said no, and every stage was skipped.
+verdict nothing "$(needs_json success false "$nothing_running" "$nothing_running" "$nothing_running")"
+check "nothing to do: exit 0 and the message" \
+  "$([ "$code" -eq 0 ] && grep -q '^nothing to do: the release already holds all three archives' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 7. The gate failed: no stage ran, and the verdict is a failure.
+verdict gate-failed "$(needs_json failure "" "$nothing_running" "$nothing_running" "$nothing_running")"
+check "a gate that failed: exit 1 and the message" \
+  "$([ "$code" -eq 1 ] && grep -q '^::error::the gate did not pass, so no stage ran' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 8. A stage with no state and no archive.
+verdict no-state "$(needs_json success true "success:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")"
+check "a stage that reported no state: exit 1" \
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64: no stage reported a state' <<< "$output" && echo true || echo false)" "$output"
+
+echo "RESULT $([ "$fails" -eq 0 ] && echo PASS || echo "FAIL ($fails)")"
+[ "$fails" -eq 0 ]
