@@ -20,9 +20,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 python=${PYTHON:-python3}
 errfile=$(mktemp)
 trap 'rm -f "$errfile"' EXIT
-# build.py's parser checks every key of the pin at its first read, so a pin
-# that is unusable for one field is unusable here: the annotation gives the
-# parser's own reason (its first line, without the "[cef] FAILED: " prefix).
+# Each read gives build.py's own reason when it fails (its first line, without
+# the "[cef] FAILED: " prefix): a missing or mistyped key fails the first
+# read, whichever field it is; a value that is not a version fails the read
+# of its own field.
 pin_unusable() {
   local reason
   reason=$(sed 's/^\[cef\] FAILED: //' "$errfile" | head -n 1)

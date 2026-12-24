@@ -135,11 +135,12 @@ check "a stage 1 failure of a resumed run: exit 1, and the advice names run 777"
 check "a stage 1 failure never claims a tree kept by an earlier stage" \
   "$(grep -q 'or the one before' <<< "$failed_one" && echo false || echo true)" "$failed_one"
 
-# 5c. Mixed: a stage 1 failure in one chain (told run 777 is the fallback) and a
-# stage 3 failure in another (told this run only). With resume_run_id given,
-# the ids differ, so one extra line says what each id keeps.
-extra_text="A resume id applies to every chain: resume_run_id=4242 keeps what this run saved for each chain that saved a tree or archive here, and a chain with nothing saved here starts afresh (its material is still in run 777); resume_run_id=777 keeps run 777's material for every chain, and so redoes this run's work for the chains that saved here."
-mixed_needs=$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:running success:running failure:failed" "success:done")
+# 5c. Mixed: stage 1 failures in two chains (told run 777 is the fallback) and
+# a stage 3 failure in the third (its tree is in this run). With resume_run_id
+# given, one extra line says what each id takes.
+at_one="failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-"
+extra_text="A resume id applies to every chain: resume_run_id=4242 takes each tree or archive this run saved, and a chain that saved nothing here starts afresh; resume_run_id=777 takes only what run 777 left, if anything, so whatever this run built beyond that is built again."
+mixed_needs=$(needs_json success true "$at_one" "success:running success:running failure:failed" "$at_one")
 verdict mixed-resumed "$mixed_needs" 777
 check "a mixed run that was given a resume id: exit 1, and the one extra line with its exact text" \
   "$([ "$code" -eq 1 ] && grep -Fxq "$extra_text" <<< "$output" && echo true || echo false)" "code $code: $output"
@@ -147,11 +148,23 @@ verdict mixed-not-resumed "$mixed_needs"
 check "a mixed run that was given no resume id: exit 1, and no extra line" \
   "$([ "$code" -eq 1 ] && ! grep -q 'A resume id applies' <<< "$output" && echo true || echo false)" "code $code: $output"
 
-# 5d. Two chains both failing at stage 1, with a resume id: their advice agrees,
-# so there is no extra line.
-verdict two-at-1-resumed "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done")" 777
-check "two chains failing at stage 1 with a resume id: exit 1, and no extra line" \
+# 5d. Every chain failing at stage 1, with a resume id: no chain has anything
+# another id would lose, so there is no extra line.
+verdict all-at-1-resumed "$(needs_json success true "$at_one" "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "$at_one")" 777
+check "every chain failing at stage 1 with a resume id: exit 1, and no extra line" \
   "$([ "$code" -eq 1 ] && ! grep -q 'A resume id applies' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 5e. Stage 1 failures beside a chain that was built in this run: resuming from
+# run 777 would build that chain again, so the extra line is there.
+verdict at-1-and-built-resumed "$(needs_json success true "$at_one" "success:running success:done" "$at_one")" 777
+check "a stage 1 failure beside a built chain, with a resume id: the one extra line" \
+  "$([ "$code" -eq 1 ] && [ "$(grep -Fxc "$extra_text" <<< "$output")" -eq 1 ] && echo true || echo false)" "code $code: $output"
+
+# 5f. Stage 1 failures beside a chain that ran out of stages (its tree is in
+# this run): the extra line is there.
+verdict at-1-and-out-of-stages-resumed "$(needs_json success true "$at_one" "$eight" "$at_one")" 777
+check "a stage 1 failure beside a chain out of stages, with a resume id: the one extra line" \
+  "$([ "$code" -eq 1 ] && [ "$(grep -Fxc "$extra_text" <<< "$output")" -eq 1 ] && echo true || echo false)" "code $code: $output"
 
 # 6. Nothing to do: the gate said no, and every stage was skipped.
 verdict nothing "$(needs_json success false "$nothing_running" "$nothing_running" "$nothing_running")"

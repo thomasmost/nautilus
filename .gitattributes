@@ -5,7 +5,7 @@
 # as committed: -text stops git converting its line ends when it is staged or
 # checked out, on every platform, so a patch of a CRLF file in Chromium keeps
 # its CRLF lines (text would turn them to LF on staging, and the patch would
-# no longer apply). -text also makes git show a patch's change as binary.
+# no longer apply).
 ci/cef/pin.toml text eol=lf
 ci/cef/patches/** -text
 ci/cef/*.sh text eol=lf

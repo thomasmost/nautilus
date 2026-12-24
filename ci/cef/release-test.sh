@@ -149,14 +149,15 @@ for field in cef_version chromium; do
   code_blank=$?
   set -e
   err=$(cat "$root/blank-$field.err")
-  check "an empty $field: exit 1, and the annotation names it and says why" \
-    "$([ "$code_blank" -eq 1 ] && grep -Fxq "::error::the release's pin.toml is not usable: $root/blank-$field/pin.toml: $field is '', not a version" <<< "$err" && echo true || echo false)" "code $code_blank: $err"
+  check "an empty $field: exit 1, and the one line on stderr names it and says why" \
+    "$([ "$code_blank" -eq 1 ] && [ "$err" = "::error::the release's pin.toml is not usable: $root/blank-$field/pin.toml: $field is '', not a version" ] && echo true || echo false)" "code $code_blank: $err"
   check "an empty $field: no notes are printed" "$([ -z "$notes" ] && echo true || echo false)" "$notes"
 done
 
-# 9. A pin that is not usable for one field: the annotation is the parser's
-# reason for it (the first read finds it, whichever field is at fault), no
-# notes are printed, and the step fails. Three cases, the annotation exact.
+# 9. A pin that is not usable for one field: the annotation is build.py's
+# reason for it (a missing key fails the first read, whichever field it is; a
+# value that is not a version fails the read of its own field), it is the only
+# line on stderr, no notes are printed, and the step fails. Three cases.
 for scenario in missing-chromium missing-cef-version non-version; do
   mkdir -p "$root/$scenario"
   cp "$root/one/ffmpeg-revision-"*.txt "$root/$scenario/"
@@ -174,8 +175,8 @@ for scenario in missing-chromium missing-cef-version non-version; do
   notes=$(bash "$here/release-notes.sh" "$root/$scenario" 2> "$root/$scenario.err")
   code_case=$?
   set -e
-  check "$scenario: exit 1, no notes, and the annotation gives the reason" \
-    "$([ "$code_case" -eq 1 ] && [ -z "$notes" ] && grep -Fxq "::error::the release's pin.toml is not usable: $want" "$root/$scenario.err" && echo true || echo false)" "code $code_case: $(cat "$root/$scenario.err")"
+  check "$scenario: exit 1, no notes, and the one line on stderr gives the reason" \
+    "$([ "$code_case" -eq 1 ] && [ -z "$notes" ] && [ "$(cat "$root/$scenario.err")" = "::error::the release's pin.toml is not usable: $want" ] && echo true || echo false)" "code $code_case: $(cat "$root/$scenario.err")"
 done
 
 echo "RESULT $([ "$fails" -eq 0 ] && echo PASS || echo "FAIL ($fails)")"
