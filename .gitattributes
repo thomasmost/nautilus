@@ -1,7 +1,11 @@
 # The pin and the CI scripts are read by bash and by build.py on every runner.
 # A Windows checkout may convert line ends (core.autocrlf): bash fails on CRLF,
-# and a patch's digest (build.py recipe-id) must come from the same bytes on
-# every platform. These files are LF in the index and in every checkout.
+# so these are text with LF in the index and in every checkout (text eol=lf).
+# A patch is applied, and its digest (build.py recipe-id) taken, from the bytes
+# as committed: -text stops git converting its line ends when it is staged or
+# checked out, on every platform, so a patch of a CRLF file in Chromium keeps
+# its CRLF lines (text would turn them to LF on staging, and the patch would
+# no longer apply). -text also makes git show a patch's change as binary.
 ci/cef/pin.toml text eol=lf
-ci/cef/patches/** text eol=lf
+ci/cef/patches/** -text
 ci/cef/*.sh text eol=lf
