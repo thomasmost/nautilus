@@ -244,11 +244,13 @@ def build_year_anchor(records):
 def in_build_window(year, anchor):
     """Whether a tree's generators can have written this first-line year.
 
-    That is the tree's own build year, or the year before, for a build that
-    crossed New Year while CEF was generating its files. Any other year is a
-    static copyright year of a file CEF did not write this build.
+    That is the tree's own build year, or the year before or after it, for
+    a build that crossed New Year between the version header's making and
+    another file's, in either order. Any other year is a static copyright
+    year of a file CEF did not write this build. A tree with no anchor (no
+    version header, or not exactly one COPYRIGHT_YEAR in it) has no window.
     """
-    return anchor is not None and int(year) in (anchor - 1, anchor)
+    return anchor is not None and int(year) in (anchor - 1, anchor, anchor + 1)
 
 
 def years_pass(ours, theirs, ours_anchor, theirs_anchor):
@@ -768,6 +770,41 @@ def year_checks():
         "a first-line year outside the tree's window is compared as it is",
         judged("include/x.h", GREENBLATT % b"2009" + b"b\n", GREENBLATT % b"2026" + b"b\n")[0]
         == ["differs from the stock distribution: include/x.h"],
+        "not named",
+    )
+    check(
+        "a first-line year one after the tree's COPYRIGHT_YEAR passes",
+        judged("libcef_dll/x.cc", CEF_AUTHORS % b"2028" + b"b\n", CEF_AUTHORS % b"2026" + b"b\n")[0] == [],
+        "named",
+    )
+    check(
+        "a first-line year two after the tree's COPYRIGHT_YEAR is named",
+        judged("libcef_dll/x.cc", CEF_AUTHORS % b"2029" + b"b\n", CEF_AUTHORS % b"2026" + b"b\n")[0]
+        == ["differs from the stock distribution: libcef_dll/x.cc"],
+        "not named",
+    )
+    check(
+        "a first line with the text <year> where the stock has a year is named",
+        judged("include/x.h", GREENBLATT % b"<year>" + b"b\n", GREENBLATT % b"2026" + b"b\n")[0]
+        == ["differs from the stock distribution: include/x.h"],
+        "not named",
+    )
+    literal = {YEAR_FILE: tracked_record(YEAR_FILE, GREENBLATT % b"2026" + b"#define COPYRIGHT_YEAR <year>\nx\n")}
+    plain = {YEAR_FILE: tracked_record(YEAR_FILE, GREENBLATT % b"2026" + b"#define COPYRIGHT_YEAR 2026\nx\n")}
+    check(
+        "a COPYRIGHT_YEAR with the text <year> where the stock has a year is named",
+        tree_differences(literal, plain, build_year_anchor(literal), build_year_anchor(plain))[0]
+        == [f"differs from the stock distribution: {YEAR_FILE}"],
+        "not named",
+    )
+    two = header_file(b"2027", b"#define COPYRIGHT_YEAR 2027")
+    ours = {YEAR_FILE: tracked_record(YEAR_FILE, two), "libcef_dll/x.cc": tracked_record("libcef_dll/x.cc", CEF_AUTHORS % b"2027" + b"b\n")}
+    stock = {YEAR_FILE: tracked_record(YEAR_FILE, two), "libcef_dll/x.cc": tracked_record("libcef_dll/x.cc", CEF_AUTHORS % b"2026" + b"b\n")}
+    check("a version header with two COPYRIGHT_YEAR lines gives its tree no anchor", build_year_anchor(ours) is None, "an anchor")
+    check(
+        "a first-line year that differs in a tree with no anchor is named",
+        tree_differences(ours, stock, build_year_anchor(ours), build_year_anchor(stock))[0]
+        == ["differs from the stock distribution: libcef_dll/x.cc"],
         "not named",
     )
     check(
