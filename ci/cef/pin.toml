@@ -1,0 +1,27 @@
+# The CEF the stable channel is built against, and how it is built.
+# ci/cef/build.py reads this file and nothing else; a change here on
+# main starts a CEF build (.github/workflows/cef.yml). xtask's tests
+# hold cef_version to the cef crate in Cargo.lock.
+
+# CEF's version, as the cef crate's build metadata has it.
+cef_version = "156.0.31"
+# The CEF commit of that version, in full.
+cef_commit = "e603d97dd5cb8b0e37d8f1daa2bc5c7eab1aa7a5"
+# CEF's release branch, and the Chromium tag that commit builds.
+branch = 8078
+chromium = "156.0.8078.100"
+# The git blob id of tools/automate/automate-git.py at cef_commit:
+# the script is fetched from the network and run, so it is checked.
+automate_git_blob = "9c0a6695396ae8397a17c4a406ae8f9becf1fa29"
+
+# Raised when the arguments or the patches change without the version
+# changing. Version and recipe name a CEF release: cef-156.0.31-r1.
+recipe = 1
+
+# The stock distribution's arguments (an official build) plus the two
+# that compile H.264 and AAC, and no symbols.
+gn_defines = "is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0"
+
+# Files under ci/cef/patches/, applied to chromium/src after the sync.
+# None: a patch is kept only if it is measured to help.
+patches = []

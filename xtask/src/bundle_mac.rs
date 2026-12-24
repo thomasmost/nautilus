@@ -206,7 +206,7 @@ fn find_framework(root: &Path) -> Result<PathBuf, String> {
 
 /// The CEF version the `cef` crate in `Cargo.lock` is built against:
 /// the part after `+` of its version (`154.5.0+154.0.34` → `154.0.34`).
-fn cef_version(root: &Path) -> Option<String> {
+pub(crate) fn cef_version(root: &Path) -> Option<String> {
     let lock = fs::read_to_string(root.join("Cargo.lock")).ok()?;
     let mut lines = lock.lines();
     while let Some(line) = lines.next() {

@@ -4,6 +4,7 @@
 //! application bundle, `bundle_mac.rs`).
 
 mod bundle_mac;
+mod cef_pin;
 
 use std::path::{Path, PathBuf};
 
