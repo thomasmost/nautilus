@@ -927,8 +927,64 @@ def stage_checks():
     )
 
 
+class WentOn(Exception):
+    """A step under refusal_checks reached for a command, the network or a file."""
+
+
+def refusal_checks():
+    """Each step refuses a pin of another year, before it does any work.
+
+    The steps are the real ones, so everything they could do work with is
+    replaced for the length of the check: a step that got past the refusal
+    raises WentOn at its first command, fetch, copy or removal, and does
+    nothing.
+    """
+
+    def went_on(*args, **kwargs):
+        raise WentOn("the step went on to work")
+
+    held = (
+        (subprocess, "run"),
+        (subprocess, "Popen"),
+        (urllib.request, "urlopen"),
+        (urllib.request, "urlretrieve"),
+        (shutil, "rmtree"),
+        (shutil, "copyfile"),
+    )
+    pin = dict(parse_pin(PIN_PATH.read_text(encoding="utf-8")), stock_year=1999)
+    steps = (
+        ("sync", lambda work: step_sync(pin, "macos-arm64", work)),
+        ("build", lambda work: step_build(pin, "macos-arm64", work, time.monotonic() + 60)),
+        ("distrib", lambda work: step_distrib(pin, "macos-arm64", work)),
+        ("verify", lambda work: step_verify(pin, "macos-arm64", work)),
+    )
+    for name, step in steps:
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        work = tmp / "work"
+        kept = [(module, attribute, getattr(module, attribute)) for module, attribute in held]
+        said = None
+        try:
+            for module, attribute in held:
+                setattr(module, attribute, went_on)
+            step(work)
+        except Failed as failed:
+            said = str(failed)
+        except Exception as other:
+            said = f"not a refusal: {other!r}"
+        finally:
+            for module, attribute, original in kept:
+                setattr(module, attribute, original)
+        check(
+            f"{name} refuses a pin whose stock archive is of another year, before any work",
+            said is not None and "1999" in said and "not a refusal" not in said and not work.exists(),
+            f"said {said!r}, work exists {work.exists()}",
+        )
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def more_checks():
     year_checks()
+    refusal_checks()
     sha1_checks()
     archive_checks()
     stopping_checks()
