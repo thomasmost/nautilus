@@ -775,6 +775,25 @@ def check(name, ok, detail=""):
 GREENBLATT = b"// Copyright (c) %b Marshall A. Greenblatt. All rights reserved.\n"
 
 
+SAMPLE_PIN = """\
+# A pin of the self-test's own, fixed: the checks never read the live pin.
+cef_version = "156.0.31"
+cef_commit = "e603d97dd5cb8b0e37d8f1daa2bc5c7eab1aa7a5"
+branch = 8078
+chromium = "156.0.8078.100"
+stock_year = 2026
+automate_git_blob = "9c0a6695396ae8397a17c4a406ae8f9becf1fa29"
+recipe = {recipe}
+gn_defines = "is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0"
+patches = [{patches}]
+"""
+
+
+def sample_pin(recipe=1, patches=()):
+    """The text of a complete pin of the self-test's own, listing the patches given."""
+    return SAMPLE_PIN.format(recipe=recipe, patches=", ".join(f'"{name}"' for name in patches))
+
+
 def header_file(year, extra=b"x"):
     """include/cef_version.h's shape: the Greenblatt copyright on line 1, then COPYRIGHT_YEAR."""
     return GREENBLATT % year + b"#define CEF_VERSION_MAJOR 156\n#define COPYRIGHT_YEAR " + year + b"\n" + extra + b"\n"
@@ -976,7 +995,7 @@ def stage_checks():
             buffer = io.StringIO()
             try:
                 with contextlib.redirect_stdout(buffer):
-                    result = step_stage(load_pin(), "macos-arm64", work, stop_at)
+                    result = step_stage(parse_pin(sample_pin()), "macos-arm64", work, stop_at)
             finally:
                 globals().update(saved)
                 if output is not None:
@@ -1044,7 +1063,7 @@ def refusal_checks():
         (shutil, "rmtree"),
         (shutil, "copyfile"),
     )
-    pin = dict(parse_pin(PIN_PATH.read_text(encoding="utf-8")), stock_year=1999)
+    pin = dict(parse_pin(sample_pin(patches=["lto.patch"])), stock_year=1999)
     steps = (
         ("sync", lambda work: step_sync(pin, "macos-arm64", work)),
         ("build", lambda work: step_build(pin, "macos-arm64", work, time.monotonic() + 60)),
@@ -1077,7 +1096,7 @@ def refusal_checks():
 
 def env_checks():
     """What a command of the build is run with."""
-    pin = parse_pin(PIN_PATH.read_text(encoding="utf-8"))
+    pin = parse_pin(sample_pin())
     work = pathlib.Path("work")
     kept = os.environ.get("DEPOT_TOOLS_UPDATE")
     os.environ["DEPOT_TOOLS_UPDATE"] = "0"
@@ -1106,20 +1125,16 @@ def env_checks():
     )
 
 
-def sync_checks():
-    """step_sync runs automate-git with depot_tools free to set itself up, and every later command with its updates off.
+def sync_run(pin, patch_dir):
+    """step_sync with its commands, fetches and copies replaced: (calls as (command, env), error or None).
 
     The real step runs; what it could start, fetch, copy or remove is
     replaced for the length of the check (a call not faked raises WentOn),
-    and the codec checks, which need a generated tree, pass. The regression
-    this holds is 58e1a65's: automate-git was run with the updates off.
+    and the codec checks, which need a generated tree, pass. The patches
+    are read from patch_dir.
     """
     script = b"# a stand-in for automate-git.py\n"
-    pin = dict(
-        parse_pin(PIN_PATH.read_text(encoding="utf-8")),
-        stock_year=datetime.datetime.now().year,
-        automate_git_blob=git_blob_id(script),
-    )
+    pin = dict(pin, stock_year=datetime.datetime.now().year, automate_git_blob=git_blob_id(script))
     calls = []
 
     def fake_run(command, **kwargs):
@@ -1154,6 +1169,7 @@ def sync_checks():
     }
     kept = [(module, attribute, getattr(module, attribute)) for module, attribute in held]
     saved_codec = globals()["codec_checks"]
+    saved_patches = globals()["PATCH_DIR"]
     saved_update = os.environ.get("DEPOT_TOOLS_UPDATE")
     error = None
     with tempfile.TemporaryDirectory() as tmp:
@@ -1162,6 +1178,7 @@ def sync_checks():
             for (module, attribute), stand_in in held.items():
                 setattr(module, attribute, stand_in)
             globals()["codec_checks"] = lambda target, where: []
+            globals()["PATCH_DIR"] = patch_dir
             os.environ["DEPOT_TOOLS_UPDATE"] = "0"
             with contextlib.redirect_stdout(io.StringIO()):
                 step_sync(pin, "macos-arm64", work)
@@ -1171,31 +1188,66 @@ def sync_checks():
             for module, attribute, original in kept:
                 setattr(module, attribute, original)
             globals()["codec_checks"] = saved_codec
+            globals()["PATCH_DIR"] = saved_patches
             if saved_update is None:
                 os.environ.pop("DEPOT_TOOLS_UPDATE", None)
             else:
                 os.environ["DEPOT_TOOLS_UPDATE"] = saved_update
-    check("step_sync runs to its end with the fakes", error is None, error or "")
-    automate = [i for i, (command, _) in enumerate(calls) if any(str(part).endswith("automate-git.py") for part in command)]
-    check("step_sync runs automate-git", bool(automate), f"calls: {[command[:2] for command, _ in calls]}")
-    if automate:
-        first = calls[automate[0]][1] or {}
-        check(
-            "automate-git's environment has no DEPOT_TOOLS_UPDATE, so it sets depot_tools up",
-            "DEPOT_TOOLS_UPDATE" not in first,
-            f"DEPOT_TOOLS_UPDATE={first.get('DEPOT_TOOLS_UPDATE')!r}",
+    return calls, error
+
+
+def sync_checks():
+    """step_sync runs automate-git with depot_tools free to set itself up, and each later command that is given an environment with its updates off.
+
+    The regression this holds is 58e1a65's: automate-git was run with the
+    updates off. The commands that carry no environment (git apply) are
+    not held to it; the gclient_hook call, which is depot_tools' Python, is.
+    Both a pin that lists no patch and one that lists a patch are run.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        none = pathlib.Path(tmp) / "none"
+        listed = pathlib.Path(tmp) / "listed"
+        none.mkdir()
+        listed.mkdir()
+        (listed / "lto.patch").write_bytes(b"a patch\n")
+        cases = (
+            ("no patch", sample_pin(), none, []),
+            ("a listed patch", sample_pin(patches=["lto.patch"]), listed, [listed / "lto.patch"]),
         )
-        following = calls[automate[0] + 1][1] if automate[0] + 1 < len(calls) else None
-        check(
-            "the command after automate-git runs with DEPOT_TOOLS_UPDATE=0",
-            following is not None and following.get("DEPOT_TOOLS_UPDATE") == "0",
-            f"got {None if following is None else following.get('DEPOT_TOOLS_UPDATE')!r}",
-        )
+        for label, text, patch_dir, patches in cases:
+            calls, error = sync_run(parse_pin(text), patch_dir)
+            check(f"{label}: step_sync runs to its end with the fakes", error is None, error or "")
+            automate = [i for i, (command, _) in enumerate(calls) if any(str(part).endswith("automate-git.py") for part in command)]
+            check(f"{label}: step_sync runs automate-git", bool(automate), f"calls: {[command[:2] for command, _ in calls]}")
+            if not automate:
+                continue
+            first = calls[automate[0]][1] or {}
+            check(
+                f"{label}: automate-git's environment has no DEPOT_TOOLS_UPDATE, so it sets depot_tools up",
+                "DEPOT_TOOLS_UPDATE" not in first,
+                f"DEPOT_TOOLS_UPDATE={first.get('DEPOT_TOOLS_UPDATE')!r}",
+            )
+            after = calls[automate[0] + 1 :]
+            gclient = [env for command, env in after if any(str(part).endswith("gclient_hook.py") for part in command)]
+            check(
+                f"{label}: the gclient_hook call after automate-git runs with DEPOT_TOOLS_UPDATE=0",
+                len(gclient) == 1 and (gclient[0] or {}).get("DEPOT_TOOLS_UPDATE") == "0",
+                f"got {[(env or {}).get('DEPOT_TOOLS_UPDATE') for env in gclient]!r}",
+            )
+            given = [env for _, env in after if env is not None]
+            check(
+                f"{label}: every later call that is given an environment runs with DEPOT_TOOLS_UPDATE=0",
+                bool(given) and all(env.get("DEPOT_TOOLS_UPDATE") == "0" for env in given),
+                f"got {[env.get('DEPOT_TOOLS_UPDATE') for env in given]!r}",
+            )
+            applied = [[str(part) for part in command[1:]] for command, _ in after if command[:2] == ["git", "apply"]]
+            wanted = [] if not patches else [["apply", "--check", str(patches[0])], ["apply", str(patches[0])]]
+            check(f"{label}: each listed patch is checked, then applied", applied == wanted, f"got {applied}")
 
 
 def recipe_checks():
     """The recipe digest: comments and whitespace do not change it; each field, a patch's name or bytes, does."""
-    sample = PIN_PATH.read_text(encoding="utf-8")
+    sample = sample_pin()
     pin = parse_pin(sample)
     base = recipe_id(pin, {})
     reworded = (
@@ -1209,7 +1261,7 @@ def recipe_checks():
         value = pin[key]
         changed = dict(pin, **{key: value + 1 if isinstance(value, int) else value + "x"})
         check(f"changing {key} changes the id", recipe_id(changed, {}) != base, "the id did not change")
-    listed = parse_pin(sample.replace("patches = []", 'patches = ["lto.patch"]'))
+    listed = parse_pin(sample_pin(patches=["lto.patch"]))
     one = recipe_id(listed, {"lto.patch": b"a patch\n"})
     check("a listed patch changes the id", one != base, "the id did not change")
     check(
@@ -1229,7 +1281,7 @@ def recipe_checks():
             "differs",
         )
         pin_file = folder / "pin.toml"
-        pin_file.write_text(sample.replace("patches = []", 'patches = ["lto.patch"]'), encoding="utf-8")
+        pin_file.write_text(sample_pin(patches=["lto.patch"]), encoding="utf-8")
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = main(["recipe-id", "--pin", str(pin_file)])
@@ -1261,9 +1313,12 @@ def self_test():
     def expect(name, got, want):
         check(name, got == want, f"got {got!r}, wanted {want!r}")
 
-    sample = PIN_PATH.read_text(encoding="utf-8")
+    sample = sample_pin()
     pin = parse_pin(sample)
-    expect("the pin's release is named by version and recipe", release_tag(pin), f"cef-{pin['cef_version']}-r{pin['recipe']}")
+    live = load_pin()
+    expect("the live pin parses", release_tag(live), f"cef-{live['cef_version']}-r{live['recipe']}")
+    expect("the pin's release is named by version and recipe", release_tag(parse_pin(sample_pin(recipe=3))), "cef-156.0.31-r3")
+    expect("a pin lists the patches it is given, in order", parse_pin(sample_pin(patches=["a.patch", "b.patch"]))["patches"], ["a.patch", "b.patch"])
     made_up = dict(pin, cef_version="156.0.31", cef_commit="e603d97" + "0" * 33, chromium="156.0.8078.100")
     expect(
         "a macOS arm64 archive has the stock distribution's name",
@@ -1287,8 +1342,8 @@ def self_test():
 
     expect("a pin without a recipe is refused", refused(sample.replace("recipe = ", "# recipe = ")), True)
     expect("a short commit is refused", refused(sample.replace(pin["cef_commit"], pin["cef_commit"][:7])), True)
-    expect("a patch outside the patches folder is refused", refused(sample.replace("patches = []", 'patches = ["../x.patch"]')), True)
-    expect("a named patch is accepted", refused(sample.replace("patches = []", 'patches = ["lto.patch"]')), False)
+    expect("a patch outside the patches folder is refused", refused(sample_pin(patches=["../x.patch"])), True)
+    expect("a named patch is accepted", refused(sample_pin(patches=["lto.patch"])), False)
     expect("a pin without a stock year is refused", refused(sample.replace("stock_year = ", "# stock_year = ")), True)
     expect("a stock year that is text is refused", refused(sample.replace("stock_year = 2026", 'stock_year = "2026"')), True)
 
