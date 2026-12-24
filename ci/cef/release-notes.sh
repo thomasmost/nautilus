@@ -6,7 +6,8 @@
 # <dir> is the release's files (release-files.sh has added pin.toml to it):
 # pin.toml and ffmpeg-revision-<target>.txt for each target. Each revision
 # is a link to its commit in Chromium's third_party/ffmpeg, one or several.
-# Exits 1 when a revision is not a commit id.
+# The CEF and Chromium versions are read by build.py's parser of the pin.
+# Exits 1 when a revision is not a commit id, or a version is missing or empty.
 set -euo pipefail
 
 if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
@@ -14,8 +15,12 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
   exit 2
 fi
 dir=$1
-cef=$(sed -n 's/^cef_version = "\(.*\)"/\1/p' "$dir/pin.toml")
-chromium=$(sed -n 's/^chromium = "\(.*\)"/\1/p' "$dir/pin.toml")
+here=$(cd "$(dirname "$0")" && pwd)
+python=${PYTHON:-python3}
+cef=$("$python" -I "$here/build.py" pin-value cef_version --pin "$dir/pin.toml") \
+  || { echo "::error::the release's pin.toml has no usable cef_version" >&2; exit 1; }
+chromium=$("$python" -I "$here/build.py" pin-value chromium --pin "$dir/pin.toml") \
+  || { echo "::error::the release's pin.toml has no usable chromium" >&2; exit 1; }
 
 links=""
 count=0

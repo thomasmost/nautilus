@@ -313,6 +313,9 @@ jobs:
       TAG: ${{ needs.gate.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - uses: actions/download-artifact@v8
         with:
           pattern: cef-archive-*

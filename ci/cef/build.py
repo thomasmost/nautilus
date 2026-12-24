@@ -10,6 +10,7 @@
   python3 -I ci/cef/build.py tag                          (the CEF release's tag)
   python3 -I ci/cef/build.py recipe-id [--pin PATH]       (the digest of what the pin builds)
   python3 -I ci/cef/build.py patch-names [--pin PATH]     (the patches the pin lists, one a line)
+  python3 -I ci/cef/build.py pin-value KEY [--pin PATH]   (cef_version or chromium: the release notes' field)
   python3 -I ci/cef/build.py --self-test
 
 T is macos-arm64, macos-x64 or windows-x64. DIR is the build tree: a
@@ -1360,6 +1361,29 @@ def output_checks():
             else:
                 os.environ["GITHUB_OUTPUT"] = saved
         check("report writes status to GITHUB_OUTPUT with LF only", output.read_bytes() == b"status=done\n", f"got {output.read_bytes()!r}")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = pathlib.Path(tmp)
+        good = folder / "good.toml"
+        good.write_text(sample_pin(), encoding="utf-8")
+        code, got = windows_stdout(lambda: main(["pin-value", "chromium", "--pin", str(good)]))
+        check("pin-value prints a field of the pin, with LF only", code == 0 and got == b"156.0.8078.100\n", f"code {code}, got {got!r}")
+        spaced = folder / "spaced.toml"
+        spaced.write_text(sample_pin().replace("cef_version = ", "cef_version    =    "), encoding="utf-8")
+        code, got = windows_stdout(lambda: main(["pin-value", "cef_version", "--pin", str(spaced)]))
+        check("a respaced pin gives the same field", code == 0 and got == b"156.0.31\n", f"code {code}, got {got!r}")
+        empty = folder / "empty.toml"
+        empty.write_text(sample_pin().replace('cef_version = "156.0.31"', 'cef_version = ""'), encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, got = windows_stdout(lambda: main(["pin-value", "cef_version", "--pin", str(empty)]))
+        check("an empty cef_version is refused, and nothing is printed", code == 1 and got == b"", f"code {code}, got {got!r}")
+        missing = folder / "missing.toml"
+        missing.write_text(sample_pin().replace('chromium = "156.0.8078.100"\n', ""), encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, got = windows_stdout(lambda: main(["pin-value", "chromium", "--pin", str(missing)]))
+        check("a pin with no chromium is refused, and nothing is printed", code == 1 and got == b"", f"code {code}, got {got!r}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, got = windows_stdout(lambda: main(["pin-value", "gn_defines", "--pin", str(good)]))
+        check("pin-value reads only the release's fields", code == 2 and got == b"", f"code {code}, got {got!r}")
 
 
 def more_checks():
@@ -1517,6 +1541,37 @@ def pin_command(step, args):
         return 1
 
 
+# The text fields a release's notes print, and the form each must have.
+RELEASE_FIELDS = {"cef_version": r"[0-9]+(\.[0-9]+)+", "chromium": r"[0-9]+(\.[0-9]+)+"}
+
+
+def pin_value(args):
+    """pin-value KEY [--pin PATH]: a text field of the pin, one line, read by the same parser as the digest.
+
+    Fails, with no line printed, when the field is not in the form RELEASE_FIELDS
+    gives it (empty, for one): the release notes must not print a blank.
+    """
+    if not args or args[0] not in RELEASE_FIELDS:
+        return usage()
+    key = args.pop(0)
+    pin_path = pathlib.Path(option(args, "--pin") or PIN_PATH)
+    if args:
+        return usage()
+    try:
+        value = parse_pin(pin_path.read_text(encoding="utf-8"))[key]
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        print(f"[cef] FAILED: {pin_path}: {error}", file=sys.stderr, flush=True)
+        return 1
+    except Failed as failure:
+        print(f"[cef] FAILED: {failure}", file=sys.stderr, flush=True)
+        return 1
+    if not re.fullmatch(RELEASE_FIELDS[key], value):
+        print(f"[cef] FAILED: {pin_path}: {key} is {value!r}, not a version", file=sys.stderr, flush=True)
+        return 1
+    emit(value)
+    return 0
+
+
 def main(argv):
     args = list(argv)
     if args == ["--self-test"]:
@@ -1526,6 +1581,8 @@ def main(argv):
     step = args.pop(0)
     if step in ("recipe-id", "patch-names"):
         return pin_command(step, args)
+    if step == "pin-value":
+        return pin_value(args)
     target = option(args, "--target")
     work = option(args, "--work")
     stop_at = option(args, "--stop-at")
