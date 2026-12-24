@@ -14,8 +14,9 @@ updates section says how); this file keeps everything made on `main` under
   default) or Developer. For now every build is a developer build, made
   on every change, and both channels lead to it; stable releases, built
   weekly with H.264 and AAC, follow. The choice is the browser's, the
-  same in every profile. "About" and Settings name a build's channel:
-  "Nautilus 0.1.0 (build 131, developer)" (osmena `2e64482`).
+  same in every profile. Settings, Updates names a build's channel in
+  its Version row: "Nautilus 0.1.0 (build 131, developer)" (osmena
+  `2e64482`).
 
 ### Changed
 
