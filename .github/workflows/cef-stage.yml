@@ -71,6 +71,9 @@ jobs:
           xcodebuild -version
           keep=$(xcode-select -p | sed 's|/Contents/Developer||')
           for xcode in /Applications/Xcode*.app; do
+            # A link whose target an earlier pass of this loop removed is
+            # dangling: remove the link itself, whatever the glob's order.
+            [ -e "$xcode" ] || { sudo rm -f "$xcode"; continue; }
             real=$(cd "$xcode" && pwd -P)
             [ "$real" = "$(cd "$keep" && pwd -P)" ] || sudo rm -rf "$xcode"
           done
@@ -78,9 +81,11 @@ jobs:
             ~/Library/Android /usr/local/share/dotnet ~/.dotnet /usr/local/lib/android \
             /Users/runner/hostedtoolcache/CodeQL /Users/runner/hostedtoolcache/go
           df -h /
-          echo "WORK=/Users/runner/cef" >> "$GITHUB_ENV"
-          echo "WORK_NATIVE=/Users/runner/cef" >> "$GITHUB_ENV"
-          echo "PARTS=/Users/runner/cef-parts" >> "$GITHUB_ENV"
+          {
+            echo "WORK=/Users/runner/cef"
+            echo "WORK_NATIVE=/Users/runner/cef"
+            echo "PARTS=/Users/runner/cef-parts"
+          } >> "$GITHUB_ENV"
 
       - name: The tree of the stage before
         if: inputs.stage > 1
@@ -94,17 +99,25 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          # Passed in, never written into the script: the input is text.
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          TARGET: ${{ inputs.target }}
+          REPO: ${{ github.repository }}
         run: |
-          # The newest tree that run saved for this target.
-          name=$(gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.resume_run_id }}/artifacts" --paginate \
-            --jq '.artifacts[] | select(.expired == false) | .name' \
-            | grep "^cef-tree-${{ inputs.target }}-" | sort -t- -k5 -n | tail -1 || true)
-          if [ -z "$name" ]; then
-            echo "::error::run ${{ inputs.resume_run_id }} holds no saved tree for ${{ inputs.target }}"
+          if [[ ! $RESUME_RUN_ID =~ ^[0-9]+$ ]]; then
+            echo "::error::resume_run_id must be a run id (digits only), not '$RESUME_RUN_ID'"
             exit 1
           fi
-          echo "resuming from $name of run ${{ inputs.resume_run_id }}"
-          gh run download "${{ inputs.resume_run_id }}" --repo "${{ github.repository }}" --name "$name" --dir "$PARTS"
+          # The newest tree that run saved for this target.
+          name=$(gh api "repos/$REPO/actions/runs/$RESUME_RUN_ID/artifacts" --paginate \
+            --jq '.artifacts[] | select(.expired == false) | .name' \
+            | grep "^cef-tree-$TARGET-" | sort -t- -k5 -n | tail -1 || true)
+          if [ -z "$name" ]; then
+            echo "::error::run $RESUME_RUN_ID holds no saved tree for $TARGET"
+            exit 1
+          fi
+          echo "resuming from $name of run $RESUME_RUN_ID"
+          gh run download "$RESUME_RUN_ID" --repo "$REPO" --name "$name" --dir "$PARTS"
 
       - name: Restore the tree
         if: inputs.stage > 1 || inputs.resume_run_id != ''
@@ -152,8 +165,13 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # The tree of the stage before has been restored, and this stage's own
+      # tree is saved by the step above. A failed delete of the old artifact
+      # costs only storage until it expires (seven days), so it must not
+      # fail a stage whose work is already saved.
       - name: Drop the tree of the stage before
         if: inputs.stage > 1 && steps.build.outputs.status != 'failed'
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

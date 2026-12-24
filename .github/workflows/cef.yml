@@ -27,6 +27,12 @@ jobs:
     name: gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The admin check only reads one collaborator's permission (GET
+    # repos/{repo}/collaborators/{user}/permission), which needs read
+    # access to the repository and nothing more: no actions, no writes.
+    # Read-only on the gate, so the job can never start or change a run.
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.pin.outputs.tag }}
     steps:
@@ -35,8 +41,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          permission=$(gh api "repos/${{ github.repository }}/collaborators/${{ github.actor }}/permission" --jq .permission)
-          echo "${{ github.actor }} has '$permission' on ${{ github.repository }}"
+          # The user who started this run (for a re-run, whoever pressed re-run).
+          permission=$(gh api "repos/${{ github.repository }}/collaborators/${{ github.triggering_actor }}/permission" --jq .permission)
+          echo "${{ github.triggering_actor }} has '$permission' on ${{ github.repository }}"
           if [ "$permission" != "admin" ]; then
             echo "::error::a CEF build takes most of a day of runner time; only an admin may start one"
             exit 1
@@ -95,3 +102,50 @@ jobs:
     if: needs.macos-arm64-7.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
     with: { target: macos-arm64, runner: macos-26, stage: 8, previous: 7 }
+
+  # Runs however the chain ended. Green only when a stage reported done
+  # (its archive is uploaded). A chain whose stages ran out while one was
+  # still running has no archive, and must not look green.
+  verdict:
+    name: the chain's verdict
+    needs:
+      - gate
+      - macos-arm64-1
+      - macos-arm64-2
+      - macos-arm64-3
+      - macos-arm64-4
+      - macos-arm64-5
+      - macos-arm64-6
+      - macos-arm64-7
+      - macos-arm64-8
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Did a stage finish the build
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if [ "$(jq -r '.gate.result' <<< "$NEEDS")" != "success" ]; then
+            echo "::error::the gate did not pass, so no stage ran"
+            exit 1
+          fi
+          failed=$(jq -r 'to_entries[] | select(.key != "gate" and (.value.result == "failure" or .value.result == "cancelled")) | .key' <<< "$NEEDS")
+          if [ -n "$failed" ]; then
+            echo "::error::a stage failed or was cancelled: $failed. A failed stage saves its tree; to resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID"
+            exit 1
+          fi
+          done_by=$(jq -r 'to_entries[] | select(.value.outputs.status == "done") | .key' <<< "$NEEDS")
+          if [ -n "$done_by" ]; then
+            echo "built: $done_by uploaded the archive"
+            exit 0
+          fi
+          running=$(jq -r 'to_entries[] | select(.value.outputs.status == "running") | .key' <<< "$NEEDS" | sort | tail -1)
+          if [ -n "$running" ]; then
+            echo "::error::the build is not finished: $running ended running, and no stage follows it. Its tree is saved. To go on, run cef.yml on the same branch with resume_run_id=$RUN_ID (gh workflow run cef.yml --ref <branch> -f resume_run_id=$RUN_ID)"
+          else
+            echo "::error::no stage reported a state, so there is no archive"
+          fi
+          exit 1
