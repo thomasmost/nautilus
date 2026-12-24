@@ -8,6 +8,8 @@
   python3 -I ci/cef/build.py verify  --target T --work DIR
   python3 -I ci/cef/build.py name    --target T          (the stock archive's name)
   python3 -I ci/cef/build.py tag                          (the CEF release's tag)
+  python3 -I ci/cef/build.py recipe-id [--pin PATH]       (the digest of what the pin builds)
+  python3 -I ci/cef/build.py patch-names [--pin PATH]     (the patches the pin lists, one a line)
   python3 -I ci/cef/build.py --self-test
 
 T is macos-arm64, macos-x64 or windows-x64. DIR is the build tree: a
@@ -26,9 +28,11 @@ archive under its plain name, the target's args.gn, and the ffmpeg
 revision that was compiled.
 """
 
+import contextlib
 import datetime
 import hashlib
 import io
+import json
 import os
 import pathlib
 import re
@@ -42,6 +46,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import types
 import urllib.parse
 import urllib.request
 
@@ -142,6 +147,37 @@ def parse_pin(text):
 
 def release_tag(pin):
     return f"cef-{pin['cef_version']}-r{pin['recipe']}"
+
+
+# The pin's fields that decide what is built: every field of PIN_KEYS but
+# the patches, which join the digest by their names and their bytes.
+RECIPE_FIELDS = tuple(key for key in PIN_KEYS if key != "patches")
+
+
+def recipe_id(pin, patches):
+    """The digest of what a pin builds (cef.yml's resume checks it, resume.sh).
+
+    pin is a parsed pin; patches maps each name the pin lists to its bytes.
+    Comments and whitespace of pin.toml do not reach it, nor does the order
+    of the pin's keys; the order of its patches does, since they apply in it.
+    """
+    fields = {key: pin[key] for key in RECIPE_FIELDS}
+    fields["patches"] = [
+        {"name": name, "sha256": hashlib.sha256(patches[name]).hexdigest()} for name in pin["patches"]
+    ]
+    canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def read_patches(pin, directory):
+    """The bytes of each patch the pin lists, from directory; Failed when one is not there."""
+    patches = {}
+    for name in pin["patches"]:
+        path = directory / name
+        if not path.is_file():
+            raise Failed(f"no such patch: {path} (the pin lists {name})")
+        patches[name] = path.read_bytes()
+    return patches
 
 
 def stock_archive_name(pin, target):
@@ -930,8 +966,6 @@ def stage_checks():
         return stand_in
 
     def run_stage(fakes, done=(), stop_at=None):
-        import contextlib
-
         work = pathlib.Path(tempfile.mkdtemp(prefix="cef-stage-"))
         try:
             for step in done:
@@ -1072,9 +1106,150 @@ def env_checks():
     )
 
 
+def sync_checks():
+    """step_sync runs automate-git with depot_tools free to set itself up, and every later command with its updates off.
+
+    The real step runs; what it could start, fetch, copy or remove is
+    replaced for the length of the check (a call not faked raises WentOn),
+    and the codec checks, which need a generated tree, pass. The regression
+    this holds is 58e1a65's: automate-git was run with the updates off.
+    """
+    script = b"# a stand-in for automate-git.py\n"
+    pin = dict(
+        parse_pin(PIN_PATH.read_text(encoding="utf-8")),
+        stock_year=datetime.datetime.now().year,
+        automate_git_blob=git_blob_id(script),
+    )
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs.get("env")))
+        return types.SimpleNamespace(returncode=0, stdout="0123456789abcdef0123456789abcdef01234567\n")
+
+    class Body:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return script
+
+    def fetch(url, timeout=None):
+        if not url.endswith("/automate-git.py"):
+            raise WentOn(f"the step fetched {url}")
+        return Body()
+
+    def went_on(*args, **kwargs):
+        raise WentOn("the step went on to work")
+
+    held = {
+        (subprocess, "run"): fake_run,
+        (subprocess, "Popen"): went_on,
+        (urllib.request, "urlopen"): fetch,
+        (urllib.request, "urlretrieve"): went_on,
+        (shutil, "rmtree"): went_on,
+        (shutil, "copyfile"): went_on,
+    }
+    kept = [(module, attribute, getattr(module, attribute)) for module, attribute in held]
+    saved_codec = globals()["codec_checks"]
+    saved_update = os.environ.get("DEPOT_TOOLS_UPDATE")
+    error = None
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp) / "work"
+        try:
+            for (module, attribute), stand_in in held.items():
+                setattr(module, attribute, stand_in)
+            globals()["codec_checks"] = lambda target, where: []
+            os.environ["DEPOT_TOOLS_UPDATE"] = "0"
+            with contextlib.redirect_stdout(io.StringIO()):
+                step_sync(pin, "macos-arm64", work)
+        except Exception as other:
+            error = repr(other)
+        finally:
+            for module, attribute, original in kept:
+                setattr(module, attribute, original)
+            globals()["codec_checks"] = saved_codec
+            if saved_update is None:
+                os.environ.pop("DEPOT_TOOLS_UPDATE", None)
+            else:
+                os.environ["DEPOT_TOOLS_UPDATE"] = saved_update
+    check("step_sync runs to its end with the fakes", error is None, error or "")
+    automate = [i for i, (command, _) in enumerate(calls) if any(str(part).endswith("automate-git.py") for part in command)]
+    check("step_sync runs automate-git", bool(automate), f"calls: {[command[:2] for command, _ in calls]}")
+    if automate:
+        first = calls[automate[0]][1] or {}
+        check(
+            "automate-git's environment has no DEPOT_TOOLS_UPDATE, so it sets depot_tools up",
+            "DEPOT_TOOLS_UPDATE" not in first,
+            f"DEPOT_TOOLS_UPDATE={first.get('DEPOT_TOOLS_UPDATE')!r}",
+        )
+        following = calls[automate[0] + 1][1] if automate[0] + 1 < len(calls) else None
+        check(
+            "the command after automate-git runs with DEPOT_TOOLS_UPDATE=0",
+            following is not None and following.get("DEPOT_TOOLS_UPDATE") == "0",
+            f"got {None if following is None else following.get('DEPOT_TOOLS_UPDATE')!r}",
+        )
+
+
+def recipe_checks():
+    """The recipe digest: comments and whitespace do not change it; each field, a patch's name or bytes, does."""
+    sample = PIN_PATH.read_text(encoding="utf-8")
+    pin = parse_pin(sample)
+    base = recipe_id(pin, {})
+    reworded = (
+        "# a note added in another commit\n"
+        + sample.replace("recipe = 1", "recipe   =   1   # the same recipe")
+        .replace('cef_version = "156.0.31"', 'cef_version    =    "156.0.31"')
+        + "\n\n# a trailing note\n\n"
+    )
+    check("the same pin with other comments and whitespace has the same id", recipe_id(parse_pin(reworded), {}) == base)
+    for key in RECIPE_FIELDS:
+        value = pin[key]
+        changed = dict(pin, **{key: value + 1 if isinstance(value, int) else value + "x"})
+        check(f"changing {key} changes the id", recipe_id(changed, {}) != base, "the id did not change")
+    listed = parse_pin(sample.replace("patches = []", 'patches = ["lto.patch"]'))
+    one = recipe_id(listed, {"lto.patch": b"a patch\n"})
+    check("a listed patch changes the id", one != base, "the id did not change")
+    check(
+        "a patch edited in place changes the id",
+        recipe_id(listed, {"lto.patch": b"a patch edited in place\n"}) != one,
+        "the id did not change",
+    )
+    renamed = dict(listed, patches=["other.patch"])
+    check("a patch renamed changes the id", recipe_id(renamed, {"other.patch": b"a patch\n"}) != one, "the id did not change")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = pathlib.Path(tmp)
+        (folder / "patches").mkdir()
+        (folder / "patches" / "lto.patch").write_bytes(b"a patch\n")
+        check(
+            "read_patches reads the listed patch from the folder it is given",
+            recipe_id(listed, read_patches(listed, folder / "patches")) == one,
+            "differs",
+        )
+        pin_file = folder / "pin.toml"
+        pin_file.write_text(sample.replace("patches = []", 'patches = ["lto.patch"]'), encoding="utf-8")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = main(["recipe-id", "--pin", str(pin_file)])
+        check("recipe-id --pin prints the digest of that pin and its patches", code == 0 and buffer.getvalue() == one + "\n", f"code {code}, got {buffer.getvalue()!r}")
+        (folder / "patches" / "lto.patch").unlink()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(io.StringIO()):
+            code = main(["recipe-id", "--pin", str(pin_file)])
+        check("a listed patch with no file is an error, and no digest is printed", code == 1 and buffer.getvalue() == "", f"code {code}")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = main(["patch-names", "--pin", str(pin_file)])
+        check("patch-names prints the listed patch", code == 0 and buffer.getvalue() == "lto.patch\n", f"got {buffer.getvalue()!r}")
+
+
 def more_checks():
     year_checks()
     env_checks()
+    sync_checks()
+    recipe_checks()
     refusal_checks()
     sha1_checks()
     archive_checks()
@@ -1200,6 +1375,27 @@ def usage():
     return 2
 
 
+def pin_command(step, args):
+    """recipe-id and patch-names: read the pin at --pin (else this checkout's), its patches beside it."""
+    pin_path = pathlib.Path(option(args, "--pin") or PIN_PATH)
+    if args:
+        return usage()
+    try:
+        pin = parse_pin(pin_path.read_text(encoding="utf-8"))
+        if step == "patch-names":
+            for name in pin["patches"]:
+                print(name)
+        else:
+            print(recipe_id(pin, read_patches(pin, pin_path.parent / "patches")))
+        return 0
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        print(f"[cef] FAILED: {pin_path}: {error}", file=sys.stderr, flush=True)
+        return 1
+    except Failed as failure:
+        print(f"[cef] FAILED: {failure}", file=sys.stderr, flush=True)
+        return 1
+
+
 def main(argv):
     args = list(argv)
     if args == ["--self-test"]:
@@ -1207,6 +1403,8 @@ def main(argv):
     if not args:
         return usage()
     step = args.pop(0)
+    if step in ("recipe-id", "patch-names"):
+        return pin_command(step, args)
     target = option(args, "--target")
     work = option(args, "--work")
     stop_at = option(args, "--stop-at")
