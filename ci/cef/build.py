@@ -328,14 +328,26 @@ def mark(work, step):
     (state_dir(work) / step).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
 
 
-def build_env(pin, target, work):
+def build_env(pin, target, work, depot_tools_ready=True):
+    """The environment of a command of the build.
+
+    depot_tools is not to update itself under a command of ours, except
+    under automate-git (depot_tools_ready=False): that script runs
+    update_depot_tools first, which is also what sets up depot_tools' own
+    Python, checks out the depot_tools its CEF version names, and only then
+    turns the updates off itself. With them off from the start, nothing is
+    set up, and gn then stops with "python3_bin_reldir.txt not found".
+    """
     env = dict(os.environ)
     spec = TARGETS[target]
     env["GN_DEFINES"] = pin["gn_defines"]
     env["GN_OUT_CONFIGS"] = spec["out"]
     env[spec["cross"]] = "1"
     env["CEF_ARCHIVE_FORMAT"] = "tar.bz2"
-    env["DEPOT_TOOLS_UPDATE"] = "0"
+    if depot_tools_ready:
+        env["DEPOT_TOOLS_UPDATE"] = "0"
+    else:
+        env.pop("DEPOT_TOOLS_UPDATE", None)
     if os.name == "nt":
         env["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
         env.setdefault("GYP_MSVS_VERSION", "2022")
@@ -382,7 +394,6 @@ def step_sync(pin, target, work):
         raise Failed(f"automate-git.py is blob {blob}, the pin says {pin['automate_git_blob']}")
     automate = work / "automate-git.py"
     automate.write_bytes(script)
-    env = build_env(pin, target, work)
     run(
         [
             sys.executable,
@@ -398,8 +409,9 @@ def step_sync(pin, target, work):
             "--no-build",
             "--no-distrib",
         ],
-        env=env,
+        env=build_env(pin, target, work, depot_tools_ready=False),
     )
+    env = build_env(pin, target, work)
     for patch in pin["patches"]:
         path = PATCH_DIR / patch
         if not path.is_file():
@@ -982,8 +994,40 @@ def refusal_checks():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def env_checks():
+    """What a command of the build is run with."""
+    pin = parse_pin(PIN_PATH.read_text(encoding="utf-8"))
+    work = pathlib.Path("work")
+    kept = os.environ.get("DEPOT_TOOLS_UPDATE")
+    os.environ["DEPOT_TOOLS_UPDATE"] = "0"
+    try:
+        first = build_env(pin, "macos-arm64", work, depot_tools_ready=False)
+        later = build_env(pin, "macos-arm64", work)
+    finally:
+        if kept is None:
+            del os.environ["DEPOT_TOOLS_UPDATE"]
+        else:
+            os.environ["DEPOT_TOOLS_UPDATE"] = kept
+    check(
+        "automate-git is run with depot_tools free to set itself up, whatever the caller's environment says",
+        "DEPOT_TOOLS_UPDATE" not in first,
+        f"DEPOT_TOOLS_UPDATE={first.get('DEPOT_TOOLS_UPDATE')!r}",
+    )
+    check(
+        "every later command is run with depot_tools' updates off",
+        later.get("DEPOT_TOOLS_UPDATE") == "0",
+        f"DEPOT_TOOLS_UPDATE={later.get('DEPOT_TOOLS_UPDATE')!r}",
+    )
+    check(
+        "depot_tools is first on the PATH of both",
+        all(env["PATH"].split(os.pathsep)[0] == str(work / "depot_tools") for env in (first, later)),
+        "it is not",
+    )
+
+
 def more_checks():
     year_checks()
+    env_checks()
     refusal_checks()
     sha1_checks()
     archive_checks()
