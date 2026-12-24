@@ -1384,6 +1384,13 @@ def output_checks():
         with contextlib.redirect_stderr(io.StringIO()):
             code, got = windows_stdout(lambda: main(["pin-value", "gn_defines", "--pin", str(good)]))
         check("pin-value reads only the release's fields", code == 2 and got == b"", f"code {code}, got {got!r}")
+        sample_values = {"cef_version": "156.0.31", "chromium": "156.0.8078.100"}
+        for key, value in (("cef_version", "156.0.31 beta"), ("chromium", "x")):
+            odd = folder / f"odd-{key}-{value.replace(' ', '_')}.toml"
+            odd.write_text(sample_pin().replace(f'{key} = "{sample_values[key]}"', f'{key} = "{value}"'), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, got = windows_stdout(lambda: main(["pin-value", key, "--pin", str(odd)]))
+            check(f"a {key} that is {value!r}, not a version, is refused, and nothing is printed", code == 1 and got == b"", f"code {code}, got {got!r}")
 
 
 def more_checks():
