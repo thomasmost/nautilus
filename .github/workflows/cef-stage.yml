@@ -33,7 +33,7 @@ on:
         default: ""
     outputs:
       status:
-        description: running (a later stage must go on) or done (the archive is uploaded)
+        description: running (a later stage must go on), done (the archive is uploaded) or failed (the build failed; its tree is saved)
         value: ${{ jobs.stage.outputs.status }}
 
 permissions:

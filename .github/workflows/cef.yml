@@ -39,9 +39,10 @@ jobs:
     name: gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Only this job may write to the repository: it makes the release's
-    # tag, on main, while the commit is main's head (see below). Nothing
-    # else in the gate needs more than read; no actions permission here.
+    # The gate is the only job that writes refs: it makes the release's
+    # tag, on main, while the commit is main's head (see below). The
+    # publish job has contents: write too, to fill the release, but makes
+    # no tag. No actions permission here.
     permissions:
       contents: write
     outputs:
@@ -99,7 +100,7 @@ jobs:
             echo "made the tag $tag at $GITHUB_SHA"
           fi
 
-  # The three chains. Each is nine jobs' worth of the same stage: the
+  # The three chains. Each is eight jobs' worth of the same stage: the
   # first carries resume_run_id, the others go on while the one before
   # says running. A gate that found nothing to do skips every chain.
   macos-arm64-1:
