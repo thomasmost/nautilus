@@ -47,10 +47,11 @@ needs_json() {
   printf '{%s}\n' "$entries"
 }
 
-# verdict NAME NEEDS: runs the verdict over NEEDS, sets code and output.
+# verdict NAME NEEDS [RESUME]: runs the verdict over NEEDS (RUN_ID 4242, and
+# RESUME as given, or none), sets code and output.
 verdict() {
   set +e
-  output=$(NEEDS="$2" RUN_ID=4242 bash "$here/verdict.sh" 2>&1)
+  output=$(NEEDS="$2" RUN_ID=4242 RESUME="${3-}" bash "$here/verdict.sh" 2>&1)
   code=$?
   set -e
 }
@@ -89,18 +90,49 @@ check "a failure says the newest saved tree (this stage's, or the one before) is
 check "the failure line no longer says a failed stage saves its tree" \
   "$(grep -q 'A failed stage saves its tree' <<< "$output" && echo false || echo true)" "$output"
 
-# 4. A stage cancelled at 1: the same wording, naming the cancelled stage.
+# 4. A stage cancelled at 1 in a run that resumed nothing: the stage stage-1
+# wording, which names no earlier stage and no resume id: there is no tree.
 verdict cancelled-at-1 "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")"
 cancel_line=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
 check "a stage cancelled at 1: exit 1, and stage 1 is named" \
   "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$cancel_line" && echo true || echo false)" "$output"
-check "a cancelled stage gets the same wording" \
-  "$(grep -q "The newest saved tree (this stage's, or the one before) is kept" <<< "$cancel_line" && echo true || echo false)" "$cancel_line"
+check "a stage 1 cancel does not claim an earlier stage kept the tree" \
+  "$(grep -q "or the one before" <<< "$cancel_line" && echo false || echo true)" "$cancel_line"
+check "a stage 1 cancel, no resume id: there is no tree, and the chain starts afresh" \
+  "$(grep -q 'Stage 1 has no stage before it to keep a tree' <<< "$cancel_line" \
+    && grep -q 'if this run saved cef-tree-macos-arm64-1 (its build got that far); otherwise there is no tree and the chain starts afresh' <<< "$cancel_line" \
+    && grep -q 'resume_run_id=4242' <<< "$cancel_line" && echo true || echo false)" "$cancel_line"
+other_ids=$(grep -o 'resume_run_id=[0-9]*' <<< "$cancel_line" | grep -v '^resume_run_id=4242$' || true)
+check "a stage 1 cancel with no resume id names no other run" \
+  "$([ -z "$other_ids" ] && echo true || echo false)" "$other_ids"
+
+# 4b. The same cancel in a run that resumed run 777: the advice names 777 as well.
+verdict cancelled-at-1-resumed "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" 777
+resumed_line=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
+check "a stage 1 cancel of a resumed run: exit 1" "$([ "$code" -eq 1 ] && echo true || echo false)" "code $code: $output"
+check "a stage 1 cancel of a resumed run: this run's tree, else run 777, else afresh" \
+  "$(grep -q 'Stage 1 carried on from run 777' <<< "$resumed_line" \
+    && grep -q 'if this run saved cef-tree-macos-arm64-1 (its build got that far), or else with resume_run_id=777, the run it carried on from' <<< "$resumed_line" \
+    && grep -q 'if run 777 left nothing for macos-arm64, the chain starts afresh' <<< "$resumed_line" && echo true || echo false)" "$resumed_line"
+
+# 4c. A resume id that is not digits is refused before any line is printed.
+verdict bad-resume-id "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" "7;rm"
+check "a resume id that is not digits: exit 1, and no verdict line" \
+  "$([ "$code" -eq 1 ] && grep -q 'digits only' <<< "$output" && ! grep -q 'a stage failed' <<< "$output" && echo true || echo false)" "code $code: $output"
 
 # 5. A stage that failed before it reported (no status output): the failure line.
 verdict before-reporting "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")"
 check "a failure before reporting: exit 1, the failure line, not a tree-saving claim" \
   "$([ "$code" -eq 1 ] && grep -q 'macos-arm64: a stage failed or was cancelled: macos-arm64-1\.' <<< "$output" && ! grep -q 'A failed stage saves its tree' <<< "$output" && echo true || echo false)" "$output"
+
+# 5b. A stage 1 failure before it reported, in a run that resumed run 777: the
+# advice names this run, then run 777, and claims no earlier stage's tree.
+verdict failed-at-1-resumed "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" 777
+failed_one=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
+check "a stage 1 failure of a resumed run: exit 1, and the advice names run 777" \
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$failed_one" && grep -q 'resume_run_id=777, the run it carried on from' <<< "$failed_one" && echo true || echo false)" "$output"
+check "a stage 1 failure never claims a tree kept by an earlier stage" \
+  "$(grep -q 'or the one before' <<< "$failed_one" && echo false || echo true)" "$failed_one"
 
 # 6. Nothing to do: the gate said no, and every stage was skipped.
 verdict nothing "$(needs_json success false "$nothing_running" "$nothing_running" "$nothing_running")"

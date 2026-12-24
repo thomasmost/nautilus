@@ -290,6 +290,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUN_ID: ${{ github.run_id }}
+          RESUME: ${{ inputs.resume_run_id }}
         run: bash ci/cef/verdict.sh
 
   # Runs when every chain has ended, however it ended, on main only:

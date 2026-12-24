@@ -2,15 +2,33 @@
 # The verdict on a cef.yml run's chains: for each target, whether a stage
 # uploaded its archive, and what to do when none did. cef.yml's verdict
 # job runs it with the run's needs as JSON (toJSON(needs)) in NEEDS and the
-# run id in RUN_ID; exit 0 when every target is built or nothing was to do,
-# else 1.
+# run id in RUN_ID, and the run id it resumed, if any, in RESUME; exit 0 when
+# every target is built or nothing was to do, else 1.
 #
-#   NEEDS='<toJSON(needs)>' RUN_ID=<id> bash ci/cef/verdict.sh
+#   NEEDS='<toJSON(needs)>' RUN_ID=<id> [RESUME=<id>] bash ci/cef/verdict.sh
 #
 # Trials: ci/cef/verdict-test.sh. Needs jq.
 set -euo pipefail
 
 : "${NEEDS:?NEEDS is not set}" "${RUN_ID:?RUN_ID is not set}"
+# The run this one resumed (cef.yml's resume_run_id), when it was given one.
+resume=${RESUME:-}
+if [ -n "$resume" ] && [[ ! $resume =~ ^[0-9]+$ ]]; then
+  echo "::error::resume_run_id is not a run id (digits only): '$resume'"
+  exit 1
+fi
+
+# The advice after a failure or cancel at stage 1, the first stage of a
+# chain: no earlier stage of this run saved a tree for it to keep. This
+# job reads no artifacts, so it cannot say whether this run saved
+# cef-tree-<target>-1 (its build got that far); it says what to do in each case.
+stage_one_advice() {  # target
+  if [ -n "$resume" ]; then
+    echo "Stage 1 carried on from run $resume. To resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID if this run saved cef-tree-$1-1 (its build got that far), or else with resume_run_id=$resume, the run it carried on from; if run $resume left nothing for $1, the chain starts afresh."
+  else
+    echo "Stage 1 has no stage before it to keep a tree. To resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID if this run saved cef-tree-$1-1 (its build got that far); otherwise there is no tree and the chain starts afresh."
+  fi
+}
 
 if [ "$(jq -r '.gate.result' <<< "$NEEDS")" != "success" ]; then
   echo "::error::the gate did not pass, so no stage ran"
@@ -25,7 +43,10 @@ for target in macos-arm64 macos-x64 windows-x64; do
   failed=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS" | paste -sd ' ' -)
   built=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.outputs.status == "done") | .key' <<< "$NEEDS" | paste -sd ' ' -)
   running=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.outputs.status == "running") | .key' <<< "$NEEDS" | paste -sd ' ' -)
-  if [ -n "$failed" ]; then
+  if [ "$failed" = "$target-1" ]; then
+    echo "::error::$target: a stage failed or was cancelled: $failed. $(stage_one_advice "$target")"
+    status=1
+  elif [ -n "$failed" ]; then
     echo "::error::$target: a stage failed or was cancelled: $failed. The newest saved tree (this stage's, or the one before) is kept; to resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID"
     status=1
   elif [ -n "$built" ]; then
