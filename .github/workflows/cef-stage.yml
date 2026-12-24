@@ -108,43 +108,18 @@ jobs:
           name: cef-tree-${{ inputs.target }}-${{ inputs.previous }}
           path: ${{ env.PARTS }}
 
-      # resume_run_id: carry on from whatever that run left for this
-      # target. A finished archive is taken as it is (it passed verify
-      # there); else the newest saved tree; else the chain starts afresh.
+      # resume_run_id: carry on from what that run left for this target.
+      # resume.sh refuses a run of another workflow or repository, or of
+      # another recipe (build.py's recipe-id); then a finished archive is
+      # taken as it is (it passed verify there), else the newest saved tree,
+      # else the chain starts afresh.
       - name: What another run left
         id: carried
         if: inputs.stage == 1 && inputs.resume_run_id != ''
         env:
           RESUME: ${{ inputs.resume_run_id }}
           REPO: ${{ github.repository }}
-        run: |
-          # Passed in, never written into the script: the input is text.
-          if [[ ! $RESUME =~ ^[0-9]+$ ]]; then
-            echo "::error::resume_run_id must be a run id (digits only), not '$RESUME'"
-            exit 1
-          fi
-          names=$(gh api "repos/$REPO/actions/runs/$RESUME/artifacts" --paginate \
-            --jq '.artifacts[] | select(.expired == false) | .name')
-          if grep -q -x -F "cef-archive-$TARGET" <<< "$names"; then
-            echo "run $RESUME finished $TARGET: taking its archive"
-            mkdir -p "$WORK/publish"
-            gh run download "$RESUME" --repo "$REPO" --name "cef-archive-$TARGET" --dir "$WORK/publish"
-            ls -l "$WORK/publish"
-            echo "status=done" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # The newest tree that run saved for this target: the stage number
-          # is the name's last field, whatever the target's hyphens.
-          tree=$(grep "^cef-tree-$TARGET-" <<< "$names" \
-            | awk -F- '{ print $NF "\t" $0 }' | sort -n -k1,1 | tail -1 | cut -f2- || true)
-          if [ -n "$tree" ]; then
-            echo "resuming from $tree of run $RESUME"
-            mkdir -p "$PARTS"
-            gh run download "$RESUME" --repo "$REPO" --name "$tree" --dir "$PARTS"
-            echo "kind=tree" >> "$GITHUB_OUTPUT"
-          else
-            echo "run $RESUME left nothing for $TARGET: starting afresh"
-          fi
+        run: bash ci/cef/resume.sh
 
       - name: Restore the tree
         if: inputs.stage > 1 || steps.carried.outputs.kind == 'tree'
