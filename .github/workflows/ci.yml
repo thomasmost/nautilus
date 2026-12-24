@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -139,6 +139,9 @@ jobs:
       # (`Brand::build`, read at compile time); the release job tags the
       # release with the same number.
       OSMENA_BUILD_NUMBER: ${{ github.run_number }}
+      # The channel this build is for, stamped into the binary beside
+      # the number (crates/nautilus/src/brand.rs).
+      OSMENA_BUILD_CHANNEL: developer
       # The Google OAuth client id for the Launch Panel's Drive tile
       # (`Brand::google_client_id`): a repository variable, set once by
       # the owner (docs/LaunchPanelOps.md in browser-project). Unset, the
@@ -344,7 +347,7 @@ jobs:
           # logs) nests them: find every asset by name.
           find artifacts -type f | sort
           asset() { find artifacts -type f -name "$1" | head -1; }
-          bash ci/update-manifest.sh "$version" "${{ github.run_number }}" "${{ github.sha }}" "$release_url" latest.toml \
+          bash ci/update-manifest.sh "$version" "${{ github.run_number }}" developer "${{ github.sha }}" "$release_url" latest.toml \
             "windows-x86_64=$(asset '*-setup.exe')" \
             "macos-aarch64=$(asset Nautilus-macos-arm64.zip)" \
             "macos-x86_64=$(asset Nautilus-macos-x86_64.zip)"
@@ -371,7 +374,29 @@ jobs:
             gh release delete "$tag" --yes --cleanup-tag
           fi
           readarray -t files <<< "${{ steps.manifest.outputs.files }}"
+          # Stable releases alone are "latest" once one exists. Until
+          # then a developer build stays "latest", so every installed
+          # browser, which reads releases/latest, goes on updating.
+          tags=$(gh api "repos/${{ github.repository }}/releases" --paginate --jq '.[].tag_name')
+          if grep -q '^stable-' <<< "$tags"; then
+            kind=(--prerelease --latest=false)
+          else
+            kind=(--latest)
+          fi
           gh release create "$tag" \
-            --title "Nautilus ${{ steps.manifest.outputs.version }} (build ${{ github.run_number }})" \
-            --generate-notes --latest \
+            --target "${{ github.sha }}" \
+            --title "Nautilus ${{ steps.manifest.outputs.version }} (build ${{ github.run_number }}, developer)" \
+            --generate-notes "${kind[@]}" \
             latest.toml "${files[@]}"
+          # The developer channel's manifest has an address of its own:
+          # a permanent pre-release that holds only this file. Written
+          # after the build's release, so it never names assets that are
+          # not there yet.
+          if ! gh release view channel-developer > /dev/null 2>&1; then
+            gh release create channel-developer \
+              --prerelease --latest=false \
+              --target "${{ github.sha }}" \
+              --title "Developer channel" \
+              --notes "The update manifest of the newest developer build. The builds themselves are the build-<n> releases."
+          fi
+          gh release upload channel-developer latest.toml --clobber
