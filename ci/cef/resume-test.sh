@@ -220,13 +220,20 @@ run_object "$root/archive" .github/workflows/cef.yml "$repo" "$real_sha"
 artifacts "$root/archive" cef-archive-macos-x64 cef-archive-macos-arm64
 {
   echo "# a note added by a later commit"
-  sed 's/^# Files under/# Reworded in a later commit: Files under/; s/^recipe = 1$/recipe   =   1   # the same/; s/^cef_version = /cef_version    =  /' "$plain_pin"
+  { echo "# Files under ci/cef are the recipe's input"; cat "$plain_pin"; } |
+    sed 's/^# Files under/# Reworded in a later commit: Files under/; s/^recipe = 1$/recipe   =   1   # the same/; s/^cef_version = /cef_version    =  /'
   echo
   echo "# a trailing note"
 } > "$root/archive-pin.toml"
+# Each substitution must have changed its line: the reworded comment, the respaced recipe and version.
+check "the archive's pin has the reworded comment and the respaced fields" \
+  "$(grep -Fxq '# Reworded in a later commit: Files under ci/cef are the recipe'"'"'s input' "$root/archive-pin.toml" \
+    && grep -Fxq 'recipe   =   1   # the same' "$root/archive-pin.toml" \
+    && grep -Fxq 'cef_version    =  "156.0.31"' "$root/archive-pin.toml" && echo true || echo false)" \
+  "$(cat "$root/archive-pin.toml")"
 commit_file "$root/archive" "$real_sha" ci/cef/pin.toml "$root/archive-pin.toml"
 run_case archive
-check "the same recipe is taken, and the finished archive is downloaded" \
+check "the same recipe, with other comments and whitespace, is taken, and the finished archive is downloaded" \
   "$([ "$code" -eq 0 ] && grep -q '^status=done$' "$outdir" && grep -q -- '--name cef-archive-macos-arm64' <<< "$(downloads)" && echo true || echo false)" \
   "code $code, output $output, outputs $(outputs), downloads $(downloads)"
 
