@@ -5,10 +5,12 @@
 #   ci/cef/tree.sh restore <work dir> <parts dir>
 #
 # The tree goes through tar and zstd into one file, which is then split
-# into parts of a fixed size, 1 GB each (writing the file first and
-# cutting it after is twice as fast as cutting a pipe). The tree is
-# removed as it is packed: a runner has no room for both. Test data that
-# the build files do not name is dropped first.
+# into parts of 1000 MiB each (split -b 1000m; writing the file first and
+# cutting it after is twice as fast as cutting a pipe). TREE_PART_SIZE
+# replaces 1000m, for the tests of restore. `save` writes the number of
+# parts into the parts dir, and `restore` refuses a dir that holds another
+# number. The tree is removed as it is packed: a runner has no room for
+# both. Test data that the build files do not name is dropped first.
 #
 # The build files name the tree's own path, so `save` records it
 # (work.txt) and `restore` puts the tree back there, whatever <work
@@ -24,6 +26,7 @@ mode=$1
 work=$2
 parts=$3
 whole="$parts/tree.tar.zst"
+part_size=${TREE_PART_SIZE:-1000m}
 
 tar=tar
 command -v gtar > /dev/null 2>&1 && tar=gtar
@@ -42,6 +45,11 @@ repair_links() {
   local pattern="^tar: (.+): Cannot create symlink to '(.+)': No such file or directory$"
   # One grep over the file, with no pipe: a grep -q that exits early
   # would SIGPIPE an upstream grep under pipefail and read as "no errors".
+  # Repairable only when tar said it could not make a link, and said nothing
+  # else: an empty errors file with a failing tar is a failure, not a repair.
+  if [ ! -s "$errors" ] || ! grep -q "Cannot create symlink to" "$errors"; then
+    return 1
+  fi
   if grep -Evq "Cannot create symlink to|Exiting with failure status" "$errors"; then
     return 1
   fi
@@ -82,7 +90,7 @@ case "$mode" in
     "$tar" $remove -C "$(dirname "$work")" -cf - "$(basename "$work")" \
       | zstd -q -T0 -10 --long=27 -o "$whole"
     rm -rf "$work"
-    split -b 1000m "$whole" "$whole."
+    split -b "$part_size" "$whole" "$whole."
     rm "$whole"
     # Counts the tree's parts only (work.txt is a line of metadata, not tree).
     count=0
@@ -91,6 +99,7 @@ case "$mode" in
       count=$((count + 1))
       bytes=$((bytes + $(wc -c < "$part" | tr -d ' ')))
     done
+    printf '%s\n' "$count" > "$parts/parts.count"
     awk -v n="$count" -v b="$bytes" 'BEGIN { printf "saved the tree in %d part(s), %.1f GB\n", n, b / 1e9 }'
     ;;
   restore)
@@ -101,17 +110,47 @@ case "$mode" in
     if [ -f "$parts/work.txt" ]; then
       work=$(cat "$parts/work.txt")
     fi
+    if [ ! -f "$parts/parts.count" ]; then
+      echo "$0: no parts.count in $parts: the parts are not a whole save" >&2
+      exit 1
+    fi
+    expected=$(cat "$parts/parts.count")
+    found=0
+    for part in "$whole".??; do
+      found=$((found + 1))
+    done
+    if [ "$found" != "$expected" ]; then
+      echo "$0: $found part(s) in $parts, the save has $expected: a part is missing" >&2
+      exit 1
+    fi
     mkdir -p "$(dirname "$work")"
     : > "$whole"
     for part in "$whole".??; do
-      cat "$part" >> "$whole"
+      if ! cat "$part" >> "$whole"; then
+        echo "$0: could not read $part" >&2
+        exit 1
+      fi
       rm "$part"
     done
     errors=$(mktemp)
-    rc=0
-    zstd -d -q --long=27 -c "$whole" | "$tar" -C "$(dirname "$work")" -xf - 2> "$errors" || rc=$?
+    zerr=$(mktemp)
+    # zstd and tar are judged apart. PIPESTATUS is read at once, under set +e,
+    # because a failing zstd (a broken stream, a part not a save's) leaves
+    # tar with nothing, and its own status says nothing about the save.
+    set +e
+    zstd -d -q --long=27 -c "$whole" 2> "$zerr" | "$tar" -C "$(dirname "$work")" -xf - 2> "$errors"
+    statuses=("${PIPESTATUS[@]}")
+    set -e
+    zrc=${statuses[0]}
+    rc=${statuses[1]}
     rm -f "$whole"
+    cat "$zerr" >&2
     cat "$errors" >&2
+    rm -f "$zerr"
+    if [ "$zrc" -ne 0 ]; then
+      echo "$0: zstd could not decompress the tree (zstd exit $zrc): the parts are not a valid save" >&2
+      exit 1
+    fi
     if [ "$rc" -ne 0 ] && ! repair_links "$errors" "$(dirname "$work")"; then
       echo "$0: unpacking the tree failed (tar exit $rc)" >&2
       exit 1
