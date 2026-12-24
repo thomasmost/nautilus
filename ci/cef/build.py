@@ -79,6 +79,13 @@ TARGETS = {
     },
 }
 
+# Microsoft's installers of the Windows SDKs Chromium has asked for.
+SDK_INSTALLERS = {
+    "10.0.28000.0": "https://go.microsoft.com/fwlink/?linkid=2382519",
+    "10.0.26100.0": "https://go.microsoft.com/fwlink/?linkid=2382321",
+}
+WINDOWS_KITS = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10")
+
 # The parts of a distribution the Rust bindings were generated from or
 # compile: they must be the stock distribution's, byte for byte.
 SAME_AS_STOCK = ("include/", "libcef_dll/", "cmake/", "CMakeLists.txt")
@@ -289,6 +296,12 @@ def seconds_left(stop_at, now):
     return None if stop_at is None else max(0, int(stop_at - now))
 
 
+def sdk_version(toolchain_text):
+    """The Windows SDK that build/vs_toolchain.py names, or None."""
+    found = re.search(r"^SDK_VERSION = '([^']+)'", toolchain_text, re.MULTILINE)
+    return found.group(1) if found else None
+
+
 # --- doing ------------------------------------------------------------
 
 
@@ -373,6 +386,34 @@ def remove_tree(path):
         shutil.rmtree(path, onerror=clear)
 
 
+def ensure_windows_sdk(work):
+    """Install the Windows SDK Chromium names, with its debugging tools.
+
+    The runner image carries an older one, and every stage is a new
+    runner, so this runs in each; it does nothing when the SDK is there.
+    """
+    if os.name != "nt":
+        return
+    text = (src(work) / "build" / "vs_toolchain.py").read_text(encoding="utf-8")
+    version = sdk_version(text)
+    if version is None:
+        raise Failed("build/vs_toolchain.py names no SDK_VERSION")
+    libraries = WINDOWS_KITS / "Lib" / version / "um" / "x64"
+    debugger = WINDOWS_KITS / "Debuggers" / "x64" / "dbghelp.dll"
+    if libraries.is_dir() and debugger.is_file():
+        log(f"Windows SDK {version} and its debugging tools: present")
+        return
+    url = SDK_INSTALLERS.get(version)
+    if url is None:
+        raise Failed(f"Chromium wants Windows SDK {version}: add its installer to SDK_INSTALLERS")
+    installer = work / "winsdksetup.exe"
+    log(f"installing Windows SDK {version} from {url}")
+    urllib.request.urlretrieve(url, installer)
+    run([installer, "/features", "+", "/quiet", "/norestart", "/ceip", "off"])
+    if not libraries.is_dir() or not debugger.is_file():
+        raise Failed(f"Windows SDK {version} did not install its x64 libraries and debugging tools")
+
+
 def step_sync(pin, target, work):
     refuse_other_year(pin)
     warning = new_year_warning(datetime.date.today())
@@ -419,6 +460,7 @@ def step_sync(pin, target, work):
         run(["git", "apply", "--check", path], cwd=src(work))
         run(["git", "apply", path], cwd=src(work))
         log(f"applied {patch}")
+    ensure_windows_sdk(work)
     # --no-build skipped CEF's own configure step: its patches, args.gn, gn gen.
     run([sys.executable, "tools/gclient_hook.py"], cwd=src(work) / "cef", env=env)
     revision = subprocess.run(
@@ -470,6 +512,10 @@ def stop_tree(process, grace=STOP_GRACE):
     """
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], check=False)
+        # Git Bash's kill does not reach ninja's compilers: they would go on
+        # writing to the tree while it is packed.
+        for image in ("ninja.exe", "clang-cl.exe", "lld-link.exe"):
+            subprocess.run(["taskkill", "/F", "/IM", image], check=False, capture_output=True)
         try:
             process.wait(timeout=grace)
         except subprocess.TimeoutExpired:
@@ -491,6 +537,7 @@ def stop_tree(process, grace=STOP_GRACE):
 def step_build(pin, target, work, stop_at):
     """True when ninja finished; False when the time ran out first."""
     refuse_other_year(pin)
+    ensure_windows_sdk(work)
     spec = TARGETS[target]
     out = src(work) / "out" / spec["out"]
     if not (out / "args.gn").is_file():
@@ -1122,6 +1169,11 @@ def self_test():
     expect("no deadline is no limit", seconds_left(None, 100.0), None)
     expect("time left counts down", seconds_left(160.0, 100.0), 60)
     expect("a passed deadline is zero, not negative", seconds_left(100.0, 160.0), 0)
+
+    toolchain = "# Copyright\nSDK_VERSION = '10.0.28000.0'\nMSVS_VERSIONS = {}\n"
+    expect("the Windows SDK Chromium wants is read from its toolchain script", sdk_version(toolchain), "10.0.28000.0")
+    expect("a toolchain script that names no SDK gives none", sdk_version("TOOLCHAIN = 1\n"), None)
+    expect("a commented line names no SDK", sdk_version("# SDK_VERSION = '10.0.1.0'\n"), None)
 
     more_checks()
 
