@@ -376,7 +376,9 @@ jobs:
           readarray -t files <<< "${{ steps.manifest.outputs.files }}"
           # Stable releases alone are "latest" once one exists. Until
           # then a developer build stays "latest", so every installed
-          # browser, which reads releases/latest, goes on updating.
+          # browser, which reads releases/latest, goes on updating. A
+          # rerun of an older run still takes "latest" back until the next
+          # push; the developer manifest below no longer does.
           tags=$(gh api "repos/${{ github.repository }}/releases" --paginate --jq '.[].tag_name')
           if grep -q '^stable-' <<< "$tags"; then
             kind=(--prerelease --latest=false)
@@ -389,9 +391,14 @@ jobs:
             --generate-notes "${kind[@]}" \
             latest.toml "${files[@]}"
           # The developer channel's manifest has an address of its own:
-          # a permanent pre-release that holds only this file. Written
-          # after the build's release, so it never names assets that are
-          # not there yet.
+          # a permanent pre-release that holds only this file. On a first
+          # attempt it is written after the build's release, so it never
+          # names assets that are not there yet. On a rerun of the run it
+          # already names, the old manifest stands while the release is
+          # deleted and made again: for that time, or until a failed rerun
+          # is run again, a developer-channel check finds the build and
+          # fails to download it. Nothing wrong is installed, since the
+          # download is checked against the manifest's hash.
           if ! gh release view channel-developer > /dev/null 2>&1; then
             gh release create channel-developer \
               --prerelease --latest=false \
@@ -399,4 +406,33 @@ jobs:
               --title "Developer channel" \
               --notes "The update manifest of the newest developer build. The builds themselves are the build-<n> releases."
           fi
-          gh release upload channel-developer latest.toml --clobber
+          # A rerun of an older run must not put its manifest back, so
+          # the upload waits for the build the channel names: it goes
+          # ahead unless that build is newer than this run's (equal goes
+          # ahead: a rerun of the newest run has re-created its release,
+          # and its manifest's published time and hashes may differ). No
+          # manifest on the release (just created, or the asset absent)
+          # goes ahead too. Browsers on a newer build would not downgrade
+          # anyway; older ones would move.
+          assets=$(gh release view channel-developer --json assets --jq '.assets[].name')
+          upload=yes
+          if grep -qx latest.toml <<< "$assets"; then
+            current_dir=$(mktemp -d)
+            gh release download channel-developer --pattern latest.toml --dir "$current_dir" --clobber
+            # The script always writes one `build = <n>` line. Anything
+            # else, a missing line included, fails the step: the channel's
+            # manifest is not replaced on a guess.
+            current=$(sed -n 's/^build = //p' "$current_dir/latest.toml")
+            if ! [[ "$current" =~ ^[0-9]+$ ]]; then
+              echo "channel-developer's latest.toml has no build number that is a number: '$current'" >&2
+              exit 1
+            fi
+            run_number="${{ github.run_number }}"
+            if [ "$run_number" -lt "$current" ]; then
+              upload=no
+              echo "channel-developer names build $current; this run's build $run_number is older, so the channel is left as it is"
+            fi
+          fi
+          if [ "$upload" = yes ]; then
+            gh release upload channel-developer latest.toml --clobber
+          fi
