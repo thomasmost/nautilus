@@ -1,21 +1,33 @@
-# Build the CEF that ci/cef/pin.toml names, with H.264 and AAC, as a
-# chain of stages on free runners. Started by hand, by a repository
-# admin. (The other targets, the push trigger and the release are
-# added once this target has been seen through: the README's
-# "Building CEF".)
+# Build the CEF that ci/cef/pin.toml names, with H.264 and AAC, for
+# macOS arm64, Intel macOS and Windows x64, as chains of stages on
+# free runners, and publish it as the release cef-<version>-r<recipe>,
+# which stable builds are made against (ci.yml). It starts when the
+# pin or a patch changes on main, or by hand (a repository admin). A
+# run from a branch other than main is a rehearsal: it builds and
+# verifies and publishes nothing. README, "Building CEF".
 name: CEF
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ci/cef/pin.toml
+      - ci/cef/patches/**
   workflow_dispatch:
     inputs:
+      force:
+        description: Build even though the release for the pin already holds all three archives
+        required: false
+        type: boolean
+        default: false
       resume_run_id:
-        description: Go on from the trees an earlier run of this workflow saved (its run id)
+        description: Carry on from what an earlier run of this workflow left (its run id) - finished archives and saved trees
         required: false
         type: string
         default: ""
 
 concurrency:
-  group: cef
+  group: cef-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -27,23 +39,25 @@ jobs:
     name: gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # The admin check only reads one collaborator's permission (GET
-    # repos/{repo}/collaborators/{user}/permission), which needs read
-    # access to the repository and nothing more: no actions, no writes.
-    # Read-only on the gate, so the job can never start or change a run.
+    # Only this job may write to the repository: it makes the release's
+    # tag, on main, while the commit is main's head (see below). Nothing
+    # else in the gate needs more than read; no actions permission here.
     permissions:
-      contents: read
+      contents: write
     outputs:
       tag: ${{ steps.pin.outputs.tag }}
+      go: ${{ steps.pin.outputs.go }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Only a repository admin starts a CEF build
-        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.triggering_actor }}
+          REPO: ${{ github.repository }}
         run: |
           # The user who started this run (for a re-run, whoever pressed re-run).
-          permission=$(gh api "repos/${{ github.repository }}/collaborators/${{ github.triggering_actor }}/permission" --jq .permission)
-          echo "${{ github.triggering_actor }} has '$permission' on ${{ github.repository }}"
+          permission=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission)
+          echo "$ACTOR has '$permission' on $REPO"
           if [ "$permission" != "admin" ]; then
             echo "::error::a CEF build takes most of a day of runner time; only an admin may start one"
             exit 1
@@ -52,15 +66,40 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Read the pin
+      - name: Read the pin, and see whether there is anything to do
         id: pin
-        shell: bash
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
           python -I ci/cef/build.py --self-test
-          echo "tag=$(python -I ci/cef/build.py tag)" >> "$GITHUB_OUTPUT"
+          tag=$(python -I ci/cef/build.py tag)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          names=$(gh release view "$tag" --json assets --jq '.assets[].name' 2> /dev/null || true)
+          whole=true
+          for want in cef-macos-arm64.tar.bz2 cef-macos-x64.tar.bz2 cef-windows-x64.tar.bz2 SHA256SUMS; do
+            grep -q -x -F "$want" <<< "$names" || whole=false
+          done
+          if [ "$whole" = true ] && [ "$FORCE" != "true" ]; then
+            echo "the release $tag already holds all three archives: nothing to do (force builds it again)"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+          # The release's tag is made now, while this commit is main's
+          # head: the token cannot tag a commit whose workflow files
+          # differ from the default branch's, which main may be by the
+          # time the chains end. A run from another branch tags nothing.
+          if [ "$GITHUB_REF" = refs/heads/main ] && ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+            echo "made the tag $tag at $GITHUB_SHA"
+          fi
 
+  # The three chains. Each is nine jobs' worth of the same stage: the
+  # first carries resume_run_id, the others go on while the one before
+  # says running. A gate that found nothing to do skips every chain.
   macos-arm64-1:
     needs: gate
+    if: needs.gate.outputs.go == 'true'
     uses: ./.github/workflows/cef-stage.yml
     with:
       target: macos-arm64
@@ -103,11 +142,105 @@ jobs:
     uses: ./.github/workflows/cef-stage.yml
     with: { target: macos-arm64, runner: macos-26, stage: 8, previous: 7 }
 
-  # Runs however the chain ended. Green only when a stage reported done
-  # (its archive is uploaded). A chain whose stages ran out while one was
-  # still running has no archive, and must not look green.
+  # Intel macOS is cross-built on the same Apple silicon runner: build.py
+  # sets CEF_ENABLE_AMD64 and passes --x64-build.
+  macos-x64-1:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    uses: ./.github/workflows/cef-stage.yml
+    with:
+      target: macos-x64
+      runner: macos-26
+      stage: 1
+      resume_run_id: ${{ inputs.resume_run_id }}
+  macos-x64-2:
+    needs: macos-x64-1
+    if: needs.macos-x64-1.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 2, previous: 1 }
+  macos-x64-3:
+    needs: macos-x64-2
+    if: needs.macos-x64-2.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 3, previous: 2 }
+  macos-x64-4:
+    needs: macos-x64-3
+    if: needs.macos-x64-3.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 4, previous: 3 }
+  macos-x64-5:
+    needs: macos-x64-4
+    if: needs.macos-x64-4.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 5, previous: 4 }
+  macos-x64-6:
+    needs: macos-x64-5
+    if: needs.macos-x64-5.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 6, previous: 5 }
+  macos-x64-7:
+    needs: macos-x64-6
+    if: needs.macos-x64-6.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 7, previous: 6 }
+  macos-x64-8:
+    needs: macos-x64-7
+    if: needs.macos-x64-7.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: macos-x64, runner: macos-26, stage: 8, previous: 7 }
+
+  windows-x64-1:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    uses: ./.github/workflows/cef-stage.yml
+    with:
+      target: windows-x64
+      runner: windows-2025
+      stage: 1
+      resume_run_id: ${{ inputs.resume_run_id }}
+  windows-x64-2:
+    needs: windows-x64-1
+    if: needs.windows-x64-1.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 2, previous: 1 }
+  windows-x64-3:
+    needs: windows-x64-2
+    if: needs.windows-x64-2.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 3, previous: 2 }
+  windows-x64-4:
+    needs: windows-x64-3
+    if: needs.windows-x64-3.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 4, previous: 3 }
+  windows-x64-5:
+    needs: windows-x64-4
+    if: needs.windows-x64-4.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 5, previous: 4 }
+  windows-x64-6:
+    needs: windows-x64-5
+    if: needs.windows-x64-5.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 6, previous: 5 }
+  windows-x64-7:
+    needs: windows-x64-6
+    if: needs.windows-x64-6.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 7, previous: 6 }
+  windows-x64-8:
+    needs: windows-x64-7
+    if: needs.windows-x64-7.outputs.status == 'running'
+    uses: ./.github/workflows/cef-stage.yml
+    with: { target: windows-x64, runner: windows-2025, stage: 8, previous: 7 }
+
+  # Runs however the chains ended. Green only when each of the three
+  # chains has a stage that reported done (its archive is uploaded). It
+  # judges and reports; publish judges the archives themselves and does
+  # not wait for this. A run with nothing to do (the gate's go=false) is
+  # green here.
   verdict:
-    name: the chain's verdict
+    name: the chains' verdict
     needs:
       - gate
       - macos-arm64-1
@@ -118,14 +251,29 @@ jobs:
       - macos-arm64-6
       - macos-arm64-7
       - macos-arm64-8
+      - macos-x64-1
+      - macos-x64-2
+      - macos-x64-3
+      - macos-x64-4
+      - macos-x64-5
+      - macos-x64-6
+      - macos-x64-7
+      - macos-x64-8
+      - windows-x64-1
+      - windows-x64-2
+      - windows-x64-3
+      - windows-x64-4
+      - windows-x64-5
+      - windows-x64-6
+      - windows-x64-7
+      - windows-x64-8
     if: always()
     # No token: the verdict reads only the needs context, not the API.
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Did a stage finish the build
-        shell: bash
+      - name: Did each chain finish the build
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUN_ID: ${{ github.run_id }}
@@ -134,20 +282,89 @@ jobs:
             echo "::error::the gate did not pass, so no stage ran"
             exit 1
           fi
-          failed=$(jq -r 'to_entries[] | select(.key != "gate" and (.value.result == "failure" or .value.result == "cancelled")) | .key' <<< "$NEEDS")
-          if [ -n "$failed" ]; then
-            echo "::error::a stage failed or was cancelled: $failed. A failed stage saves its tree; to resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID"
-            exit 1
-          fi
-          done_by=$(jq -r 'to_entries[] | select(.value.outputs.status == "done") | .key' <<< "$NEEDS")
-          if [ -n "$done_by" ]; then
-            echo "built: $done_by uploaded the archive"
+          if [ "$(jq -r '.gate.outputs.go' <<< "$NEEDS")" != "true" ]; then
+            echo "nothing to do: the release already holds all three archives (force builds it again)"
             exit 0
           fi
-          running=$(jq -r 'to_entries[] | select(.value.outputs.status == "running") | .key' <<< "$NEEDS" | sort | tail -1)
-          if [ -n "$running" ]; then
-            echo "::error::the build is not finished: $running ended running, and no stage follows it. Its tree is saved. To go on, run cef.yml on the same branch with resume_run_id=$RUN_ID (gh workflow run cef.yml --ref <branch> -f resume_run_id=$RUN_ID)"
+          status=0
+          for target in macos-arm64 macos-x64 windows-x64; do
+            failed=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS" | paste -sd ' ' -)
+            built=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.outputs.status == "done") | .key' <<< "$NEEDS" | paste -sd ' ' -)
+            running=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.outputs.status == "running") | .key' <<< "$NEEDS" | paste -sd ' ' -)
+            if [ -n "$failed" ]; then
+              echo "::error::$target: a stage failed or was cancelled: $failed. A failed stage saves its tree; to resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID"
+              status=1
+            elif [ -n "$built" ]; then
+              echo "$target: built, $built uploaded the archive"
+            elif [ -n "$running" ]; then
+              echo "::error::$target: the build is not finished: $running ended running, and no stage follows it. Its tree is saved. To go on, run cef.yml on the same branch with resume_run_id=$RUN_ID (gh workflow run cef.yml --ref <branch> -f resume_run_id=$RUN_ID)"
+              status=1
+            else
+              echo "::error::$target: no stage reported a state, so there is no archive"
+              status=1
+            fi
+          done
+          exit "$status"
+
+  # Runs when every chain has ended, however it ended, on main only:
+  # it publishes when all three archives are there and fails, naming
+  # the file, when one is not. The archives stay as the run's artifacts
+  # either way, so a later run can carry on from them (resume_run_id).
+  # The tag was made by the gate; this job only fills the release.
+  publish:
+    name: publish
+    needs: [gate, macos-arm64-8, macos-x64-8, windows-x64-8]
+    if: always() && needs.gate.outputs.go == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cef-archive-*
+          path: dist
+          merge-multiple: true
+      - name: The release's files
+        run: bash ci/cef/release-files.sh dist
+      - name: Publish
+        run: |
+          cd dist
+          ffmpeg=$(sort -u ffmpeg-revision-*.txt | paste -sd ' ' -)
+          cat > ../notes.md <<EOF
+          CEF $(sed -n 's/^cef_version = "\(.*\)"/\1/p' pin.toml) (Chromium $(sed -n 's/^chromium = "\(.*\)"/\1/p' pin.toml)), built from source by this repository's CEF workflow with the stock distribution's arguments plus \`proprietary_codecs=true ffmpeg_branding=Chrome\`: H.264 video and AAC audio. Nautilus's stable channel is built against it.
+
+          Each archive is a minimal CEF distribution under a plain name; its stock name is the one \`ci/cef/build.py name --target <target>\` prints. \`args-<target>.gn\` are the build arguments, \`pin.toml\` the recipe's input, \`SHA256SUMS\` the sums of all of them.
+
+          FFmpeg is compiled in, under the LGPL 2.1 or later, from Chromium's \`third_party/ffmpeg\` at ${ffmpeg}(https://chromium.googlesource.com/chromium/third_party/ffmpeg). Third-party notices are \`CREDITS.html\` in each archive; CEF's licence is \`LICENSE.txt\` there. H.264 and AAC are covered by patents; whoever distributes a build is responsible for the licences.
+          EOF
+          files=(cef-*.tar.bz2 args-*.gn ffmpeg-revision-*.txt pin.toml SHA256SUMS)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "the release $TAG exists: replacing its files"
+            gh release upload "$TAG" "${files[@]}" --clobber
+            gh release edit "$TAG" --notes-file ../notes.md
           else
-            echo "::error::no stage reported a state, so there is no archive"
+            gh release create "$TAG" "${files[@]}" --verify-tag \
+              --prerelease --latest=false \
+              --title "CEF $TAG (H.264 and AAC)" --notes-file ../notes.md
           fi
-          exit 1
+          # Never "latest": that is the stable channel's manifest address.
+          got=$(gh release view "$TAG" --json assets,isPrerelease --jq '"\(.isPrerelease) \([.assets[].name] | sort | join(" "))"')
+          echo "$got"
+          for file in "${files[@]}"; do
+            grep -q -F " $file" <<< " ${got#* }" || { echo "::error::$file is not in the release"; exit 1; }
+          done
+          [ "${got%% *}" = true ] || { echo "::error::the CEF release is not a pre-release"; exit 1; }
+      - name: Drop the run's saved trees
+        # The release is already published: a tree that cannot be dropped
+        # costs storage until it expires, and must not fail the run.
+        continue-on-error: true
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate \
+            --jq '.artifacts[] | select(.name | startswith("cef-tree-")) | .id' \
+            | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
