@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>codec smoke: running</title>
+</head>
+<body>
+<h1>Nautilus codec smoke test</h1>
+<p>CI opens this page in a stable build with accelerated video decoding
+switched off and reads its title back from the browser's exit log, as
+it reads <code>smoke.html</code>'s. The page plays
+<code>codec-smoke.mp4</code>, two seconds of H.264 video and AAC audio,
+and puts the outcome in its title: <q>codec smoke: PASS</q> only when
+frames were decoded and audio bytes were decoded. A build against the
+stock CEF binary ends in <q>FAIL</q>: it has neither decoder.</p>
+<video id="clip" src="codec-smoke.mp4" playsinline></video>
+<script>
+(() => {
+  const clip = document.getElementById("clip");
+  let settled = false;
+  const settle = (text) => {
+    if (!settled) {
+      settled = true;
+      document.title = "codec smoke: " + text;
+    }
+  };
+  const counts = () =>
+    "frames=" + (clip.webkitDecodedFrameCount || 0) +
+    " audio=" + (clip.webkitAudioDecodedByteCount || 0);
+  clip.addEventListener("error", () => {
+    const code = clip.error ? clip.error.code : 0;
+    settle("FAIL the clip did not load or decode (media error " + code + ")");
+  });
+  clip.addEventListener("ended", () => {
+    const frames = clip.webkitDecodedFrameCount || 0;
+    const audio = clip.webkitAudioDecodedByteCount || 0;
+    if (frames > 0 && audio > 0) {
+      settle("PASS " + counts());
+    } else {
+      settle("FAIL it played, but " + counts());
+    }
+  });
+  setTimeout(() => settle("FAIL nothing after 15 s, " + counts()), 15000);
+  clip.play().catch((e) => settle("FAIL play() was refused: " + e.name));
+})();
+</script>
+</body>
+</html>
