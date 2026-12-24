@@ -345,6 +345,18 @@ def log(message):
     print(f"[cef] {message}", flush=True)
 
 
+def emit(line):
+    """Print a line a shell captures (recipe-id, patch-names, tag, name): LF on every platform.
+
+    On Windows a text stdout writes each newline as CR LF, and Git Bash's
+    $(...) and read keep the CR, so every such line would carry one. The
+    line goes to the byte stream instead, which is never translated.
+    """
+    sys.stdout.flush()
+    sys.stdout.buffer.write((line + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+
 def run(command, cwd=None, env=None):
     log("$ " + " ".join(shlex.quote(str(part)) for part in command))
     result = subprocess.run([str(part) for part in command], cwd=cwd, env=env)
@@ -730,7 +742,8 @@ def report(status):
     log(f"status={status}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        with open(output, "a", encoding="utf-8") as handle:
+        # LF on every platform: the runner reads this file, not a shell.
+        with open(output, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(f"status={status}\n")
 
 
@@ -1282,19 +1295,65 @@ def recipe_checks():
         )
         pin_file = folder / "pin.toml"
         pin_file.write_text(sample_pin(patches=["lto.patch"]), encoding="utf-8")
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = main(["recipe-id", "--pin", str(pin_file)])
-        check("recipe-id --pin prints the digest of that pin and its patches", code == 0 and buffer.getvalue() == one + "\n", f"code {code}, got {buffer.getvalue()!r}")
+        code, got = windows_stdout(lambda: main(["recipe-id", "--pin", str(pin_file)]))
+        check(
+            "recipe-id --pin prints the digest of that pin and its patches, with LF only",
+            code == 0 and got == (one + "\n").encode(),
+            f"code {code}, got {got!r}",
+        )
         (folder / "patches" / "lto.patch").unlink()
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(io.StringIO()):
-            code = main(["recipe-id", "--pin", str(pin_file)])
-        check("a listed patch with no file is an error, and no digest is printed", code == 1 and buffer.getvalue() == "", f"code {code}")
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = main(["patch-names", "--pin", str(pin_file)])
-        check("patch-names prints the listed patch", code == 0 and buffer.getvalue() == "lto.patch\n", f"got {buffer.getvalue()!r}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, got = windows_stdout(lambda: main(["recipe-id", "--pin", str(pin_file)]))
+        check("a listed patch with no file is an error, and no digest is printed", code == 1 and got == b"", f"code {code}, got {got!r}")
+        code, got = windows_stdout(lambda: main(["patch-names", "--pin", str(pin_file)]))
+        check("patch-names prints the listed patch, with LF only", code == 0 and got == b"lto.patch\n", f"got {got!r}")
+
+
+def windows_stdout(call):
+    """Run call with stdout as Windows' text mode writes it (each newline as CR LF): (call's result, the bytes written)."""
+    raw = io.BytesIO()
+    text = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n", write_through=True)
+    saved = sys.stdout
+    sys.stdout = text
+    try:
+        result = call()
+    finally:
+        sys.stdout = saved
+    text.flush()
+    return result, raw.getvalue()
+
+
+def output_checks():
+    """What a shell captures is LF on every platform: emit, the subcommands that print for one, and GITHUB_OUTPUT."""
+    _, got = windows_stdout(lambda: print("a line"))
+    check("the simulation of Windows' text stdout writes CR LF (so the rows below can fail)", got == b"a line\r\n", f"got {got!r}")
+    _, got = windows_stdout(lambda: emit("a line"))
+    check("emit writes its line with LF only", got == b"a line\n", f"got {got!r}")
+    code, got = windows_stdout(lambda: main(["tag"]))
+    check(
+        "tag prints the release tag with LF only",
+        code == 0 and got == (release_tag(load_pin()) + "\n").encode(),
+        f"code {code}, got {got!r}",
+    )
+    code, got = windows_stdout(lambda: main(["name", "--target", "macos-arm64"]))
+    check(
+        "name prints the stock archive's name with LF only",
+        code == 0 and got == (stock_archive_name(load_pin(), "macos-arm64") + "\n").encode(),
+        f"code {code}, got {got!r}",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        output = pathlib.Path(tmp) / "output"
+        saved = os.environ.get("GITHUB_OUTPUT")
+        os.environ["GITHUB_OUTPUT"] = str(output)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                report("done")
+        finally:
+            if saved is None:
+                os.environ.pop("GITHUB_OUTPUT", None)
+            else:
+                os.environ["GITHUB_OUTPUT"] = saved
+        check("report writes status to GITHUB_OUTPUT with LF only", output.read_bytes() == b"status=done\n", f"got {output.read_bytes()!r}")
 
 
 def more_checks():
@@ -1302,6 +1361,7 @@ def more_checks():
     env_checks()
     sync_checks()
     recipe_checks()
+    output_checks()
     refusal_checks()
     sha1_checks()
     archive_checks()
@@ -1439,9 +1499,9 @@ def pin_command(step, args):
         pin = parse_pin(pin_path.read_text(encoding="utf-8"))
         if step == "patch-names":
             for name in pin["patches"]:
-                print(name)
+                emit(name)
         else:
-            print(recipe_id(pin, read_patches(pin, pin_path.parent / "patches")))
+            emit(recipe_id(pin, read_patches(pin, pin_path.parent / "patches")))
         return 0
     except (OSError, tomllib.TOMLDecodeError) as error:
         print(f"[cef] FAILED: {pin_path}: {error}", file=sys.stderr, flush=True)
@@ -1468,13 +1528,13 @@ def main(argv):
     try:
         pin = load_pin()
         if step == "tag":
-            print(release_tag(pin))
+            emit(release_tag(pin))
             return 0
         if target not in TARGETS:
             print(f"no such target: {target} (one of {', '.join(TARGETS)})", file=sys.stderr)
             return 2
         if step == "name":
-            print(stock_archive_name(pin, target))
+            emit(stock_archive_name(pin, target))
             return 0
         if work is None or step not in ("stage", "sync", "build", "distrib", "verify"):
             return usage()

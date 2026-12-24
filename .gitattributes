@@ -1,0 +1,7 @@
+# The pin and the CI scripts are read by bash and by build.py on every runner.
+# A Windows checkout may convert line ends (core.autocrlf): bash fails on CRLF,
+# and a patch's digest (build.py recipe-id) must come from the same bytes on
+# every platform. These files are LF in the index and in every checkout.
+ci/cef/pin.toml text eol=lf
+ci/cef/patches/** text eol=lf
+ci/cef/*.sh text eol=lf

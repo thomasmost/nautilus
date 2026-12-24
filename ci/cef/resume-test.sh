@@ -165,7 +165,7 @@ run_case() {
   set +e
   output=$(env -i PATH="$fakebin:$PATH" FAKE_GH_DIR="$dir" FAKE_GH_LOG="$log" \
     GITHUB_OUTPUT="$outdir" REPO="$repo" RESUME="$RESUME" TARGET="$TARGET" \
-    WORK="$dir/work" PARTS="$dir/parts" PYTHON="$interp" \
+    WORK="$dir/work" PARTS="$dir/parts" PYTHON="$interp" REAL_PY="$python" \
     bash "$cef/resume.sh" 2>&1)
   code=$?
   set -e
@@ -309,7 +309,25 @@ check "a listed patch whose bytes differ from the commit's is refused as another
   "$([ "$code" -eq 1 ] && grep -q 'must be of the same recipe' <<< "$output" && [ -z "$(downloads)" ] && [ ! -s "$outdir" ] && echo true || echo false)" \
   "code $code, output $output"
 
-# 14. The calls are reads, and gh run download is the only other.
+# 14. A python whose output lines end in CR (Windows text mode) is read as the
+# same recipe: the pin lists a patch, the commit has it, and the archive is taken.
+cat > "$root/crlf-python" <<'WRAP'
+#!/usr/bin/env bash
+# A python whose stdout lines end in CR, as a Windows text stream's do.
+set -o pipefail
+"$REAL_PY" "$@" | awk '{ printf "%s\r\n", $0 }'
+WRAP
+chmod +x "$root/crlf-python"
+interp=$root/crlf-python
+RESUME=51649356415
+run_case listed-same
+interp=$python
+check "a python whose lines end in CR gives the same recipe, and the archive is taken" \
+  "$([ "$code" -eq 0 ] && grep -q '^status=done$' "$outdir" && grep -q -- '--name cef-archive-macos-arm64' <<< "$(downloads)" && echo true || echo false)" \
+  "code $code, output $output, downloads $(downloads)"
+
+# 15. The calls are reads, and gh run download is the only other.
+cef=$root/plain/ci/cef
 RESUME=51649356415
 run_case nothing
 check "the calls are reads, and run download is the only other" \

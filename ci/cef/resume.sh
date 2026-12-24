@@ -52,7 +52,11 @@ fi
 # and this checkout's, compared by build.py's digest.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# build.py's lines are LF, but a Python that writes CR LF (Windows text
+# mode) would leave a CR in each captured line: every line read here has
+# its CRs taken off.
 mine=$("$python" -I "$here/build.py" recipe-id) || { echo "::error::this checkout's recipe has no digest"; exit 1; }
+mine=${mine//$'\r'/}
 theirs_dir=$tmp/recipe
 mkdir -p "$theirs_dir/patches"
 raw() {
@@ -66,6 +70,7 @@ if ! patches=$("$python" -I "$here/build.py" patch-names --pin "$theirs_dir/pin.
   echo "::error::run $RESUME's ci/cef/pin.toml is not a pin this checkout reads"
   exit 1
 fi
+patches=${patches//$'\r'/}
 while IFS= read -r patch; do
   [ -n "$patch" ] || continue
   if [[ ! $patch =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -79,6 +84,7 @@ while IFS= read -r patch; do
 done <<< "$patches"
 theirs=$("$python" -I "$here/build.py" recipe-id --pin "$theirs_dir/pin.toml") \
   || { echo "::error::run $RESUME's recipe has no digest"; exit 1; }
+theirs=${theirs//$'\r'/}
 if [ "$theirs" != "$mine" ]; then
   echo "::error::run $RESUME (commit $sha) was built from recipe $theirs; this commit's recipe is $mine. A resume must be of the same recipe. To start afresh, run cef.yml without resume_run_id"
   exit 1
