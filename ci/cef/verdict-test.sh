@@ -111,9 +111,10 @@ verdict cancelled-at-1-resumed "$(needs_json success true "cancelled:- skipped:-
 resumed_line=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
 check "a stage 1 cancel of a resumed run: exit 1" "$([ "$code" -eq 1 ] && echo true || echo false)" "code $code: $output"
 check "a stage 1 cancel of a resumed run: this run's tree, else run 777, else afresh" \
-  "$(grep -q 'Stage 1 carried on from run 777' <<< "$resumed_line" \
-    && grep -q 'if this run saved cef-tree-macos-arm64-1 (its build got that far), or else with resume_run_id=777, the run it carried on from' <<< "$resumed_line" \
-    && grep -q 'if run 777 left nothing for macos-arm64, the chain starts afresh' <<< "$resumed_line" && echo true || echo false)" "$resumed_line"
+  "$(grep -q 'This run was given resume_run_id=777. To resume after a fix' <<< "$resumed_line" \
+    && grep -q 'if this run saved cef-tree-macos-arm64-1 (its build got that far), or else with resume_run_id=777; if run 777 left nothing for macos-arm64, the chain starts afresh' <<< "$resumed_line" && echo true || echo false)" "$resumed_line"
+check "a stage 1 cancel of a resumed run says what the run was given, not what it carried on from" \
+  "$(grep -q 'carried on' <<< "$resumed_line" && echo false || echo true)" "$resumed_line"
 
 # 4c. A resume id that is not digits is refused before any line is printed.
 verdict bad-resume-id "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" "7;rm"
@@ -130,9 +131,27 @@ check "a failure before reporting: exit 1, the failure line, not a tree-saving c
 verdict failed-at-1-resumed "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" 777
 failed_one=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
 check "a stage 1 failure of a resumed run: exit 1, and the advice names run 777" \
-  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$failed_one" && grep -q 'resume_run_id=777, the run it carried on from' <<< "$failed_one" && echo true || echo false)" "$output"
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$failed_one" && grep -q 'or else with resume_run_id=777; if run 777 left nothing' <<< "$failed_one" && echo true || echo false)" "$output"
 check "a stage 1 failure never claims a tree kept by an earlier stage" \
   "$(grep -q 'or the one before' <<< "$failed_one" && echo false || echo true)" "$failed_one"
+
+# 5c. Mixed: a stage 1 failure in one chain (told run 777 is the fallback) and a
+# stage 3 failure in another (told this run only). With resume_run_id given,
+# the ids differ, so one extra line says what each id keeps.
+extra_text="A resume id applies to every chain: resume_run_id=4242 keeps what this run saved for each chain that saved a tree or archive here, and a chain with nothing saved here starts afresh (its material is still in run 777); resume_run_id=777 keeps run 777's material for every chain, and so redoes this run's work for the chains that saved here."
+mixed_needs=$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:running success:running failure:failed" "success:done")
+verdict mixed-resumed "$mixed_needs" 777
+check "a mixed run that was given a resume id: exit 1, and the one extra line with its exact text" \
+  "$([ "$code" -eq 1 ] && grep -Fxq "$extra_text" <<< "$output" && echo true || echo false)" "code $code: $output"
+verdict mixed-not-resumed "$mixed_needs"
+check "a mixed run that was given no resume id: exit 1, and no extra line" \
+  "$([ "$code" -eq 1 ] && ! grep -q 'A resume id applies' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 5d. Two chains both failing at stage 1, with a resume id: their advice agrees,
+# so there is no extra line.
+verdict two-at-1-resumed "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done")" 777
+check "two chains failing at stage 1 with a resume id: exit 1, and no extra line" \
+  "$([ "$code" -eq 1 ] && ! grep -q 'A resume id applies' <<< "$output" && echo true || echo false)" "code $code: $output"
 
 # 6. Nothing to do: the gate said no, and every stage was skipped.
 verdict nothing "$(needs_json success false "$nothing_running" "$nothing_running" "$nothing_running")"
