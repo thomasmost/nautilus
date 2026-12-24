@@ -39,11 +39,13 @@ if [ "$(jq -r '.gate.outputs.go' <<< "$NEEDS")" != "true" ]; then
   exit 0
 fi
 status=0
-# Whether a stage-1 failure was told of two ids (this run's, and the run this
-# one was given), and whether another chain has something saved in this run (a
-# tree after a later failure or a chain out of stages, or its archive): the
-# choice between the two ids then costs one chain or the other.
-stage_one_advised=false
+# How many chains failed at stage 1 and were told of two ids (this run's, and
+# the run this one was given), and whether another chain has something saved
+# in this run (a tree after a later failure or a chain out of stages, or its
+# archive). With another chain of either kind, the choice between the two ids
+# can cost one chain or the other: two stage-1 chains may differ in whether
+# this run saved their tree, which this job cannot see.
+stage_one_advised=0
 saved_here=false
 for target in macos-arm64 macos-x64 windows-x64; do
   failed=$(jq -r --arg p "$target-" 'to_entries[] | select(.key | startswith($p)) | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS" | paste -sd ' ' -)
@@ -52,7 +54,7 @@ for target in macos-arm64 macos-x64 windows-x64; do
   if [ "$failed" = "$target-1" ]; then
     echo "::error::$target: a stage failed or was cancelled: $failed. $(stage_one_advice "$target")"
     status=1
-    if [ -n "$resume" ]; then stage_one_advised=true; fi
+    if [ -n "$resume" ]; then stage_one_advised=$((stage_one_advised + 1)); fi
   elif [ -n "$failed" ]; then
     echo "::error::$target: a stage failed or was cancelled: $failed. The newest saved tree (this stage's, or the one before) is kept; to resume after a fix, run cef.yml on the same branch with resume_run_id=$RUN_ID"
     status=1
@@ -71,7 +73,7 @@ for target in macos-arm64 macos-x64 windows-x64; do
     status=1
   fi
 done
-if [ "$stage_one_advised" = true ] && [ "$saved_here" = true ]; then
+if [ "$stage_one_advised" -ge 2 ] || { [ "$stage_one_advised" -eq 1 ] && [ "$saved_here" = true ]; }; then
   echo "A resume id applies to every chain: resume_run_id=$RUN_ID takes each tree or archive this run saved, and a chain that saved nothing here starts afresh; resume_run_id=$resume takes only what run $resume left, if anything, so whatever this run built beyond that is built again."
 fi
 exit "$status"

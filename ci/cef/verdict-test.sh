@@ -115,6 +115,8 @@ check "a stage 1 cancel of a resumed run: this run's tree, else run 777, else af
     && grep -q 'if this run saved cef-tree-macos-arm64-1 (its build got that far), or else with resume_run_id=777; if run 777 left nothing for macos-arm64, the chain starts afresh' <<< "$resumed_line" && echo true || echo false)" "$resumed_line"
 check "a stage 1 cancel of a resumed run says what the run was given, not what it carried on from" \
   "$(grep -q 'carried on' <<< "$resumed_line" && echo false || echo true)" "$resumed_line"
+check "one stage 1 cancel of a resumed run beside built chains: the one extra line about the two ids" \
+  "$([ "$(grep -c '^A resume id applies to every chain: resume_run_id=4242 takes .* resume_run_id=777 takes only what run 777 left' <<< "$output")" -eq 1 ] && echo true || echo false)" "$output"
 
 # 4c. A resume id that is not digits is refused before any line is printed.
 verdict bad-resume-id "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" "7;rm"
@@ -148,10 +150,18 @@ verdict mixed-not-resumed "$mixed_needs"
 check "a mixed run that was given no resume id: exit 1, and no extra line" \
   "$([ "$code" -eq 1 ] && ! grep -q 'A resume id applies' <<< "$output" && echo true || echo false)" "code $code: $output"
 
-# 5d. Every chain failing at stage 1, with a resume id: no chain has anything
-# another id would lose, so there is no extra line.
-verdict all-at-1-resumed "$(needs_json success true "$at_one" "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "$at_one")" 777
-check "every chain failing at stage 1 with a resume id: exit 1, and no extra line" \
+# 5d. Two chains failing at stage 1, with a resume id, and nothing else saved
+# here: one may have saved its tree in this run and the other not (this job
+# cannot see which), so the extra line is there.
+no_state="success:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-"
+verdict two-at-1-resumed "$(needs_json success true "$at_one" "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "$no_state")" 777
+check "two chains failing at stage 1 with a resume id: the one extra line" \
+  "$([ "$code" -eq 1 ] && [ "$(grep -Fxc "$extra_text" <<< "$output")" -eq 1 ] && echo true || echo false)" "code $code: $output"
+
+# 5d2. One chain failing at stage 1, with a resume id, beside chains that
+# reported no state: its own advice is all there is to follow, so no extra line.
+verdict one-at-1-resumed "$(needs_json success true "$at_one" "$no_state" "$no_state")" 777
+check "one chain failing at stage 1 with a resume id, nothing else saved: exit 1, and no extra line" \
   "$([ "$code" -eq 1 ] && ! grep -q 'A resume id applies' <<< "$output" && echo true || echo false)" "code $code: $output"
 
 # 5e. Stage 1 failures beside a chain that was built in this run: resuming from
