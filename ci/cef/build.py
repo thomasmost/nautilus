@@ -26,6 +26,7 @@ archive under its plain name, the target's args.gn, and the ffmpeg
 revision that was compiled.
 """
 
+import collections
 import hashlib
 import io
 import os
@@ -82,12 +83,21 @@ TARGETS = {
 # compile: they must be the stock distribution's, byte for byte.
 SAME_AS_STOCK = ("include/", "libcef_dll/", "cmake/", "CMakeLists.txt")
 
-# The one file of those whose bytes depend on the build's year: CEF writes
-# the year of the build into its COPYRIGHT_YEAR line (the other values in
-# it come from the commit, not the date). That line alone is compared as
-# "<year>"; the rest of the file, and every other file, is compared as it is.
+# The build year. CEF's generators write datetime.now().year into the first
+# line of the files they make, in one of the two shapes COPYRIGHT_LINE
+# names, and into the one COPYRIGHT_YEAR line of YEAR_FILE. Those year
+# fields are compared as "<year>" (normal_form), and only where
+# tree_differences accepts them (years_pass); every other byte of every
+# tracked file is compared exactly.
+COPYRIGHT_LINE = re.compile(
+    rb"// Copyright \(c\) ([0-9]{4}) (?:Marshall A\. Greenblatt\. All rights reserved\."
+    rb"|The Chromium Embedded Framework Authors\. All rights)\r?"
+)
 YEAR_FILE = "include/cef_version.h"
 YEAR_LINE = re.compile(rb"^(#define COPYRIGHT_YEAR )([0-9]+)(\r?)$", re.M)
+# What a tracked file is compared by: its bytes (raw), the same bytes with
+# its build-year fields as "<year>" (form), and those years (line1, define).
+Tracked = collections.namedtuple("Tracked", "raw form line1 define")
 
 # How long ninja's group may take to stop after SIGTERM before SIGKILL.
 STOP_GRACE = 30
@@ -193,49 +203,107 @@ def tracked(path):
     return any(path == prefix or path.startswith(prefix) for prefix in SAME_AS_STOCK)
 
 
-def tree_differences(ours, stock):
-    """Both are dicts of path -> sha256, of the tracked files only."""
-    out = []
+def normal_form(path, data):
+    """A tracked file's bytes with its build-year fields as "<year>", and the years found.
+
+    The first line is replaced when it is one of CEF's copyright shapes, as
+    a whole line (COPYRIGHT_LINE). YEAR_FILE's COPYRIGHT_YEAR line is
+    replaced when the file has exactly one. Returns (bytes, the first line's
+    year or None, the COPYRIGHT_YEAR or None). Nothing else is changed.
+    """
+    end = data.find(b"\n")
+    first = data if end < 0 else data[:end]
+    line1 = None
+    match = COPYRIGHT_LINE.fullmatch(first)
+    if match:
+        line1 = match.group(1).decode("ascii")
+        first = first[: match.start(1)] + b"<year>" + first[match.end(1) :]
+    normal = first if end < 0 else first + data[end:]
+    define = None
+    if path == YEAR_FILE:
+        found = list(YEAR_LINE.finditer(normal))
+        if len(found) == 1:
+            define = found[0].group(2).decode("ascii")
+            normal = YEAR_LINE.sub(rb"\g<1><year>\g<3>", normal)
+    return normal, line1, define
+
+
+def tracked_record(path, data):
+    normal, line1, define = normal_form(path, data)
+    return Tracked(hashlib.sha256(data).hexdigest(), hashlib.sha256(normal).hexdigest(), line1, define)
+
+
+def build_year_anchor(records):
+    """The COPYRIGHT_YEAR that a tree's own version header names, or None."""
+    header = records.get(YEAR_FILE)
+    if header is None or header.define is None:
+        return None
+    return int(header.define)
+
+
+def in_build_window(year, anchor):
+    """Whether a tree's generators can have written this first-line year.
+
+    That is the tree's own build year, or the year before, for a build that
+    crossed New Year while CEF was generating its files. Any other year is a
+    static copyright year of a file CEF did not write this build.
+    """
+    return anchor is not None and int(year) in (anchor - 1, anchor)
+
+
+def years_pass(ours, theirs, ours_anchor, theirs_anchor):
+    """Whether two records that differ only in their build-year fields may pass.
+
+    The same fields must be present on both sides. A first-line year may
+    differ only when each side's is in its tree's window; a COPYRIGHT_YEAR is
+    the tree's own year by construction.
+    """
+    if (ours.line1 is None) != (theirs.line1 is None):
+        return False
+    if (ours.define is None) != (theirs.define is None):
+        return False
+    if ours.line1 is not None and ours.line1 != theirs.line1:
+        return in_build_window(ours.line1, ours_anchor) and in_build_window(theirs.line1, theirs_anchor)
+    return True
+
+
+def years_of(record):
+    return tuple(year for year in (record.line1, record.define) if year is not None)
+
+
+def tree_differences(ours, stock, ours_anchor=None, stock_anchor=None):
+    """(problems, excepted) for two dicts of path -> Tracked, over the tracked files.
+
+    A file that differs in its raw bytes is accepted only when its normal
+    forms are equal, so no byte other than a build-year field differs, and
+    years_pass holds for its years. Such a file is in `excepted` as (path,
+    our years, the stock's years). Every other difference is a problem.
+    """
+    problems, excepted = [], []
     for path in sorted(set(ours) | set(stock)):
         if path not in ours:
-            out.append(f"missing: {path}")
+            problems.append(f"missing: {path}")
         elif path not in stock:
-            out.append(f"not in the stock distribution: {path}")
-        elif ours[path] != stock[path]:
-            out.append(f"differs from the stock distribution: {path}")
-    return out
+            problems.append(f"not in the stock distribution: {path}")
+        elif ours[path].raw == stock[path].raw:
+            continue
+        elif ours[path].form == stock[path].form and years_pass(ours[path], stock[path], ours_anchor, stock_anchor):
+            excepted.append((path, years_of(ours[path]), years_of(stock[path])))
+        else:
+            problems.append(f"differs from the stock distribution: {path}")
+    return problems, excepted
 
 
-def compared_bytes(path, data):
-    """A tracked file's bytes as verify compares them, and the year they hold.
-
-    Only YEAR_FILE is changed, and only its one COPYRIGHT_YEAR line: the
-    year is replaced by "<year>", the line's end kept. A file with no such
-    line, or with more than one, is compared as it is. The year returned is
-    the digits found, or None when nothing was replaced.
-    """
-    if path != YEAR_FILE:
-        return data, None
-    found = list(YEAR_LINE.finditer(data))
-    if len(found) != 1:
-        return data, None
-    year = found[0].group(2).decode("ascii")
-    return YEAR_LINE.sub(rb"\g<1><year>\g<3>", data), year
-
-
-def compared_hash(path, data):
-    """(sha256 of compared_bytes, the year replaced or None)."""
-    normal, year = compared_bytes(path, data)
-    return hashlib.sha256(normal).hexdigest(), year
-
-
-def year_notes(ours, theirs):
-    """A log line for each file whose build year differs from the stock's."""
-    return [
-        f"COPYRIGHT_YEAR exception used for {path}: ours {ours[path]}, stock {theirs[path]}; compared without the year"
-        for path in sorted(set(ours) & set(theirs))
-        if ours[path] != theirs[path]
-    ]
+def year_summary(excepted):
+    """The one log line verify writes when the build-year exception was used, else None."""
+    if not excepted:
+        return None
+    ours = sorted({year for _, years, _ in excepted for year in years})
+    theirs = sorted({year for _, _, years in excepted for year in years})
+    return (
+        f"COPYRIGHT_YEAR exception used for {len(excepted)} file(s): ours {', '.join(ours)}, "
+        f"stock {', '.join(theirs)}; compared without their build year"
+    )
 
 
 def sha1_problem(actual, sidecar):
@@ -496,17 +564,15 @@ def step_distrib(pin, target, work):
 
 
 def tracked_hashes(archive):
-    """(path -> compared sha256, member names, path -> year replaced) for the tracked files."""
-    hashes, names, years = {}, [], {}
+    """(path -> Tracked for the tracked files, member names) of a distribution archive."""
+    records, names = {}, []
     with tarfile.open(archive, "r:bz2") as tar:
         for member in tar:
             names.append(member.name)
             path = strip_top(member.name)
             if member.isfile() and tracked(path):
-                hashes[path], year = compared_hash(path, tar.extractfile(member).read())
-                if year is not None:
-                    years[path] = year
-    return hashes, names, years
+                records[path] = tracked_record(path, tar.extractfile(member).read())
+    return records, names
 
 
 def file_sha1(path):
@@ -564,16 +630,18 @@ def step_verify(pin, target, work):
         stock.unlink()
         raise Failed(f"the stock distribution {sha1_bad}; the copy is removed")
     log("the stock distribution's SHA-1 is the CDN's")
-    ours, our_names, our_years = tracked_hashes(archive)
-    theirs, _, their_years = tracked_hashes(stock)
-    for note in year_notes(our_years, their_years):
-        log(note)
+    ours, our_names = tracked_hashes(archive)
+    theirs, _ = tracked_hashes(stock)
     top = top_directory_problem(our_names, name)
     if top:
         problems.append(top)
     if not theirs:
         problems.append("the stock distribution has none of the files to compare")
-    problems += tree_differences(ours, theirs)
+    differences, excepted = tree_differences(ours, theirs, build_year_anchor(ours), build_year_anchor(theirs))
+    problems += differences
+    note = year_summary(excepted)
+    if note:
+        log(note)
 
     for problem in problems:
         log(f"FAIL {problem}")
@@ -634,8 +702,20 @@ def check(name, ok, detail=""):
         FAILS += 1
 
 
-def year_file(year, extra=b"x"):
-    return b"#define CEF_VERSION_MAJOR 156\n#define COPYRIGHT_YEAR " + year + b"\n" + extra + b"\n"
+GREENBLATT = b"// Copyright (c) %b Marshall A. Greenblatt. All rights reserved.\n"
+CEF_AUTHORS = b"// Copyright (c) %b The Chromium Embedded Framework Authors. All rights\n// reserved.\n"
+
+
+def header_file(year, extra=b"x"):
+    """include/cef_version.h's shape: the Greenblatt copyright on line 1, then COPYRIGHT_YEAR."""
+    return GREENBLATT % year + b"#define CEF_VERSION_MAJOR 156\n#define COPYRIGHT_YEAR " + year + b"\n" + extra + b"\n"
+
+
+def judged(path, ours_data, stock_data, ours_year=b"2027", stock_year=b"2026"):
+    """tree_differences of one file, each tree with its own version header for the year window."""
+    ours = {YEAR_FILE: tracked_record(YEAR_FILE, header_file(ours_year)), path: tracked_record(path, ours_data)}
+    stock = {YEAR_FILE: tracked_record(YEAR_FILE, header_file(stock_year)), path: tracked_record(path, stock_data)}
+    return tree_differences(ours, stock, build_year_anchor(ours), build_year_anchor(stock))
 
 
 def archive_of(path, members):
@@ -648,49 +728,72 @@ def archive_of(path, members):
 
 
 def year_checks():
-    """I2: only the COPYRIGHT_YEAR line of include/cef_version.h is loosened."""
-    h26, y26 = compared_hash(YEAR_FILE, year_file(b"2026"))
-    h27, y27 = compared_hash(YEAR_FILE, year_file(b"2027"))
-    check("a year-only difference in the version header is not compared", h26 == h27, "the hashes differ")
-    check("the two years are the ones replaced", (y26, y27) == ("2026", "2027"), f"got {(y26, y27)}")
+    """The build-year rule: the version header, a translator file, and what must still differ."""
+    problems, excepted = judged(YEAR_FILE, header_file(b"2027"), header_file(b"2026"))
+    check("the version header differing only in its years passes", problems == [], f"problems {problems}")
+    check(
+        "the version header's years are its first line's and COPYRIGHT_YEAR",
+        [years for path, *years in excepted if path == YEAR_FILE] == [[("2027", "2027"), ("2026", "2026")]],
+        f"excepted {excepted}",
+    )
     check(
         "the version header with another line changed still differs",
-        compared_hash(YEAR_FILE, year_file(b"2027", b"changed"))[0] != h26,
-        "the hashes agree",
-    )
-    check(
-        "a year line in another file is compared as it is",
-        compared_hash("include/other.h", year_file(b"2026"))[0] != compared_hash("include/other.h", year_file(b"2027"))[0],
-        "the hashes agree",
-    )
-    two = year_file(b"2026") + b"#define COPYRIGHT_YEAR 2026\n"
-    check(
-        "a header with two year lines is compared as it is",
-        compared_hash(YEAR_FILE, two)[0] != compared_hash(YEAR_FILE, two.replace(b"2026", b"2027"))[0],
-        "the hashes agree",
-    )
-    check(
-        "the year's line end is kept",
-        compared_bytes(YEAR_FILE, b"#define COPYRIGHT_YEAR 2026\r\n")[0] == b"#define COPYRIGHT_YEAR <year>\r\n",
-        "the line end changed",
-    )
-    check("a year-only difference passes the tree check", tree_differences({YEAR_FILE: h26}, {YEAR_FILE: h27}) == [], "named")
-    check(
-        "another line's difference fails the tree check",
-        tree_differences(
-            {YEAR_FILE: compared_hash(YEAR_FILE, year_file(b"2026", b"a"))[0]},
-            {YEAR_FILE: compared_hash(YEAR_FILE, year_file(b"2027", b"b"))[0]},
-        )
-        == [f"differs from the stock distribution: {YEAR_FILE}"],
+        judged(YEAR_FILE, header_file(b"2027", b"changed"), header_file(b"2026"))[0] == [f"differs from the stock distribution: {YEAR_FILE}"],
         "not named",
     )
     check(
-        "the year exception is logged, with both years",
-        year_notes({YEAR_FILE: "2027"}, {YEAR_FILE: "2026"})
-        == [f"COPYRIGHT_YEAR exception used for {YEAR_FILE}: ours 2027, stock 2026; compared without the year"],
-        "no note",
+        "a translator's file differing only in its first line's year passes",
+        judged("libcef_dll/cpptoc/x_cpptoc.cc", CEF_AUTHORS % b"2027" + b"body\n", CEF_AUTHORS % b"2026" + b"body\n")[0] == [],
+        "named",
     )
-    check("equal years log nothing", year_notes({YEAR_FILE: "2026"}, {YEAR_FILE: "2026"}) == [], "a note")
+    check(
+        "a translator's file differing in its name, not its year, is named",
+        judged("libcef_dll/x.cc", CEF_AUTHORS % b"2027" + b"b\n", GREENBLATT % b"2026" + b"b\n")[0]
+        == ["differs from the stock distribution: libcef_dll/x.cc"],
+        "not named",
+    )
+    check(
+        "a copyright line that is not the first line, differing in its year, is named",
+        judged("include/x.h", GREENBLATT % b"2026" + b"// Copyright (c) 2027 Marshall A. Greenblatt. All rights reserved.\n",
+               GREENBLATT % b"2026" + b"// Copyright (c) 2026 Marshall A. Greenblatt. All rights reserved.\n")[0]
+        == ["differs from the stock distribution: include/x.h"],
+        "not named",
+    )
+    check(
+        "a year in a file whose first line is no copyright shape is named",
+        judged("include/x.h", b"// Notice 2027\nb\n", b"// Notice 2026\nb\n")[0] == ["differs from the stock distribution: include/x.h"],
+        "not named",
+    )
+    check(
+        "a first-line year outside the tree's window is compared as it is",
+        judged("include/x.h", GREENBLATT % b"2009" + b"b\n", GREENBLATT % b"2026" + b"b\n")[0]
+        == ["differs from the stock distribution: include/x.h"],
+        "not named",
+    )
+    check(
+        "a version header with two COPYRIGHT_YEAR lines is compared as it is",
+        judged(YEAR_FILE, header_file(b"2027", b"#define COPYRIGHT_YEAR 2026\n"), header_file(b"2026", b"#define COPYRIGHT_YEAR 2026\n"))[0]
+        == [f"differs from the stock distribution: {YEAR_FILE}"],
+        "passed",
+    )
+    check(
+        "the year's line end is kept",
+        normal_form(YEAR_FILE, b"#define COPYRIGHT_YEAR 2026\r\n")[0] == b"#define COPYRIGHT_YEAR <year>\r\n",
+        "the line end changed",
+    )
+    check(
+        "an equal first-line year compares exactly and is not excepted",
+        judged("include/x.h", GREENBLATT % b"2026" + b"b\n", GREENBLATT % b"2026" + b"b\n")[0] == []
+        and not [path for path, *_ in judged("include/x.h", GREENBLATT % b"2026" + b"b\n", GREENBLATT % b"2026" + b"b\n")[1] if path == "include/x.h"],
+        "excepted",
+    )
+    check(
+        "the summary names the files and both years",
+        year_summary([(YEAR_FILE, ("2027", "2027"), ("2026", "2026"))])
+        == "COPYRIGHT_YEAR exception used for 1 file(s): ours 2027, stock 2026; compared without their build year",
+        "wrong text",
+    )
+    check("no exception logs nothing", year_summary([]) is None, "a line")
 
 
 def sha1_checks():
@@ -716,7 +819,7 @@ def archive_checks():
         ours = archive_of(
             pathlib.Path(tmp) / "ours.tar.bz2",
             [
-                ("cef_x/include/cef_version.h", year_file(b"2027")),
+                ("cef_x/include/cef_version.h", header_file(b"2027")),
                 ("cef_x/include/a.h", b"a"),
                 ("cef_x/Release/libcef.so", b"binary"),
             ],
@@ -724,16 +827,16 @@ def archive_checks():
         stock = archive_of(
             pathlib.Path(tmp) / "stock.tar.bz2",
             [
-                ("cef_x/include/cef_version.h", year_file(b"2026")),
+                ("cef_x/include/cef_version.h", header_file(b"2026")),
                 ("cef_x/include/a.h", b"a"),
                 ("cef_x/Release/libcef.so", b"another binary"),
             ],
         )
-        hashes, names, years = tracked_hashes(ours)
+        records, names = tracked_hashes(ours)
         check(
-            "tracked_hashes hashes the tracked files by path below the top directory",
-            sorted(hashes) == ["include/a.h", "include/cef_version.h"],
-            f"got {sorted(hashes)}",
+            "tracked_hashes keeps the tracked files by path below the top directory",
+            sorted(records) == ["include/a.h", "include/cef_version.h"],
+            f"got {sorted(records)}",
         )
         check(
             "tracked_hashes lists every member name",
@@ -742,15 +845,20 @@ def archive_checks():
         )
         check(
             "tracked_hashes' digest of a tracked file is sha256 of its bytes",
-            hashes["include/a.h"] == hashlib.sha256(b"a").hexdigest(),
+            records["include/a.h"].raw == hashlib.sha256(b"a").hexdigest(),
             "differs",
         )
-        check("tracked_hashes reads the year of the version header", years == {YEAR_FILE: "2027"}, f"got {years}")
-        theirs, _, their_years = tracked_hashes(stock)
+        check(
+            "tracked_hashes reads the year of the version header",
+            records[YEAR_FILE].define == "2027" and records[YEAR_FILE].line1 == "2027",
+            f"got {records[YEAR_FILE]}",
+        )
+        theirs, _ = tracked_hashes(stock)
+        problems, excepted = tree_differences(records, theirs, build_year_anchor(records), build_year_anchor(theirs))
         check(
             "two archives differing only in the year and in an untracked binary agree",
-            tree_differences(hashes, theirs) == [] and year_notes(years, their_years),
-            f"tree differences {tree_differences(hashes, theirs)}",
+            problems == [] and [path for path, *_ in excepted] == [YEAR_FILE],
+            f"problems {problems}, excepted {excepted}",
         )
 
 
@@ -932,10 +1040,16 @@ def self_test():
     expect("the top CMakeLists is compared", tracked("CMakeLists.txt"), True)
     expect("the binary is not (it is what differs)", tracked("Release/libcef.dll"), False)
     expect("a look-alike folder is not", tracked("include_extra/x.h"), False)
-    expect("equal trees have no differences", tree_differences({"include/a.h": "1"}, {"include/a.h": "1"}), [])
+    def records(files):
+        return {path: tracked_record(path, data) for path, data in files.items()}
+
+    expect("equal trees have no differences", tree_differences(records({"include/a.h": b"1"}), records({"include/a.h": b"1"})), ([], []))
     expect(
         "a changed, a missing and an extra file are each named",
-        tree_differences({"include/a.h": "1", "include/c.h": "3"}, {"include/a.h": "2", "include/b.h": "2"}),
+        tree_differences(
+            records({"include/a.h": b"1", "include/c.h": b"3"}),
+            records({"include/a.h": b"2", "include/b.h": b"2"}),
+        )[0],
         [
             "differs from the stock distribution: include/a.h",
             "missing: include/b.h",
