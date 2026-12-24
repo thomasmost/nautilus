@@ -1,0 +1,644 @@
+#!/usr/bin/env python3
+"""Build CEF as ci/cef/pin.toml says, one step at a time.
+
+  python3 -I ci/cef/build.py stage   --target T --work DIR --stop-at EPOCH
+  python3 -I ci/cef/build.py sync    --target T --work DIR
+  python3 -I ci/cef/build.py build   --target T --work DIR [--stop-at EPOCH]
+  python3 -I ci/cef/build.py distrib --target T --work DIR
+  python3 -I ci/cef/build.py verify  --target T --work DIR
+  python3 -I ci/cef/build.py name    --target T          (the stock archive's name)
+  python3 -I ci/cef/build.py tag                          (the CEF release's tag)
+  python3 -I ci/cef/build.py --self-test
+
+T is macos-arm64, macos-x64 or windows-x64. DIR is the build tree: a
+short path with no spaces and about 150 GB free.
+
+`stage` runs whatever comes next (sync, then build, then distrib and
+verify) and stops the build cleanly at EPOCH (seconds), so a CI job can
+save the tree and a later job go on. It appends `status=running` or
+`status=done` to $GITHUB_OUTPUT when that is set.
+
+Exit status: 0 done; 1 a step or a check failed; 2 the run could not be
+made; 3 the time was spent with work left (`build` and `stage`).
+
+What `verify` leaves in DIR/publish/ is what a release holds: the
+archive under its plain name, the target's args.gn, and the ffmpeg
+revision that was compiled.
+"""
+
+import hashlib
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import time
+import tomllib
+import urllib.parse
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+PIN_PATH = HERE / "pin.toml"
+PATCH_DIR = HERE / "patches"
+STOCK_CDN = "https://cef-builds.spotifycdn.com/"
+AUTOMATE_URL = (
+    "https://raw.githubusercontent.com/chromiumembedded/cef/{commit}/tools/automate/automate-git.py"
+)
+
+# What differs by target. `platform` is make_distrib.py's name for it;
+# `cross` is the variable that lets a host generate the other CPU.
+TARGETS = {
+    "macos-arm64": {
+        "platform": "macosarm64",
+        "arch_flag": "--arm64-build",
+        "out": "Release_GN_arm64",
+        "cross": "CEF_ENABLE_ARM64",
+        "ninja": ["cefclient"],
+    },
+    "macos-x64": {
+        "platform": "macosx64",
+        "arch_flag": "--x64-build",
+        "out": "Release_GN_x64",
+        "cross": "CEF_ENABLE_AMD64",
+        "ninja": ["cefclient"],
+    },
+    "windows-x64": {
+        "platform": "windows64",
+        "arch_flag": "--x64-build",
+        "out": "Release_GN_x64",
+        "cross": "CEF_ENABLE_AMD64",
+        "ninja": ["cefclient", "bootstrap", "bootstrapc"],
+    },
+}
+
+# The parts of a distribution the Rust bindings were generated from or
+# compile: they must be the stock distribution's, byte for byte.
+SAME_AS_STOCK = ("include/", "libcef_dll/", "cmake/", "CMakeLists.txt")
+
+PIN_KEYS = {
+    "cef_version": str,
+    "cef_commit": str,
+    "branch": int,
+    "chromium": str,
+    "automate_git_blob": str,
+    "recipe": int,
+    "gn_defines": str,
+    "patches": list,
+}
+
+
+class Failed(Exception):
+    """A step or a check failed; the message says what."""
+
+
+# --- pure -------------------------------------------------------------
+
+
+def parse_pin(text):
+    pin = tomllib.loads(text)
+    for key, kind in PIN_KEYS.items():
+        if key not in pin:
+            raise Failed(f"pin.toml has no {key}")
+        if not isinstance(pin[key], kind) or isinstance(pin[key], bool):
+            raise Failed(f"pin.toml: {key} must be {kind.__name__}")
+    if not re.fullmatch(r"[0-9a-f]{40}", pin["cef_commit"]):
+        raise Failed("pin.toml: cef_commit must be a full commit id")
+    if not re.fullmatch(r"[0-9a-f]{40}", pin["automate_git_blob"]):
+        raise Failed("pin.toml: automate_git_blob must be a full blob id")
+    if pin["recipe"] < 1:
+        raise Failed("pin.toml: recipe starts at 1")
+    for patch in pin["patches"]:
+        if not isinstance(patch, str) or "/" in patch or "\\" in patch or patch.startswith("."):
+            raise Failed(f"pin.toml: a patch is a file name under ci/cef/patches: {patch!r}")
+    return pin
+
+
+def release_tag(pin):
+    return f"cef-{pin['cef_version']}-r{pin['recipe']}"
+
+
+def stock_archive_name(pin, target):
+    return (
+        f"cef_binary_{pin['cef_version']}+g{pin['cef_commit'][:7]}"
+        f"+chromium-{pin['chromium']}_{TARGETS[target]['platform']}_minimal.tar.bz2"
+    )
+
+
+def plain_archive_name(target):
+    return f"cef-{target}.tar.bz2"
+
+
+def git_blob_id(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def gn_args(text):
+    """args.gn as a dict of name -> value, quotes taken off."""
+    args = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if "=" not in line:
+            continue
+        name, value = (part.strip() for part in line.split("=", 1))
+        args[name] = value.strip('"')
+    return args
+
+
+def codec_args_problems(text):
+    args = gn_args(text)
+    problems = []
+    if args.get("proprietary_codecs") != "true":
+        problems.append("args.gn does not set proprietary_codecs = true")
+    if args.get("ffmpeg_branding") != "Chrome":
+        problems.append('args.gn does not set ffmpeg_branding = "Chrome"')
+    if args.get("is_official_build") != "true":
+        problems.append("args.gn does not set is_official_build = true")
+    return problems
+
+
+def decoder_problems(ninja_text):
+    """Whether ffmpeg's ninja files compile the two decoders."""
+    problems = []
+    if "libavcodec/h264dec." not in ninja_text:
+        problems.append("ffmpeg's ninja files do not compile libavcodec/h264dec.c")
+    if not re.search(r"libavcodec/(aac/)?aacdec", ninja_text):
+        problems.append("ffmpeg's ninja files do not compile the AAC decoder")
+    return problems
+
+
+def strip_top(member_name):
+    """A tar member's path below the archive's one top directory."""
+    parts = member_name.split("/", 1)
+    return parts[1] if len(parts) == 2 else ""
+
+
+def tracked(path):
+    return any(path == prefix or path.startswith(prefix) for prefix in SAME_AS_STOCK)
+
+
+def tree_differences(ours, stock):
+    """Both are dicts of path -> sha256, of the tracked files only."""
+    out = []
+    for path in sorted(set(ours) | set(stock)):
+        if path not in ours:
+            out.append(f"missing: {path}")
+        elif path not in stock:
+            out.append(f"not in the stock distribution: {path}")
+        elif ours[path] != stock[path]:
+            out.append(f"differs from the stock distribution: {path}")
+    return out
+
+
+def top_directory_problem(member_names, archive_name):
+    want = archive_name.removesuffix(".tar.bz2")
+    tops = {name.split("/", 1)[0] for name in member_names}
+    if tops != {want}:
+        return f"the archive's top directory is {sorted(tops)}, not {want}"
+    return None
+
+
+def next_step(done):
+    """What `stage` does next, given the steps already marked done."""
+    for step in ("sync", "build", "distrib", "verify"):
+        if step not in done:
+            return step
+    return None
+
+
+def seconds_left(stop_at, now):
+    return None if stop_at is None else max(0, int(stop_at - now))
+
+
+# --- doing ------------------------------------------------------------
+
+
+def log(message):
+    print(f"[cef] {message}", flush=True)
+
+
+def run(command, cwd=None, env=None):
+    log("$ " + " ".join(shlex.quote(str(part)) for part in command))
+    result = subprocess.run([str(part) for part in command], cwd=cwd, env=env)
+    if result.returncode != 0:
+        raise Failed(f"{command[0]} exited with {result.returncode}")
+
+
+def load_pin():
+    return parse_pin(PIN_PATH.read_text(encoding="utf-8"))
+
+
+def state_dir(work):
+    path = work / ".state"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def done_steps(work):
+    return {path.name for path in state_dir(work).iterdir()}
+
+
+def mark(work, step):
+    (state_dir(work) / step).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
+
+
+def build_env(pin, target, work):
+    env = dict(os.environ)
+    spec = TARGETS[target]
+    env["GN_DEFINES"] = pin["gn_defines"]
+    env["GN_OUT_CONFIGS"] = spec["out"]
+    env[spec["cross"]] = "1"
+    env["CEF_ARCHIVE_FORMAT"] = "tar.bz2"
+    env["DEPOT_TOOLS_UPDATE"] = "0"
+    if os.name == "nt":
+        env["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
+        env.setdefault("GYP_MSVS_VERSION", "2022")
+    depot = str(work / "depot_tools")
+    env["PATH"] = depot + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def src(work):
+    return work / "chromium" / "src"
+
+
+def step_sync(pin, target, work):
+    work.mkdir(parents=True, exist_ok=True)
+    url = AUTOMATE_URL.format(commit=pin["cef_commit"])
+    log(f"fetching {url}")
+    with urllib.request.urlopen(url, timeout=120) as response:
+        script = response.read()
+    blob = git_blob_id(script)
+    if blob != pin["automate_git_blob"]:
+        raise Failed(f"automate-git.py is blob {blob}, the pin says {pin['automate_git_blob']}")
+    automate = work / "automate-git.py"
+    automate.write_bytes(script)
+    env = build_env(pin, target, work)
+    run(
+        [
+            sys.executable,
+            automate,
+            f"--download-dir={work}",
+            f"--branch={pin['branch']}",
+            f"--checkout={pin['cef_commit']}",
+            "--no-chromium-history",
+            "--with-pgo-profiles",
+            "--force-config",
+            TARGETS[target]["arch_flag"],
+            "--no-debug-build",
+            "--no-build",
+            "--no-distrib",
+        ],
+        env=env,
+    )
+    for patch in pin["patches"]:
+        path = PATCH_DIR / patch
+        if not path.is_file():
+            raise Failed(f"no such patch: {path}")
+        run(["git", "apply", "--check", path], cwd=src(work))
+        run(["git", "apply", path], cwd=src(work))
+        log(f"applied {patch}")
+    # --no-build skipped CEF's own configure step: its patches, args.gn, gn gen.
+    run([sys.executable, "tools/gclient_hook.py"], cwd=src(work) / "cef", env=env)
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=src(work) / "third_party" / "ffmpeg",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    (work / "ffmpeg-revision.txt").write_text(revision + "\n")
+    log(f"ffmpeg is at {revision}")
+
+
+def ninja_path(work):
+    name = "ninja.exe" if os.name == "nt" else "ninja"
+    return src(work) / "third_party" / "ninja" / name
+
+
+def stop_tree(process):
+    """End ninja and what it started, so the tree can be saved."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], check=False)
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=300)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def step_build(pin, target, work, stop_at):
+    """True when ninja finished; False when the time ran out first."""
+    spec = TARGETS[target]
+    out = src(work) / "out" / spec["out"]
+    if not (out / "args.gn").is_file():
+        raise Failed(f"{out} has no args.gn: sync did not finish")
+    command = [str(ninja_path(work)), "-C", str(out), "-j", str(os.cpu_count() or 2), *spec["ninja"]]
+    log("$ " + " ".join(command))
+    kwargs = {"cwd": src(work), "env": build_env(pin, target, work)}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    process = subprocess.Popen(command, **kwargs)
+    while True:
+        left = seconds_left(stop_at, time.time())
+        try:
+            code = process.wait(timeout=30 if left is None else min(30, max(1, left)))
+        except subprocess.TimeoutExpired:
+            if left == 0:
+                log("the time for this stage is spent: stopping ninja")
+                stop_tree(process)
+                return False
+            continue
+        if code != 0:
+            raise Failed(f"ninja exited with {code}")
+        return True
+
+
+def step_distrib(pin, target, work):
+    spec = TARGETS[target]
+    output = src(work) / "cef" / "binary_distrib"
+    if output.exists():
+        shutil.rmtree(output)
+    run(
+        [
+            sys.executable,
+            "make_distrib.py",
+            f"--output-dir={output}",
+            "--ninja-build",
+            spec["arch_flag"],
+            "--minimal",
+            "--no-symbols",
+            "--no-docs",
+            "--allow-partial",
+        ],
+        cwd=src(work) / "cef" / "tools",
+        env=build_env(pin, target, work),
+    )
+
+
+def tracked_hashes(archive):
+    hashes, names = {}, []
+    with tarfile.open(archive, "r:bz2") as tar:
+        for member in tar:
+            names.append(member.name)
+            path = strip_top(member.name)
+            if member.isfile() and tracked(path):
+                hashes[path] = hashlib.sha256(tar.extractfile(member).read()).hexdigest()
+    return hashes, names
+
+
+def step_verify(pin, target, work):
+    spec = TARGETS[target]
+    name = stock_archive_name(pin, target)
+    archive = src(work) / "cef" / "binary_distrib" / name
+    if not archive.is_file():
+        found = sorted(p.name for p in archive.parent.glob("*.tar.bz2"))
+        raise Failed(f"make_distrib.py did not write {name}; it wrote {found}")
+    problems = []
+
+    args_gn = src(work) / "out" / spec["out"] / "args.gn"
+    problems += codec_args_problems(args_gn.read_text(encoding="utf-8"))
+
+    ffmpeg_obj = src(work) / "out" / spec["out"] / "obj" / "third_party" / "ffmpeg"
+    ninja_text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in ffmpeg_obj.glob("*.ninja"))
+    if not ninja_text:
+        problems.append(f"no ninja files under {ffmpeg_obj}")
+    else:
+        problems += decoder_problems(ninja_text)
+
+    stock = work / "stock" / name
+    stock.parent.mkdir(parents=True, exist_ok=True)
+    if not stock.is_file():
+        url = STOCK_CDN + urllib.parse.quote(name)
+        log(f"fetching the stock distribution {url}")
+        urllib.request.urlretrieve(url, stock)
+    ours, our_names = tracked_hashes(archive)
+    theirs, _ = tracked_hashes(stock)
+    top = top_directory_problem(our_names, name)
+    if top:
+        problems.append(top)
+    if not theirs:
+        problems.append("the stock distribution has none of the files to compare")
+    problems += tree_differences(ours, theirs)
+
+    for problem in problems:
+        log(f"FAIL {problem}")
+    if problems:
+        raise Failed(f"{len(problems)} check(s) failed; nothing is published")
+    log(f"PASS {name}: the stock name, {len(ours)} files as the stock distribution has them, both decoders compiled")
+
+    publish = work / "publish"
+    publish.mkdir(exist_ok=True)
+    shutil.copyfile(archive, publish / plain_archive_name(target))
+    shutil.copyfile(args_gn, publish / f"args-{target}.gn")
+    shutil.copyfile(work / "ffmpeg-revision.txt", publish / f"ffmpeg-revision-{target}.txt")
+
+
+def report(status):
+    log(f"status={status}")
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"status={status}\n")
+
+
+def step_stage(pin, target, work, stop_at):
+    while True:
+        step = next_step(done_steps(work))
+        if step is None:
+            report("done")
+            return 0
+        log(f"next: {step}")
+        if step == "sync":
+            step_sync(pin, target, work)
+        elif step == "build":
+            if not step_build(pin, target, work, stop_at):
+                report("running")
+                return 3
+        elif step == "distrib":
+            step_distrib(pin, target, work)
+        elif step == "verify":
+            step_verify(pin, target, work)
+        mark(work, step)
+        # Whatever follows a finished step must fit: start nothing long late.
+        left = seconds_left(stop_at, time.time())
+        if left is not None and left < 15 * 60 and next_step(done_steps(work)) is not None:
+            log("under fifteen minutes left: the next step waits for the next stage")
+            report("running")
+            return 3
+
+
+# --- self-test --------------------------------------------------------
+
+FAILS = 0
+
+
+def check(name, ok, detail=""):
+    global FAILS
+    print(("PASS " if ok else "FAIL ") + name + (f": {detail}" if detail and not ok else ""))
+    if not ok:
+        FAILS += 1
+
+
+def self_test():
+    def expect(name, got, want):
+        check(name, got == want, f"got {got!r}, wanted {want!r}")
+
+    sample = PIN_PATH.read_text(encoding="utf-8")
+    pin = parse_pin(sample)
+    expect("the pin's release is named by version and recipe", release_tag(pin), f"cef-{pin['cef_version']}-r{pin['recipe']}")
+    made_up = dict(pin, cef_version="156.0.31", cef_commit="e603d97" + "0" * 33, chromium="156.0.8078.100")
+    expect(
+        "a macOS arm64 archive has the stock distribution's name",
+        stock_archive_name(made_up, "macos-arm64"),
+        "cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_macosarm64_minimal.tar.bz2",
+    )
+    expect(
+        "a Windows archive has the stock distribution's name",
+        stock_archive_name(made_up, "windows-x64"),
+        "cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_windows64_minimal.tar.bz2",
+    )
+    expect("an Intel macOS archive is macosx64", TARGETS["macos-x64"]["platform"], "macosx64")
+    expect("a release holds archives under plain names", plain_archive_name("macos-x64"), "cef-macos-x64.tar.bz2")
+
+    def refused(text):
+        try:
+            parse_pin(text)
+        except Failed:
+            return True
+        return False
+
+    expect("a pin without a recipe is refused", refused(sample.replace("recipe = ", "# recipe = ")), True)
+    expect("a short commit is refused", refused(sample.replace(pin["cef_commit"], pin["cef_commit"][:7])), True)
+    expect("a patch outside the patches folder is refused", refused(sample.replace("patches = []", 'patches = ["../x.patch"]')), True)
+    expect("a named patch is accepted", refused(sample.replace("patches = []", 'patches = ["lto.patch"]')), False)
+
+    expect("git's id of an empty blob", git_blob_id(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+    expect("git's id of a small blob", git_blob_id(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a")
+
+    good = 'is_official_build = true\nproprietary_codecs = true\nffmpeg_branding = "Chrome"\nsymbol_level = 0\n'
+    expect("args.gn with both codec arguments passes", codec_args_problems(good), [])
+    expect("the stock arguments are caught", len(codec_args_problems("is_official_build = true\n")), 2)
+    expect(
+        "Chromium branding is not Chrome branding",
+        codec_args_problems(good.replace('"Chrome"', '"Chromium"')),
+        ['args.gn does not set ffmpeg_branding = "Chrome"'],
+    )
+    expect("a commented argument does not count", len(codec_args_problems(good.replace("proprietary_codecs", "# proprietary_codecs"))), 1)
+
+    expect("both decoders in the ninja files pass", decoder_problems("build obj/x: cc ../../third_party/ffmpeg/libavcodec/h264dec.c\nbuild obj/y: cc ../../third_party/ffmpeg/libavcodec/aac/aacdec.c\n"), [])
+    expect("the AAC decoder at its older path passes", decoder_problems("libavcodec/h264dec.c libavcodec/aacdec.c"), [])
+    expect("a build without them is caught twice", len(decoder_problems("libavcodec/vp9.c libavcodec/opus.c")), 2)
+    expect("the H.264 parser alone is not the decoder", len(decoder_problems("libavcodec/h264_parser.c libavcodec/aacdec.c")), 1)
+
+    expect("a member's path is below the top directory", strip_top("cef_binary_x/include/cef_app.h"), "include/cef_app.h")
+    expect("the top directory itself has no path", strip_top("cef_binary_x"), "")
+    expect("headers are compared", tracked("include/cef_app.h"), True)
+    expect("the wrapper's sources are compared", tracked("libcef_dll/wrapper/x.cc"), True)
+    expect("the top CMakeLists is compared", tracked("CMakeLists.txt"), True)
+    expect("the binary is not (it is what differs)", tracked("Release/libcef.dll"), False)
+    expect("a look-alike folder is not", tracked("include_extra/x.h"), False)
+    expect("equal trees have no differences", tree_differences({"include/a.h": "1"}, {"include/a.h": "1"}), [])
+    expect(
+        "a changed, a missing and an extra file are each named",
+        tree_differences({"include/a.h": "1", "include/c.h": "3"}, {"include/a.h": "2", "include/b.h": "2"}),
+        [
+            "differs from the stock distribution: include/a.h",
+            "missing: include/b.h",
+            "not in the stock distribution: include/c.h",
+        ],
+    )
+    expect("the top directory is the archive's name", top_directory_problem(["cef_x/a", "cef_x/b"], "cef_x.tar.bz2"), None)
+    expect("another top directory is a problem", top_directory_problem(["other/a"], "cef_x.tar.bz2") is not None, True)
+
+    expect("a fresh tree syncs first", next_step(set()), "sync")
+    expect("then builds", next_step({"sync"}), "build")
+    expect("then packs", next_step({"sync", "build"}), "distrib")
+    expect("then verifies", next_step({"sync", "build", "distrib"}), "verify")
+    expect("then has nothing left", next_step({"sync", "build", "distrib", "verify"}), None)
+    expect("no deadline is no limit", seconds_left(None, 100.0), None)
+    expect("time left counts down", seconds_left(160.0, 100.0), 60)
+    expect("a passed deadline is zero, not negative", seconds_left(100.0, 160.0), 0)
+
+    print("RESULT " + ("PASS" if FAILS == 0 else f"FAIL ({FAILS})"))
+    return 0 if FAILS == 0 else 1
+
+
+# --- command line -----------------------------------------------------
+
+
+def option(args, name):
+    if name not in args:
+        return None
+    index = args.index(name)
+    if index + 1 >= len(args):
+        raise SystemExit(usage())
+    value = args[index + 1]
+    del args[index : index + 2]
+    return value
+
+
+def usage():
+    print(__doc__.split("\n\nT is")[0], file=sys.stderr)
+    return 2
+
+
+def main(argv):
+    args = list(argv)
+    if args == ["--self-test"]:
+        return self_test()
+    if not args:
+        return usage()
+    step = args.pop(0)
+    target = option(args, "--target")
+    work = option(args, "--work")
+    stop_at = option(args, "--stop-at")
+    if args:
+        return usage()
+    try:
+        pin = load_pin()
+        if step == "tag":
+            print(release_tag(pin))
+            return 0
+        if target not in TARGETS:
+            print(f"no such target: {target} (one of {', '.join(TARGETS)})", file=sys.stderr)
+            return 2
+        if step == "name":
+            print(stock_archive_name(pin, target))
+            return 0
+        if work is None or step not in ("stage", "sync", "build", "distrib", "verify"):
+            return usage()
+        work = pathlib.Path(work).resolve()
+        if " " in str(work):
+            print(f"the build tree's path has a space in it: {work}", file=sys.stderr)
+            return 2
+        stop = float(stop_at) if stop_at is not None else None
+        if step == "stage":
+            if stop is None:
+                return usage()
+            return step_stage(pin, target, work, stop)
+        if step == "sync":
+            step_sync(pin, target, work)
+        elif step == "build":
+            if not step_build(pin, target, work, stop):
+                return 3
+        elif step == "distrib":
+            step_distrib(pin, target, work)
+        elif step == "verify":
+            step_verify(pin, target, work)
+        mark(work, step)
+        return 0
+    except Failed as failure:
+        print(f"[cef] FAILED: {failure}", file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
