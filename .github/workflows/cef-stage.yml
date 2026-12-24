@@ -1,0 +1,171 @@
+# One stage of the chained CEF build: restore the tree the stage before
+# left, go on building until the time is spent, and save the tree; or,
+# when the build is finished and verified, upload the archive. Called
+# by cef.yml once per stage and target.
+name: CEF stage
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: macos-arm64, macos-x64 or windows-x64
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+      stage:
+        description: This stage's number, from 1
+        required: true
+        type: number
+      previous:
+        description: The number of the stage before, whose tree this one restores (expressions cannot subtract); 0 for stage 1
+        required: false
+        type: number
+        default: 0
+      resume_run_id:
+        description: A run whose saved tree stage 1 starts from; empty to start afresh
+        required: false
+        type: string
+        default: ""
+    outputs:
+      status:
+        description: running (a later stage must go on) or done (the archive is uploaded)
+        value: ${{ jobs.stage.outputs.status }}
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  # Minutes from the job's start after which ninja is stopped, leaving
+  # the rest of the six hours to save the tree.
+  BUDGET_MINUTES: "300"
+
+jobs:
+  stage:
+    name: ${{ inputs.target }} stage ${{ inputs.stage }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 355
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Note when the job started
+        shell: bash
+        run: echo "STOP_AT=$(( $(date +%s) + BUDGET_MINUTES * 60 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Free disk and choose where the tree goes (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          df -h /
+          # One Xcode for every stage: compile commands name its path,
+          # and a stage that saw another would rebuild everything.
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+          keep=$(xcode-select -p | sed 's|/Contents/Developer||')
+          for xcode in /Applications/Xcode*.app; do
+            real=$(cd "$xcode" && pwd -P)
+            [ "$real" = "$(cd "$keep" && pwd -P)" ] || sudo rm -rf "$xcode"
+          done
+          sudo rm -rf ~/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator \
+            ~/Library/Android /usr/local/share/dotnet ~/.dotnet /usr/local/lib/android \
+            /Users/runner/hostedtoolcache/CodeQL /Users/runner/hostedtoolcache/go
+          df -h /
+          echo "WORK=/Users/runner/cef" >> "$GITHUB_ENV"
+          echo "WORK_NATIVE=/Users/runner/cef" >> "$GITHUB_ENV"
+          echo "PARTS=/Users/runner/cef-parts" >> "$GITHUB_ENV"
+
+      - name: The tree of the stage before
+        if: inputs.stage > 1
+        uses: actions/download-artifact@v8
+        with:
+          name: cef-tree-${{ inputs.target }}-${{ inputs.previous }}
+          path: ${{ env.PARTS }}
+
+      - name: The tree of another run
+        if: inputs.stage == 1 && inputs.resume_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The newest tree that run saved for this target.
+          name=$(gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.resume_run_id }}/artifacts" --paginate \
+            --jq '.artifacts[] | select(.expired == false) | .name' \
+            | grep "^cef-tree-${{ inputs.target }}-" | sort -t- -k5 -n | tail -1 || true)
+          if [ -z "$name" ]; then
+            echo "::error::run ${{ inputs.resume_run_id }} holds no saved tree for ${{ inputs.target }}"
+            exit 1
+          fi
+          echo "resuming from $name of run ${{ inputs.resume_run_id }}"
+          gh run download "${{ inputs.resume_run_id }}" --repo "${{ github.repository }}" --name "$name" --dir "$PARTS"
+
+      - name: Restore the tree
+        if: inputs.stage > 1 || inputs.resume_run_id != ''
+        shell: bash
+        run: bash ci/cef/tree.sh restore "$WORK" "$PARTS"
+
+      - name: Build
+        id: build
+        shell: bash
+        run: |
+          set +e
+          python -I ci/cef/build.py stage --target "${{ inputs.target }}" --work "$WORK" --stop-at "$STOP_AT"
+          code=$?
+          # 0: done. 3: the time was spent, a later stage goes on. Anything
+          # else is a failure, and the tree is still saved below so that a
+          # fix can resume from it.
+          if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            echo "::error::build.py exited with $code"
+          fi
+          exit 0
+
+      - name: The archive
+        if: steps.build.outputs.status == 'done'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cef-archive-${{ inputs.target }}
+          path: ${{ env.WORK_NATIVE }}/publish/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Pack the tree
+        if: steps.build.outputs.status != 'done'
+        shell: bash
+        run: bash ci/cef/tree.sh save "$WORK" "$PARTS"
+
+      - name: Save the tree
+        if: steps.build.outputs.status != 'done'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cef-tree-${{ inputs.target }}-${{ inputs.stage }}
+          path: ${{ env.PARTS }}
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Drop the tree of the stage before
+        if: inputs.stage > 1 && steps.build.outputs.status != 'failed'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate \
+            --jq ".artifacts[] | select(.name == \"cef-tree-${{ inputs.target }}-${{ inputs.previous }}\") | .id")
+          [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          echo "dropped the tree of stage ${{ inputs.previous }}"
+
+      - name: Fail a stage whose build failed
+        if: steps.build.outputs.status == 'failed'
+        shell: bash
+        run: |
+          echo "::error::the build failed; its tree is saved as cef-tree-${{ inputs.target }}-${{ inputs.stage }} for seven days. Fix, then run cef.yml with resume_run_id=${{ github.run_id }}"
+          exit 1
