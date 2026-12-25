@@ -175,9 +175,9 @@ minutes). A stage ends in one of three outcomes:
   before; the chain ends there. A failed upload fails the stage's job, and
   the verdict counts it as failed.
 - **failed**: `build.py` exited with anything but 0 or 3. The stage saves
-  its tree as `cef-tree-<target>-<stage>` (kept 7 days), reports `failed`, and
-  fails. It does not drop the tree of the stage before, and later stages do
-  not run.
+  its tree as `cef-tree-<target>-<stage>` (kept 7 days), reports `failed`,
+  and fails. It does not drop the tree of the stage before, and later
+  stages do not run.
 
 A job that fails after its status was written is red for the verdict,
 whatever the status says: the archive upload and the tree save run after
@@ -187,18 +187,20 @@ not run.
 A stage whose tree could not be deleted from the artifacts of the stage
 before does not fail for it: the old artifact expires after its seven days.
 
-`cef.yml` ends with a `verdict` job, which runs however the chain ended. For
-each target the run asked for, it is green when a stage reported `done` and
-that stage's job succeeded, its archive uploaded. A `done` means
+`cef.yml` ends with a `verdict` job, which runs however the chain ended. A
+gate that did not pass is red, since no stage ran. When the gate found
+nothing to do, the whole run is green and no target is judged. Otherwise,
+for each target the run asked for, it is green when a stage reported `done`
+and that stage's job succeeded, its archive uploaded. A `done` means
 `build.py stage` finished and `verify` passed; the stage then uploads the
 archive. A target the run did not ask for (`only`) is not judged, and the
-run is green when every target it asked for is. The verdict is also green
-for a target when the gate found nothing to do. A gate that did not pass is
-red, since no stage ran. A chain whose eighth stage (`macos-arm64-8`,
+run is green when every target it asked for is. A chain whose eighth stage
+(`macos-arm64-8`,
 `macos-x64-8` or `windows-x64-8`) ends `running` is red, and its log has the
 command that goes on from that run's saved tree. A failed or cancelled stage
 is red too; the verdict's log names the resume command, and a failed stage's
-own log names it as well.
+own log names it as well. A target none of whose stages reported a state
+is red: there is no archive.
 
 A stage whose runner was lost, or that was cancelled, saves nothing new:
 the steps after the loss or the cancel do not run, and the newest saved tree
