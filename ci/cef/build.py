@@ -3,6 +3,7 @@
 
   python3 -I ci/cef/build.py stage   --target T --work DIR --stop-at EPOCH
   python3 -I ci/cef/build.py sync    --target T --work DIR
+  python3 -I ci/cef/build.py headers --target T --work DIR
   python3 -I ci/cef/build.py build   --target T --work DIR [--stop-at EPOCH]
   python3 -I ci/cef/build.py distrib --target T --work DIR
   python3 -I ci/cef/build.py verify  --target T --work DIR
@@ -16,7 +17,7 @@
 T is macos-arm64, macos-x64 or windows-x64. DIR is the build tree: a
 short path with no spaces and about 150 GB free.
 
-`stage` runs whatever comes next (sync, then build, then distrib and
+`stage` runs whatever comes next (sync, then headers, build, distrib and
 verify) and stops the build cleanly at EPOCH (seconds), so a CI job can
 save the tree and a later job go on. It appends `status=running` or
 `status=done` to $GITHUB_OUTPUT when that is set.
@@ -30,7 +31,9 @@ revision that was compiled.
 """
 
 import contextlib
+import copy
 import datetime
+import difflib
 import hashlib
 import io
 import json
@@ -61,12 +64,19 @@ AUTOMATE_URL = (
 
 # What differs by target. `platform` is make_distrib.py's name for it;
 # `cross` is the variable that lets a host generate the other CPU.
+# `generator` is the Python that runs CEF's translator, which wraps the doc
+# comments of the C API headers. Python 3.9 breaks an over-long word at the
+# width and 3.10 and later at a hyphen, so the headers depend on the version:
+# the stock macOS distributions were generated under 3.9 (Apple's
+# /usr/bin/python3 is 3.9.6 and reproduces them byte for byte), the stock
+# Windows one under a later Python. A target without one uses this script's.
 TARGETS = {
     "macos-arm64": {
         "platform": "macosarm64",
         "arch_flag": "--arm64-build",
         "out": "Release_GN_arm64",
         "cross": "CEF_ENABLE_ARM64",
+        "generator": "/usr/bin/python3",
         "ninja": ["cefclient"],
     },
     "macos-x64": {
@@ -74,6 +84,7 @@ TARGETS = {
         "arch_flag": "--x64-build",
         "out": "Release_GN_x64",
         "cross": "CEF_ENABLE_AMD64",
+        "generator": "/usr/bin/python3",
         "ninja": ["cefclient"],
     },
     "windows-x64": {
@@ -190,6 +201,11 @@ def stock_archive_name(pin, target):
 
 def plain_archive_name(target):
     return f"cef-{target}.tar.bz2"
+
+
+def generator_python(target):
+    """The Python that runs CEF's generator for target: the one TARGETS names, else this script's."""
+    return TARGETS[target].get("generator", sys.executable)
 
 
 def git_blob_id(data):
@@ -323,7 +339,7 @@ def top_directory_problem(member_names, archive_name):
 
 def next_step(done):
     """What `stage` does next, given the steps already marked done."""
-    for step in ("sync", "build", "distrib", "verify"):
+    for step in ("sync", "headers", "build", "distrib", "verify"):
         if step not in done:
             return step
     return None
@@ -337,6 +353,163 @@ def sdk_version(toolchain_text):
     """The Windows SDK that build/vs_toolchain.py names, or None."""
     found = re.search(r"^SDK_VERSION = '([^']+)'", toolchain_text, re.MULTILINE)
     return found.group(1) if found else None
+
+
+# The stock header that dates the untracked API versions, and the entries of
+# cef_api_untracked.json whose comment it sets. The comment is not covered by
+# CEF's hashes, so setting it changes nothing else.
+API_HEADER = "include/cef_api_versions.h"
+API_KEYS = {"Next": "999998", "Experimental": "999999"}
+# The generated C API headers that the translator's wrapping decides.
+CAPI_PREFIX = "include/capi/"
+# What the early comparison looks at: the parts of the stock distribution
+# that are the tree's own files, before the build (SAME_AS_STOCK's first two).
+EARLY_PREFIXES = ("include/", "libcef_dll/")
+# The most lines of a difference that a failure shows.
+DIFF_LINES = 30
+
+
+def api_comments(header_text):
+    """The stock header's two dating lines as {label: comment}, and the problems.
+
+    A line reads `// Next version last updated November 17, 2026.` (CRLF
+    tolerated); each label must have exactly one, and the comment is the
+    line without its `// `.
+    """
+    found = {label: [] for label in API_KEYS}
+    for line in header_text.splitlines():
+        match = re.fullmatch(r"// ((Next|Experimental) version last updated .+\.)", line.rstrip("\r"))
+        if match:
+            found[match.group(2)].append(match.group(1))
+    comments, problems = {}, []
+    for label, texts in found.items():
+        if len(texts) == 1:
+            comments[label] = texts[0]
+        else:
+            problems.append(
+                f"the stock distribution's {API_HEADER} has {len(texts)} "
+                f"'{label} version last updated' line(s), not one"
+            )
+    return comments, problems
+
+
+def comment_date(comment):
+    """The date of a dating comment: 'November 17, 2026' of 'Next version last updated November 17, 2026.'"""
+    return comment.split(" last updated ", 1)[1].removesuffix(".")
+
+
+def stamp_api_comments(untracked, comments):
+    """(stamped, problems): the parsed cef_api_untracked.json with each stock-dated comment set to the stock's text.
+
+    stamped is None when there are problems. Nothing but those comments changes.
+    """
+    hashes = untracked.get("hashes") if isinstance(untracked, dict) else None
+    if not isinstance(hashes, dict):
+        return None, ["cef_api_untracked.json has no hashes"]
+    problems = []
+    for key, entry in hashes.items():
+        said = entry.get("comment") if isinstance(entry, dict) else None
+        shape = re.fullmatch(r"([A-Za-z]+) version last updated .+\.", said) if isinstance(said, str) else None
+        if shape and shape.group(1) not in comments:
+            problems.append(
+                f"cef_api_untracked.json entry {key} says {said!r}, and the stock header has no "
+                f"{shape.group(1)} line"
+            )
+    for label, key in API_KEYS.items():
+        if label in comments and not isinstance(hashes.get(key), dict):
+            problems.append(f"cef_api_untracked.json has no entry {key}, the {label} version")
+    if problems:
+        return None, problems
+    stamped = copy.deepcopy(untracked)
+    for label, key in API_KEYS.items():
+        if label in comments:
+            stamped["hashes"][key]["comment"] = comments[label]
+    return stamped, []
+
+
+def layout_chunks(data):
+    """A C++ file as its chunks, each with its whitespace taken out: a comment line is a chunk, and code runs to its ; { or }.
+
+    make_distrib.py runs clang-format over every such file it packs, which
+    reflows statements and sorts includes; the tree's files have not been
+    formatted. Blank lines and #include lines are dropped. A chunk is the
+    same whatever the layout, so the chunks that differ are the content that
+    differs.
+    """
+    text = data.decode("utf-8", errors="replace")
+    chunks, pending = [], ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#include"):
+            continue
+        if stripped.startswith("//"):
+            if pending:
+                chunks.append(pending)
+                pending = ""
+            chunks.append(re.sub(r"\s+", "", stripped))
+            continue
+        pending += re.sub(r"\s+", "", stripped)
+        if pending.endswith((";", "{", "}")):
+            chunks.append(pending)
+            pending = ""
+    if pending:
+        chunks.append(pending)
+    return chunks
+
+
+def layout_free(data):
+    """The content of a file with no layout, so two files that differ only in layout are equal."""
+    return "".join(layout_chunks(data))
+
+
+def layout_bytes(data):
+    """layout_chunks as the bytes of a file, one chunk a line, for difference_lines to show."""
+    return "\n".join(layout_chunks(data)).encode("utf-8")
+
+
+def early_check(stock, ours):
+    """Compare the stock distribution's files with ours, both path -> bytes; a stock path ours lacks is skipped.
+
+    Files are compared without their layout (layout_free): the early check
+    must not fail on what make_distrib.py's clang-format does, only on what
+    the generator wrote. Verify still compares the packed files byte for byte.
+    Returns (fails, warns, counts): the paths under CAPI_PREFIX that differ
+    (fails), the other differing paths (warns), and the counts.
+    """
+    fails, warns, same, skipped = [], [], 0, 0
+    for path in sorted(stock):
+        if path not in ours:
+            skipped += 1
+        elif ours[path] == stock[path] or layout_free(ours[path]) == layout_free(stock[path]):
+            same += 1
+        elif path.startswith(CAPI_PREFIX):
+            fails.append(path)
+        else:
+            warns.append(path)
+    counts = {"compared": same + len(fails) + len(warns), "same": same, "warned": len(warns), "skipped": skipped}
+    return fails, warns, counts
+
+
+def difference_lines(stock, ours, path):
+    """The lines that tell two versions of a file apart, for a failure to print.
+
+    A unified diff of at most DIFF_LINES lines (stock as a, ours as b) when
+    both decode as UTF-8, else one line with the sizes.
+    """
+    try:
+        before = stock.decode("utf-8").splitlines()
+        after = ours.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return [f"{path} is binary: the stock distribution's {len(stock)} bytes, ours {len(ours)} bytes"]
+    diff = list(difflib.unified_diff(before, after, f"stock {path}", f"ours {path}", lineterm=""))
+    if len(diff) > DIFF_LINES:
+        return diff[:DIFF_LINES] + [f"... {len(diff) - DIFF_LINES} more diff lines"]
+    return diff
+
+
+def differing_paths(ours, theirs):
+    """The paths of two dicts of path -> digest that both hold and hold differently, in order."""
+    return [path for path in sorted(ours) if path in theirs and ours[path] != theirs[path]]
 
 
 # --- doing ------------------------------------------------------------
@@ -517,7 +690,7 @@ def step_sync(pin, target, work):
         log(f"applied {patch}")
     ensure_windows_sdk(work)
     # --no-build skipped CEF's own configure step: its patches, args.gn, gn gen.
-    run([sys.executable, "tools/gclient_hook.py"], cwd=src(work) / "cef", env=env)
+    run([generator_python(target), "tools/gclient_hook.py"], cwd=src(work) / "cef", env=env)
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=src(work) / "third_party" / "ffmpeg",
@@ -692,24 +865,18 @@ def codec_checks(target, work):
     return problems
 
 
-def step_verify(pin, target, work):
-    refuse_other_year(pin)
-    name = stock_archive_name(pin, target)
-    archive = src(work) / "cef" / "binary_distrib" / name
-    if not archive.is_file():
-        found = sorted(p.name for p in archive.parent.glob("*.tar.bz2"))
-        raise Failed(f"make_distrib.py did not write {name}; it wrote {found}")
-    problems = codec_checks(target, work)
+def fetch_stock(name, work):
+    """The stock distribution's archive, fetched once into work/stock and checked against the CDN's SHA-1.
 
-    args_gn = src(work) / "out" / TARGETS[target]["out"] / "args.gn"
+    The archive is checked against the CDN's own digest before anything is
+    compared with it; a copy that does not match is removed and the step fails.
+    """
     stock = work / "stock" / name
     stock.parent.mkdir(parents=True, exist_ok=True)
     url = STOCK_CDN + urllib.parse.quote(name)
     if not stock.is_file():
         log(f"fetching the stock distribution {url}")
         urllib.request.urlretrieve(url, stock)
-    # The archive is checked against the CDN's own digest before anything
-    # is compared with it; a copy that does not match is removed.
     try:
         with urllib.request.urlopen(url + ".sha1", timeout=120) as response:
             sidecar = response.read().decode("utf-8", errors="replace")
@@ -720,6 +887,99 @@ def step_verify(pin, target, work):
         stock.unlink()
         raise Failed(f"the stock distribution {sha1_bad}; the copy is removed")
     log("the stock distribution's SHA-1 is the CDN's")
+    return stock
+
+
+def stock_files_under(archive):
+    """path -> bytes of the archive's regular files under EARLY_PREFIXES, read in one pass."""
+    files = {}
+    with tarfile.open(archive, "r:bz2") as tar:
+        for member in tar:
+            path = strip_top(member.name)
+            if member.isfile() and path.startswith(EARLY_PREFIXES):
+                files[path] = tar.extractfile(member).read()
+    return files
+
+
+def stamp_untracked(work, stock):
+    """Set the untracked API versions' comments to the dates the stock header gives them."""
+    header = archive_member(stock, API_HEADER)
+    if header is None:
+        raise Failed(f"the stock distribution has no {API_HEADER}")
+    comments, problems = api_comments(header.decode("utf-8", errors="replace"))
+    path = src(work) / "cef" / "cef_api_untracked.json"
+    if not path.is_file():
+        raise Failed(f"{path} does not exist: version_manager.py did not write it")
+    try:
+        untracked = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise Failed(f"{path} is not JSON: {error}") from error
+    stamped, more = stamp_api_comments(untracked, comments)
+    problems += more
+    for problem in problems:
+        log(f"FAIL {problem}")
+    if problems:
+        raise Failed(f"{len(problems)} check(s) failed on the untracked API versions")
+    changed = [
+        label
+        for label, key in API_KEYS.items()
+        if label in comments and untracked["hashes"][key].get("comment") != comments[label]
+    ]
+    if not changed:
+        return
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(stamped, handle, ensure_ascii=False, indent=2, sort_keys=True)
+    dates = dict.fromkeys(comment_date(comments[label]) for label in changed)
+    log(f"the untracked API versions say what the stock header says: {' and '.join(dates)}")
+
+
+def step_headers(pin, target, work):
+    """The generated headers, made as the stock builders make them, and checked against the stock before the build.
+
+    version_manager.py is run as the sync's hook runs it: on a fresh chain it
+    changes nothing, and on a tree synced before the generator was pinned it
+    regenerates the three capi headers with the stock wrapping.
+    """
+    refuse_other_year(pin)
+    stock = fetch_stock(stock_archive_name(pin, target), work)
+    run(
+        [generator_python(target), "tools/version_manager.py", "-u", "--fast-check"],
+        cwd=src(work) / "cef",
+        env=build_env(pin, target, work),
+    )
+    stamp_untracked(work, stock)
+    stock_files = stock_files_under(stock)
+    ours = {}
+    for path in stock_files:
+        candidate = src(work) / "cef" / path
+        if candidate.is_file():
+            ours[path] = candidate.read_bytes()
+    fails, warns, counts = early_check(stock_files, ours)
+    for path in warns:
+        log(f"WARNING differs from the stock distribution before the build: {path}")
+    for path in fails:
+        log(f"FAIL differs from the stock distribution before the build: {path}")
+        for line in difference_lines(layout_bytes(stock_files[path]), layout_bytes(ours[path]), path):
+            print(line, flush=True)
+    if fails:
+        raise Failed(f"{len(fails)} generated header(s) differ from the stock distribution before the build")
+    log(
+        "PASS the files before the build: compared {compared}, same {same}, "
+        "warned {warned}, skipped {skipped}".format(**counts)
+    )
+
+
+def step_verify(pin, target, work):
+    refuse_other_year(pin)
+    name = stock_archive_name(pin, target)
+    archive = src(work) / "cef" / "binary_distrib" / name
+    if not archive.is_file():
+        found = sorted(p.name for p in archive.parent.glob("*.tar.bz2"))
+        raise Failed(f"make_distrib.py did not write {name}; it wrote {found}")
+    problems = codec_checks(target, work)
+
+    args_gn = src(work) / "out" / TARGETS[target]["out"] / "args.gn"
+    stock = fetch_stock(name, work)
     year = header_year_problem(archive_member(stock, YEAR_FILE), pin["stock_year"])
     if year:
         problems.append(year)
@@ -735,6 +995,10 @@ def step_verify(pin, target, work):
     for problem in problems:
         log(f"FAIL {problem}")
     if problems:
+        # The first differing files, so a mismatch shows what differs, not only its name.
+        for path in differing_paths(ours, theirs)[:10]:
+            for line in difference_lines(archive_member(stock, path), archive_member(archive, path), path):
+                print(line, flush=True)
         raise Failed(f"{len(problems)} check(s) failed; nothing is published")
     log(f"PASS {name}: the stock name, {len(ours)} files as the stock distribution has them, both decoders compiled")
 
@@ -761,8 +1025,19 @@ def step_stage(pin, target, work, stop_at):
             report("done")
             return 0
         log(f"next: {step}")
+        if step == "headers":
+            # A tree saved before this step existed has build and distrib done
+            # from headers it was not checked against: they are done again, and
+            # ninja rebuilds only what depends on the headers that change.
+            stale = [name for name in ("build", "distrib", "verify") if name in done_steps(work)]
+            for name in stale:
+                (state_dir(work) / name).unlink()
+            if stale:
+                log(f"the headers step has not run on this tree: {', '.join(stale)} {'is' if len(stale) == 1 else 'are'} done again")
         if step == "sync":
             step_sync(pin, target, work)
+        elif step == "headers":
+            step_headers(pin, target, work)
         elif step == "build":
             if not step_build(pin, target, work, stop_at):
                 report("running")
@@ -993,7 +1268,7 @@ def stopping_checks():
 
 def stage_checks():
     """M9: step_stage's marks, the spent budget and the fifteen minutes, with fake steps."""
-    names = ("step_sync", "step_build", "step_distrib", "step_verify")
+    names = ("step_sync", "step_headers", "step_build", "step_distrib", "step_verify")
     saved = {name: globals()[name] for name in names}
     calls = []
 
@@ -1027,28 +1302,44 @@ def stage_checks():
 
     everything = {
         "step_sync": fake("sync"),
+        "step_headers": fake("headers"),
         "step_build": fake("build", True),
         "step_distrib": fake("distrib"),
         "step_verify": fake("verify"),
     }
     result, ran, marks, out = run_stage(everything)
     check(
-        "a fresh stage runs each step in order, marks each, and is done",
-        result == 0 and ran == ["sync", "build", "distrib", "verify"]
-        and marks == ["build", "distrib", "sync", "verify"] and "status=done" in out,
+        "a fresh stage runs sync, headers, build, distrib and verify in order, marks all five, and is done",
+        result == 0 and ran == ["sync", "headers", "build", "distrib", "verify"]
+        and marks == ["build", "distrib", "headers", "sync", "verify"] and "status=done" in out,
         f"result {result}, ran {ran}, marks {marks}",
     )
     result, ran, marks, out = run_stage(everything, done=("sync",))
     check(
         "a step marked done is skipped",
-        result == 0 and ran == ["build", "distrib", "verify"],
+        result == 0 and ran == ["headers", "build", "distrib", "verify"],
+        f"result {result}, ran {ran}",
+    )
+    result, ran, marks, out = run_stage(everything, done=("sync", "build", "distrib"))
+    check(
+        "a tree with sync, build and distrib marked runs headers, build, distrib and verify, the marks removed first",
+        result == 0 and ran == ["headers", "build", "distrib", "verify"]
+        and marks == ["build", "distrib", "headers", "sync", "verify"]
+        and "the headers step has not run on this tree: build, distrib is done again" not in out
+        and "build, distrib are done again" in out,
+        f"result {result}, ran {ran}, marks {marks}, log {out!r}",
+    )
+    result, ran, marks, out = run_stage(everything, done=("sync", "headers", "build"))
+    check(
+        "a tree whose headers ran keeps its build marked, and no mark is removed",
+        result == 0 and ran == ["distrib", "verify"] and "are done again" not in out,
         f"result {result}, ran {ran}",
     )
     spent = dict(everything, step_build=fake("build", False))
     result, ran, marks, out = run_stage(spent, stop_at=time.time() + 3600)
     check(
         "a spent budget ends the stage with exit 3 and status running, without marking build",
-        result == 3 and ran == ["sync", "build"] and marks == ["sync"] and "status=running" in out,
+        result == 3 and ran == ["sync", "headers", "build"] and marks == ["headers", "sync"] and "status=running" in out,
         f"result {result}, ran {ran}, marks {marks}",
     )
     result, ran, marks, out = run_stage(everything, stop_at=time.time() + 600)
@@ -1086,6 +1377,7 @@ def refusal_checks():
     pin = dict(parse_pin(sample_pin(patches=["lto.patch"])), stock_year=1999)
     steps = (
         ("sync", lambda work: step_sync(pin, "macos-arm64", work)),
+        ("headers", lambda work: step_headers(pin, "macos-arm64", work)),
         ("build", lambda work: step_build(pin, "macos-arm64", work, time.monotonic() + 60)),
         ("distrib", lambda work: step_distrib(pin, "macos-arm64", work)),
         ("verify", lambda work: step_verify(pin, "macos-arm64", work)),
@@ -1271,6 +1563,12 @@ def sync_checks():
                 bool(given) and all(env.get("DEPOT_TOOLS_UPDATE") == "0" for env in given),
                 f"got {[env.get('DEPOT_TOOLS_UPDATE') for env in given]!r}",
             )
+            gclient_runners = [command[0] for command, _ in after if any(str(part).endswith("gclient_hook.py") for part in command)]
+            check(
+                f"{label}: the gclient_hook call runs under the generator's Python, and automate-git under this one",
+                gclient_runners == [generator_python("macos-arm64")] and calls[automate[0]][0][0] == sys.executable,
+                f"got {gclient_runners!r}",
+            )
             applied = [[str(part) for part in command[1:]] for command, _ in after if command[:2] == ["git", "apply"]]
             wanted = [] if not patches else [["apply", "--check", str(patches[0])], ["apply", str(patches[0])]]
             check(f"{label}: each listed patch is checked, then applied", applied == wanted, f"got {applied}")
@@ -1410,6 +1708,320 @@ def output_checks():
             check(f"a {key} that is {value!r}, not a version, is refused, and nothing is printed", code == 1 and got == b"", f"code {code}, got {got!r}")
 
 
+API_TEXT = b"// Next version last updated November 17, 2026.\n// Experimental version last updated November 17, 2026.\n"
+UNTRACKED = {
+    "hashes": {
+        "999998": {"comment": "Next version last updated December 24, 2026.", "linux": "a", "mac": "b"},
+        "999999": {"comment": "Experimental version last updated December 24, 2026.", "linux": "c"},
+    },
+    "other": 1,
+}
+
+
+def headers_run(stock_members, tree_files, untracked, indent=2):
+    """step_headers with the fetch and the generator replaced: (commands as (command, cwd), output, error or None, the JSON after, its text after).
+
+    The stock archive is made of stock_members, the tree of tree_files (paths
+    below cef/ to bytes) and cef_api_untracked.json holds untracked, written
+    with indent (a text a rewrite would not give back, for the not-rewritten row).
+    """
+    pin = dict(parse_pin(sample_pin()), stock_year=datetime.datetime.now().year)
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs.get("cwd")))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = pathlib.Path(tmp)
+        stock = archive_of(folder / "stock.tar.bz2", stock_members)
+        work = folder / "work"
+        cef = src(work) / "cef"
+        for path, data in tree_files.items():
+            (cef / path).parent.mkdir(parents=True, exist_ok=True)
+            (cef / path).write_bytes(data)
+        (cef / "cef_api_untracked.json").write_text(json.dumps(untracked, indent=indent, sort_keys=True), encoding="utf-8")
+        saved = {name: globals()[name] for name in ("run", "fetch_stock")}
+        error = None
+        output = io.StringIO()
+        globals()["run"] = fake_run
+        globals()["fetch_stock"] = lambda name, where: stock
+        try:
+            with contextlib.redirect_stdout(output):
+                step_headers(pin, "macos-arm64", work)
+        except Exception as other:
+            error = other
+        finally:
+            globals().update(saved)
+        text = (cef / "cef_api_untracked.json").read_text(encoding="utf-8")
+        after = json.loads(text)
+    return calls, output.getvalue(), error, after, text
+
+
+def stock_members(capi=b"stock capi", base=b"same", extra=()):
+    """The members of a stock distribution for headers_run: its dating header and the given files under include/."""
+    return [
+        ("cef_x/include/cef_api_versions.h", API_TEXT),
+        ("cef_x/include/cef_base.h", base),
+        ("cef_x/include/capi/cef_cookie_capi.h", capi),
+        *extra,
+    ]
+
+
+def header_checks():
+    """The headers step: the comments' parser, the stamp, the early comparison's verdicts, the diff, and the step's run."""
+    comments, problems = api_comments(API_TEXT.decode("utf-8"))
+    expect_comments = {
+        "Next": "Next version last updated November 17, 2026.",
+        "Experimental": "Experimental version last updated November 17, 2026.",
+    }
+    check("the stock header's two labels are both found", comments == expect_comments and problems == [], f"got {comments!r}, {problems}")
+    crlf, problems = api_comments(API_TEXT.decode("utf-8").replace("\n", "\r\n"))
+    check("a stock header with CRLF line ends is read the same", crlf == expect_comments and problems == [], f"got {crlf!r}")
+    short, problems = api_comments(API_TEXT.decode("utf-8").split("\n")[0] + "\n")
+    check(
+        "a stock header missing one label is a problem, and that label is not read",
+        "Experimental" not in short and len(problems) == 1 and "Experimental" in problems[0],
+        f"got {short!r}, {problems}",
+    )
+    twice, problems = api_comments(API_TEXT.decode("utf-8") + "// Next version last updated November 17, 2026.\n")
+    check("a stock header with a label twice is a problem", "Next" not in twice and len(problems) == 1, f"got {twice!r}, {problems}")
+    check("a dating comment's date is what follows 'last updated', without the period", comment_date(expect_comments["Next"]) == "November 17, 2026", "differs")
+
+    stamped, problems = stamp_api_comments(copy.deepcopy(UNTRACKED), expect_comments)
+    want = copy.deepcopy(UNTRACKED)
+    want["hashes"]["999998"]["comment"] = expect_comments["Next"]
+    want["hashes"]["999999"]["comment"] = expect_comments["Experimental"]
+    check("the stamp sets the two comments and changes nothing else", stamped == want and problems == [], f"got {stamped!r}")
+    check("the stamp leaves the input untouched", UNTRACKED["hashes"]["999998"]["comment"].startswith("Next version last updated December"), "changed")
+    same, problems = stamp_api_comments(copy.deepcopy(want), expect_comments)
+    check("a JSON already stamped comes out equal, so nothing is written", same == want and problems == [], f"got {problems}")
+    lacking, problems = stamp_api_comments(
+        {"hashes": {"999998": UNTRACKED["hashes"]["999998"]}}, expect_comments
+    )
+    check("a JSON without the Experimental entry is a problem, naming it", lacking is None and any("999999" in p for p in problems), f"got {problems}")
+    nohash, problems = stamp_api_comments({"other": 1}, expect_comments)
+    check("a JSON with no hashes is a problem", nohash is None and problems, f"got {problems}")
+    stray, problems = stamp_api_comments(copy.deepcopy(UNTRACKED), {"Next": expect_comments["Next"]})
+    check(
+        "an entry dated by a label the stock lacks is a problem",
+        stray is None and any("999999" in p and "Experimental" in p for p in problems),
+        f"got {problems}",
+    )
+
+    same_files = {"include/a.h": b"1", "include/capi/b.h": b"2"}
+    fails, warns, counts = early_check(same_files, dict(same_files))
+    check("the early comparison passes files that are the same", fails == [] and warns == [] and counts["same"] == 2, f"got {counts}")
+    fails, warns, counts = early_check({"include/capi/x.h": b"1"}, {"include/capi/x.h": b"2"})
+    check("a differing include/capi file is a failure", fails == ["include/capi/x.h"] and warns == [], f"got {fails}, {warns}")
+    fails, warns, counts = early_check({"include/cef_base.h": b"1"}, {"include/cef_base.h": b"2"})
+    check("a differing other file is a warning", warns == ["include/cef_base.h"] and fails == [], f"got {fails}, {warns}")
+    fails, warns, counts = early_check({"libcef_dll/x.cc": b"1"}, {})
+    check("a stock file the tree lacks is skipped", fails == [] and warns == [] and counts["skipped"] == 1, f"got {counts}")
+    unformatted = b'#include "b.h"\n#include "a.h"\nint f(int a,\n    int b);\n\n'
+    formatted = b'#include "a.h"\n\n#include "b.h"\nint f(int a, int b);\n'
+    fails, warns, counts = early_check({"include/capi/x.h": formatted}, {"include/capi/x.h": unformatted})
+    check(
+        "a file that differs only in clang-format's layout (lines, blank lines, include order) is the same",
+        fails == [] and warns == [] and counts["same"] == 1,
+        f"got {counts}",
+    )
+    wrapped = b"/// Returns the cookie manager of get_global_context()->GetDefaultCookieManager().\n"
+    rewrapped = b"/// Returns the cookie manager of get_global_context()-\n/// >GetDefaultCookieManager().\n"
+    fails, warns, counts = early_check({"include/capi/x.h": wrapped}, {"include/capi/x.h": rewrapped})
+    check(
+        "the translator's other wrapping of a doc comment is a failure, though the words are the same",
+        fails == ["include/capi/x.h"],
+        f"got {fails}, {warns}",
+    )
+
+    text = difference_lines(b"one\ntwo\n", b"one\nthree\n", "include/x.h")
+    check(
+        "the diff of two texts names both differing lines",
+        "-two" in text and "+three" in text,
+        f"got {text!r}",
+    )
+    binary = difference_lines(b"\xff\x00", b"\xfe", "include/x.bin")
+    check(
+        "the diff of binary files is one line of their sizes",
+        len(binary) == 1 and "binary" in binary[0] and "2 bytes" in binary[0] and "1 bytes" in binary[0],
+        f"got {binary!r}",
+    )
+    many_old = "".join(f"line {i}\n" for i in range(200)).encode()
+    many_new = "".join(f"changed {i}\n" for i in range(200)).encode()
+    capped = difference_lines(many_old, many_new, "include/y.h")
+    check(
+        "a long difference is capped at DIFF_LINES lines and says how many were left out",
+        len(capped) == DIFF_LINES + 1 and capped[-1].startswith("... ") and "more diff lines" in capped[-1],
+        f"got {len(capped)} lines, last {capped[-1]!r}",
+    )
+
+    calls, output, error, after, text = headers_run(stock_members(), {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": b"stock capi"}, UNTRACKED)
+    check("the headers step passes when the tree matches the stock's capi files", error is None, f"raised {error!r}")
+    check(
+        "the headers step runs the generator's Python and version_manager, with -u and --fast-check, in cef/",
+        len(calls) == 1
+        and calls[0][0] == [generator_python("macos-arm64"), "tools/version_manager.py", "-u", "--fast-check"]
+        and str(calls[0][1]).endswith("cef"),
+        f"got {calls!r}",
+    )
+    check(
+        "the headers step stamps the JSON's two comments with the stock's dates, and the log names the date",
+        after["hashes"]["999998"]["comment"] == expect_comments["Next"]
+        and after["hashes"]["999999"]["comment"] == expect_comments["Experimental"]
+        and after["other"] == 1
+        and "say what the stock header says: November 17, 2026" in output,
+        f"got {after!r}, log {output!r}",
+    )
+    calls, output, error, after, text = headers_run(
+        stock_members(), {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": b"ours"}, UNTRACKED
+    )
+    check(
+        "a differing capi header fails the step, with a FAIL line and a diff",
+        isinstance(error, Failed)
+        and "FAIL differs from the stock distribution before the build: include/capi/cef_cookie_capi.h" in output
+        and "+ours" in output,
+        f"raised {error!r}, log {output!r}",
+    )
+    calls, output, error, after, text = headers_run(
+        stock_members(), {"include/cef_base.h": b"ours", "include/capi/cef_cookie_capi.h": b"stock capi"}, UNTRACKED
+    )
+    check(
+        "a differing other header is a WARNING, and the step passes",
+        error is None and "WARNING differs from the stock distribution before the build: include/cef_base.h" in output,
+        f"raised {error!r}, log {output!r}",
+    )
+    calls, output, error, after, text = headers_run(
+        stock_members(extra=[("cef_x/libcef_dll/x.cc", b"stock x")]),
+        {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": b"stock capi", "include/cef_api_versions.h": API_TEXT},
+        UNTRACKED,
+    )
+    check(
+        "a stock file the tree lacks is skipped and counted, and the step passes",
+        error is None and "skipped 1" in output and "compared 3, same 3" in output,
+        f"raised {error!r}, log {output!r}",
+    )
+    broken = {"hashes": {"999998": UNTRACKED["hashes"]["999998"]}}
+    calls, output, error, after, text = headers_run(
+        stock_members(), {"include/capi/cef_cookie_capi.h": b"stock capi"}, broken
+    )
+    check(
+        "a JSON without the Experimental entry fails the step, and nothing is written",
+        isinstance(error, Failed) and after == broken and "999999" in output,
+        f"raised {error!r}, after {after!r}",
+    )
+    stamped_already = json.loads(json.dumps(want, sort_keys=True))
+    calls, output, error, after, text = headers_run(
+        stock_members(),
+        {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": b"stock capi"},
+        stamped_already,
+        indent=4,
+    )
+    check(
+        "a JSON already stamped is not rewritten (its four-space layout stays)",
+        error is None and text == json.dumps(stamped_already, indent=4, sort_keys=True) and "say what" not in output,
+        f"raised {error!r}, log {output!r}",
+    )
+
+
+def fetch_checks():
+    """fetch_stock: a fetched copy whose SHA-1 the CDN's .sha1 names is kept; one it does not name is removed and the step fails."""
+    payload = b"a stock archive\n"
+    digest = hashlib.sha1(payload).hexdigest()
+    saved = {name: getattr(urllib.request, name) for name in ("urlretrieve", "urlopen")}
+    name = "cef_x.tar.bz2"
+
+    def fake_retrieve(url, path):
+        pathlib.Path(path).write_bytes(payload)
+
+    def sidecar_with(text):
+        class Body:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return text.encode("utf-8")
+
+        return lambda url, timeout=None: Body()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp) / "work"
+        try:
+            urllib.request.urlretrieve = fake_retrieve
+            urllib.request.urlopen = sidecar_with(f"{digest}  {name}\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                kept = fetch_stock(name, work)
+            check(
+                "a stock copy whose SHA-1 the CDN names is kept, and its path returned",
+                kept == work / "stock" / name and kept.read_bytes() == payload,
+                f"got {kept}",
+            )
+            urllib.request.urlopen = sidecar_with("0" * 40 + f"  {name}\n")
+            said = None
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    fetch_stock(name, work)
+                except Failed as failed:
+                    said = str(failed)
+            check(
+                "a stock copy whose SHA-1 the CDN does not name is removed, and the step fails",
+                said is not None and "the copy is removed" in said and not (work / "stock" / name).exists(),
+                f"said {said!r}, kept {(work / 'stock' / name).exists()}",
+            )
+        finally:
+            for attribute, original in saved.items():
+                setattr(urllib.request, attribute, original)
+
+
+def verify_checks():
+    """step_verify prints the first differing files' lines before it refuses: the packed archive against the stock one."""
+    year = str(datetime.datetime.now().year).encode()
+    pin = dict(parse_pin(sample_pin()), stock_year=int(year))
+    saved = {name: globals()[name] for name in ("codec_checks", "fetch_stock")}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = pathlib.Path(tmp)
+        work = folder / "work"
+        name = stock_archive_name(pin, "macos-arm64")
+        top = name.removesuffix(".tar.bz2")
+        stock = archive_of(
+            folder / "stock.tar.bz2",
+            [
+                (f"{top}/include/cef_version.h", header_file(year)),
+                (f"{top}/include/cef_base.h", b"stock line\nshared\n"),
+            ],
+        )
+        packed = work / "chromium" / "src" / "cef" / "binary_distrib"
+        packed.mkdir(parents=True)
+        archive_of(
+            packed / name,
+            [
+                (f"{top}/include/cef_version.h", header_file(year)),
+                (f"{top}/include/cef_base.h", b"ours line\nshared\n"),
+            ],
+        )
+        output = io.StringIO()
+        error = None
+        try:
+            globals()["codec_checks"] = lambda target, where: []
+            globals()["fetch_stock"] = lambda name_, where: stock
+            with contextlib.redirect_stdout(output):
+                step_verify(pin, "macos-arm64", work)
+        except Failed as failed:
+            error = str(failed)
+        finally:
+            globals().update(saved)
+        text = output.getvalue()
+        check(
+            "a verify that fails names the file and prints its differing lines, the stock's and ours",
+            error is not None and "nothing is published" in error
+            and "FAIL differs from the stock distribution: include/cef_base.h" in text
+            and "-stock line" in text and "+ours line" in text,
+            f"raised {error!r}, output {text!r}",
+        )
+
+
 def more_checks():
     year_checks()
     env_checks()
@@ -1421,6 +2033,9 @@ def more_checks():
     archive_checks()
     stopping_checks()
     stage_checks()
+    header_checks()
+    fetch_checks()
+    verify_checks()
 
 
 def self_test():
@@ -1506,10 +2121,15 @@ def self_test():
     expect("another top directory is a problem", top_directory_problem(["other/a"], "cef_x.tar.bz2") is not None, True)
 
     expect("a fresh tree syncs first", next_step(set()), "sync")
-    expect("then builds", next_step({"sync"}), "build")
-    expect("then packs", next_step({"sync", "build"}), "distrib")
-    expect("then verifies", next_step({"sync", "build", "distrib"}), "verify")
-    expect("then has nothing left", next_step({"sync", "build", "distrib", "verify"}), None)
+    expect("then writes its headers", next_step({"sync"}), "headers")
+    expect("then builds", next_step({"sync", "headers"}), "build")
+    expect("a tree synced before the headers step, with a build, still has its headers to make", next_step({"sync", "build"}), "headers")
+    expect("then packs", next_step({"sync", "headers", "build"}), "distrib")
+    expect("then verifies", next_step({"sync", "headers", "build", "distrib"}), "verify")
+    expect("then has nothing left", next_step({"sync", "headers", "build", "distrib", "verify"}), None)
+    expect("the macOS arm64 generator is /usr/bin/python3", generator_python("macos-arm64"), "/usr/bin/python3")
+    expect("the macOS x64 generator is /usr/bin/python3", generator_python("macos-x64"), "/usr/bin/python3")
+    expect("the Windows generator is this script's Python", generator_python("windows-x64"), sys.executable)
     expect("no deadline is no limit", seconds_left(None, 100.0), None)
     expect("time left counts down", seconds_left(160.0, 100.0), 60)
     expect("a passed deadline is zero, not negative", seconds_left(100.0, 160.0), 0)
@@ -1623,7 +2243,7 @@ def main(argv):
         if step == "name":
             emit(stock_archive_name(pin, target))
             return 0
-        if work is None or step not in ("stage", "sync", "build", "distrib", "verify"):
+        if work is None or step not in ("stage", "sync", "headers", "build", "distrib", "verify"):
             return usage()
         work = pathlib.Path(work).resolve()
         if " " in str(work):
@@ -1636,6 +2256,8 @@ def main(argv):
             return step_stage(pin, target, work, stop)
         if step == "sync":
             step_sync(pin, target, work)
+        elif step == "headers":
+            step_headers(pin, target, work)
         elif step == "build":
             if not step_build(pin, target, work, stop):
                 return 3
