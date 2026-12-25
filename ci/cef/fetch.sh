@@ -23,12 +23,23 @@ out=$3
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
-work=$(mktemp -d)
+# The work directory is in TMPDIR (a template names it, since mktemp -d with
+# none ignores TMPDIR on macOS). The archive's path printed on success lives
+# in it, so the directory is removed on every failure and kept on success,
+# where the trap is disarmed before the last line.
+work=$(mktemp -d "${TMPDIR:-/tmp}/cef-fetch.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 # gh's own output goes to stderr: stdout carries the archive's path and nothing else.
 if ! gh release download "$tag" --dir "$work" --pattern "cef-$target.tar.bz2" --pattern SHA256SUMS >&2; then
   echo "::error::the CEF release $tag, or its cef-$target.tar.bz2, is not there. It is built by the CEF workflow (cef.yml) from ci/cef/pin.toml; a stable build waits for it." >&2
   exit 1
 fi
+for asset in "cef-$target.tar.bz2" SHA256SUMS; do
+  if [ ! -f "$work/$asset" ]; then
+    echo "::error::the CEF release $tag holds no $asset. It is built by the CEF workflow (cef.yml) from ci/cef/pin.toml; a stable build waits for it." >&2
+    exit 1
+  fi
+done
 
 sum() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
@@ -69,4 +80,5 @@ if ! grep -q -F "\"$name\"" "$out/archive.json"; then
   exit 1
 fi
 echo "CEF $tag for $target is in $out" >&2
+trap - EXIT
 echo "$work/$name"

@@ -52,6 +52,8 @@ if [ ! -d "$src" ]; then
 fi
 for p in "${patterns[@]}"; do
   if [ ! -f "$src/$p" ]; then
+    # FAKE_PARTIAL: a missing asset is skipped, so the script's own checks see the release as it is.
+    if [ -n "${FAKE_PARTIAL:-}" ]; then continue; fi
     echo "no assets match the pattern $p" >&2
     exit 1
   fi
@@ -149,6 +151,10 @@ release r-ok "$good  cef-macos-arm64.tar.bz2"
 release r-bad "0000000000000000000000000000000000000000000000000000000000000000  cef-macos-arm64.tar.bz2"
 release r-other-only "$good  cef-macos-x64.tar.bz2"
 release r-binary "$good *cef-macos-arm64.tar.bz2"
+# A release that holds the archive but no SHA256SUMS, and one with the sums only.
+mkdir -p "$releases/r-no-sums" "$releases/r-no-archive"
+printf '%s' "$archive_bytes" > "$releases/r-no-sums/cef-macos-arm64.tar.bz2"
+printf '%s\n' "$good  cef-macos-arm64.tar.bz2" > "$releases/r-no-archive/SHA256SUMS"
 
 export FAKE_RELEASES=$releases FAKE_GH_LOG=$root/gh.log FAKE_CARGO_LOG=$root/cargo.log FAKE_EXPORT_LOG=$root/export.log
 PATH=$fakebin:$PATH
@@ -166,7 +172,14 @@ fetch() {
   out_txt=$(cat "$root/out.txt")
   out_lines=$(wc -l < "$root/out.txt" | tr -d ' ')
   err_txt=$(cat "$root/err.txt")
+  if [ "$code" -eq 0 ]; then good_runs=$((good_runs + 1)); fi
 }
+
+# The work directories fetch.sh left in TMPDIR (this trial's own temp directory).
+work_dirs() {
+  find "$root/tmp" -mindepth 1 -maxdepth 1 -name 'cef-fetch.*' | wc -l | tr -d ' '
+}
+good_runs=0
 
 # 1. Bad usage is exit 2, with and without a name.
 code=0
@@ -187,6 +200,15 @@ check "sums match: the install is the lock's export-cef-dir version, and archive
   "$([ "$(cat "$root/cargo.log")" = "install export-cef-dir --version 156.7.0 --locked --root $(dirname "$path")/tools" ] \
     && grep -q -F "\"$stock\"" "$root/cef-ok/archive.json" && echo true || echo false)" \
   "cargo log [$(cat "$root/cargo.log")], archive.json [$(cat "$root/cef-ok/archive.json" 2>/dev/null)]"
+
+# The good run keeps its work directory, a cef-fetch directory of TMPDIR, and the
+# archive is in it (the printed path is the directory's child).
+kept_dir=$(dirname "$path")
+case "$kept_dir" in
+  "$root/tmp/cef-fetch."*) kept_ok=$([ -d "$kept_dir" ] && [ -f "$path" ] && echo true || echo false) ;;
+  *) kept_ok=false ;;
+esac
+check "a good run keeps its cef-fetch directory in TMPDIR, and the archive is in it" "$kept_ok" "path [$path]"
 
 # 3. Sums mismatch: exit 1 with the ::error:: line, and nothing installed.
 fetch r-bad "$root/cef-bad"
@@ -219,6 +241,25 @@ check "archive.json not naming the archive: exit 1" \
   "$([ "$code" -eq 1 ] && grep -q -F "::error::$root/cef-unnamed/archive.json does not name $stock" <<< "$err_txt" && echo true || echo false)" \
   "code $code, stderr [$err_txt]"
 
+# 7b. A release holding the archive but no SHA256SUMS, and one holding the sums
+# only: exit 1 with a named ::error:: line, and nothing installed.
+fetch r-no-sums "$root/cef-no-sums" FAKE_PARTIAL=1
+check "no SHA256SUMS in the release: exit 1 with a named ::error:: line, and no install" \
+  "$([ "$code" -eq 1 ] && [ -z "$out_txt" ] && grep -q -F '::error::the CEF release r-no-sums holds no SHA256SUMS' <<< "$err_txt" && [ ! -s "$root/cargo.log" ] && echo true || echo false)" \
+  "code $code, stderr [$err_txt], cargo [$(cat "$root/cargo.log")]"
+fetch r-no-archive "$root/cef-no-archive" FAKE_PARTIAL=1
+check "no archive in the release: exit 1 with a named ::error:: line, and no install" \
+  "$([ "$code" -eq 1 ] && [ -z "$out_txt" ] && grep -q -F '::error::the CEF release r-no-archive holds no cef-macos-arm64.tar.bz2' <<< "$err_txt" && [ ! -s "$root/cargo.log" ] && echo true || echo false)" \
+  "code $code, stderr [$err_txt], cargo [$(cat "$root/cargo.log")]"
+
+# 7c. A stale versioned download in CEF_PATH (cef-dll-sys would prefer it) is gone after a good fetch.
+stale_out=$root/cef-stale
+mkdir -p "$stale_out/156.0.31/stale"
+fetch r-ok "$stale_out"
+check "a good fetch removes the stale download in CEF_PATH" \
+  "$([ "$code" -eq 0 ] && [ ! -e "$stale_out/156.0.31/stale" ] && echo true || echo false)" \
+  "code $code, stderr [$err_txt]"
+
 # 8. The gh fake refuses everything but release download: the script never asks for more.
 code=0
 env FAKE_GH_LOG="$root/gh-probe.log" bash -c 'gh run list' > /dev/null 2>&1 || code=$?
@@ -228,5 +269,11 @@ fetch r-ok "$root/cef-calls"
 check "every gh call of the script is release download" \
   "$([ "$(grep -c -v -E '^release download ' "$root/gh.log" || true)" -eq 0 ] && [ -s "$root/gh.log" ] && echo true || echo false)" \
   "unexpected calls in $root/gh.log"
+
+# 10. Every failed run removed its work directory: what is left in TMPDIR is
+# the directory of each good run, and no other.
+check "failed runs leave no cef-fetch directory: $(work_dirs) left for $good_runs good runs" \
+  "$([ "$(work_dirs)" -eq "$good_runs" ] && echo true || echo false)" \
+  "$(work_dirs) left, $good_runs good runs"
 echo "RESULT $([ "$fails" -eq 0 ] && echo PASS || echo "FAIL ($fails)")"
 [ "$fails" -eq 0 ]
