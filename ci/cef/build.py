@@ -399,8 +399,14 @@ def build_env(pin, target, work, depot_tools_ready=True):
     Python, checks out the depot_tools its CEF version names, and only then
     turns the updates off itself. With them off from the start, nothing is
     set up, and gn then stops with "python3_bin_reldir.txt not found".
+
+    TARGET is taken out: the workflow names the chain's target in it, and
+    Chromium's run_bindgen.py refuses to run with a TARGET in its
+    environment ("saw TARGET in environment, remove to avoid bindgen
+    failures").
     """
     env = dict(os.environ)
+    env.pop("TARGET", None)
     spec = TARGETS[target]
     env["GN_DEFINES"] = pin["gn_defines"]
     env["GN_OUT_CONFIGS"] = spec["out"]
@@ -1113,7 +1119,9 @@ def env_checks():
     pin = parse_pin(sample_pin())
     work = pathlib.Path("work")
     kept = os.environ.get("DEPOT_TOOLS_UPDATE")
+    kept_target = os.environ.get("TARGET")
     os.environ["DEPOT_TOOLS_UPDATE"] = "0"
+    os.environ["TARGET"] = "macos-arm64"
     try:
         first = build_env(pin, "macos-arm64", work, depot_tools_ready=False)
         later = build_env(pin, "macos-arm64", work)
@@ -1122,6 +1130,15 @@ def env_checks():
             del os.environ["DEPOT_TOOLS_UPDATE"]
         else:
             os.environ["DEPOT_TOOLS_UPDATE"] = kept
+        if kept_target is None:
+            del os.environ["TARGET"]
+        else:
+            os.environ["TARGET"] = kept_target
+    check(
+        "no command of the build is given the workflow's TARGET, which Chromium's bindgen step refuses",
+        "TARGET" not in first and "TARGET" not in later,
+        f"TARGET={first.get('TARGET')!r} and {later.get('TARGET')!r}",
+    )
     check(
         "automate-git is run with depot_tools free to set itself up, whatever the caller's environment says",
         "DEPOT_TOOLS_UPDATE" not in first,
