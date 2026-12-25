@@ -21,13 +21,27 @@ on:
         type: boolean
         default: false
       resume_run_id:
-        description: Carry on from what an earlier run of this workflow left (its run id) - finished archives and saved trees
+        description: Carry on from what earlier runs of this workflow left - their run ids, separated by commas or spaces, the first listed preferred (a finished archive, else a saved tree, of each target)
         required: false
         type: string
         default: ""
+      only:
+        description: Run just this target's chain (all runs the three; publishing needs all)
+        required: false
+        type: choice
+        options:
+          - all
+          - macos-arm64
+          - macos-x64
+          - windows-x64
+        default: all
 
+# One run per branch and choice at a time: runs of different targets from one
+# branch go side by side, and a push (no choice) is the choice all. So an all
+# run and a single-target run of the same branch can run at once; that is the
+# admin's to avoid for the same target. Two runs of one choice queue.
 concurrency:
-  group: cef-${{ github.ref }}
+  group: cef-${{ github.ref }}-${{ inputs.only || 'all' }}
   cancel-in-progress: false
 
 permissions:
@@ -42,7 +56,11 @@ jobs:
     # The gate is the only job that writes refs: it makes the release's
     # tag, on main, while the commit is main's head (see below). The
     # publish job has contents: write too, to fill the release, but makes
-    # no tag. No actions permission here.
+    # no tag. No actions permission here. A single-target run on main makes
+    # the tag too, when the release lacks it: the tag is named by the pin's
+    # recipe and points at main's head, so it names the same thing whichever
+    # run makes it, as a full run whose chains later fail already does; the
+    # release itself is filled only by a run of all three (publish).
     permissions:
       contents: write
     outputs:
@@ -102,10 +120,13 @@ jobs:
 
   # The three chains. Each is eight jobs' worth of the same stage: the
   # first carries resume_run_id, the others go on while the one before
-  # says running. A gate that found nothing to do skips every chain.
+  # says running. A gate that found nothing to do skips every chain, and
+  # so does a chain that `only` does not ask for: its first job is skipped,
+  # and so are the stages after it, which wait on its status. The choice is
+  # (inputs.only || 'all'), since a push has no inputs at all.
   macos-arm64-1:
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.go == 'true' && ((inputs.only || 'all') == 'all' || (inputs.only || 'all') == 'macos-arm64')
     uses: ./.github/workflows/cef-stage.yml
     with:
       target: macos-arm64
@@ -116,43 +137,43 @@ jobs:
     needs: macos-arm64-1
     if: needs.macos-arm64-1.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 2, previous: 1 }
+    with: { target: macos-arm64, runner: macos-26, stage: 2, previous: 1, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-arm64-3:
     needs: macos-arm64-2
     if: needs.macos-arm64-2.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 3, previous: 2 }
+    with: { target: macos-arm64, runner: macos-26, stage: 3, previous: 2, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-arm64-4:
     needs: macos-arm64-3
     if: needs.macos-arm64-3.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 4, previous: 3 }
+    with: { target: macos-arm64, runner: macos-26, stage: 4, previous: 3, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-arm64-5:
     needs: macos-arm64-4
     if: needs.macos-arm64-4.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 5, previous: 4 }
+    with: { target: macos-arm64, runner: macos-26, stage: 5, previous: 4, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-arm64-6:
     needs: macos-arm64-5
     if: needs.macos-arm64-5.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 6, previous: 5 }
+    with: { target: macos-arm64, runner: macos-26, stage: 6, previous: 5, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-arm64-7:
     needs: macos-arm64-6
     if: needs.macos-arm64-6.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 7, previous: 6 }
+    with: { target: macos-arm64, runner: macos-26, stage: 7, previous: 6, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-arm64-8:
     needs: macos-arm64-7
     if: needs.macos-arm64-7.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-arm64, runner: macos-26, stage: 8, previous: 7 }
+    with: { target: macos-arm64, runner: macos-26, stage: 8, previous: 7, resume_run_id: "${{ inputs.resume_run_id }}" }
 
   # Intel macOS is cross-built on the same Apple silicon runner: build.py
   # sets CEF_ENABLE_AMD64 and passes --x64-build.
   macos-x64-1:
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.go == 'true' && ((inputs.only || 'all') == 'all' || (inputs.only || 'all') == 'macos-x64')
     uses: ./.github/workflows/cef-stage.yml
     with:
       target: macos-x64
@@ -163,41 +184,41 @@ jobs:
     needs: macos-x64-1
     if: needs.macos-x64-1.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 2, previous: 1 }
+    with: { target: macos-x64, runner: macos-26, stage: 2, previous: 1, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-x64-3:
     needs: macos-x64-2
     if: needs.macos-x64-2.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 3, previous: 2 }
+    with: { target: macos-x64, runner: macos-26, stage: 3, previous: 2, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-x64-4:
     needs: macos-x64-3
     if: needs.macos-x64-3.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 4, previous: 3 }
+    with: { target: macos-x64, runner: macos-26, stage: 4, previous: 3, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-x64-5:
     needs: macos-x64-4
     if: needs.macos-x64-4.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 5, previous: 4 }
+    with: { target: macos-x64, runner: macos-26, stage: 5, previous: 4, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-x64-6:
     needs: macos-x64-5
     if: needs.macos-x64-5.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 6, previous: 5 }
+    with: { target: macos-x64, runner: macos-26, stage: 6, previous: 5, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-x64-7:
     needs: macos-x64-6
     if: needs.macos-x64-6.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 7, previous: 6 }
+    with: { target: macos-x64, runner: macos-26, stage: 7, previous: 6, resume_run_id: "${{ inputs.resume_run_id }}" }
   macos-x64-8:
     needs: macos-x64-7
     if: needs.macos-x64-7.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: macos-x64, runner: macos-26, stage: 8, previous: 7 }
+    with: { target: macos-x64, runner: macos-26, stage: 8, previous: 7, resume_run_id: "${{ inputs.resume_run_id }}" }
 
   windows-x64-1:
     needs: gate
-    if: needs.gate.outputs.go == 'true'
+    if: needs.gate.outputs.go == 'true' && ((inputs.only || 'all') == 'all' || (inputs.only || 'all') == 'windows-x64')
     uses: ./.github/workflows/cef-stage.yml
     with:
       target: windows-x64
@@ -208,37 +229,37 @@ jobs:
     needs: windows-x64-1
     if: needs.windows-x64-1.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 2, previous: 1 }
+    with: { target: windows-x64, runner: windows-2025, stage: 2, previous: 1, resume_run_id: "${{ inputs.resume_run_id }}" }
   windows-x64-3:
     needs: windows-x64-2
     if: needs.windows-x64-2.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 3, previous: 2 }
+    with: { target: windows-x64, runner: windows-2025, stage: 3, previous: 2, resume_run_id: "${{ inputs.resume_run_id }}" }
   windows-x64-4:
     needs: windows-x64-3
     if: needs.windows-x64-3.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 4, previous: 3 }
+    with: { target: windows-x64, runner: windows-2025, stage: 4, previous: 3, resume_run_id: "${{ inputs.resume_run_id }}" }
   windows-x64-5:
     needs: windows-x64-4
     if: needs.windows-x64-4.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 5, previous: 4 }
+    with: { target: windows-x64, runner: windows-2025, stage: 5, previous: 4, resume_run_id: "${{ inputs.resume_run_id }}" }
   windows-x64-6:
     needs: windows-x64-5
     if: needs.windows-x64-5.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 6, previous: 5 }
+    with: { target: windows-x64, runner: windows-2025, stage: 6, previous: 5, resume_run_id: "${{ inputs.resume_run_id }}" }
   windows-x64-7:
     needs: windows-x64-6
     if: needs.windows-x64-6.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 7, previous: 6 }
+    with: { target: windows-x64, runner: windows-2025, stage: 7, previous: 6, resume_run_id: "${{ inputs.resume_run_id }}" }
   windows-x64-8:
     needs: windows-x64-7
     if: needs.windows-x64-7.outputs.status == 'running'
     uses: ./.github/workflows/cef-stage.yml
-    with: { target: windows-x64, runner: windows-2025, stage: 8, previous: 7 }
+    with: { target: windows-x64, runner: windows-2025, stage: 8, previous: 7, resume_run_id: "${{ inputs.resume_run_id }}" }
 
   # Runs however the chains ended. Green only when each of the three
   # chains has a stage that reported done (its archive is uploaded). It
@@ -291,18 +312,21 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           RUN_ID: ${{ github.run_id }}
           RESUME: ${{ inputs.resume_run_id }}
+          ONLY: ${{ inputs.only }}
         run: bash ci/cef/verdict.sh
 
-  # Runs when every chain has ended, however it ended, on main only:
-  # it publishes when all three archives are there and fails, naming
-  # the file, when one is not. The archives stay as the run's artifacts
-  # either way, so a later run can carry on from them (resume_run_id).
-  # The tag was made by the gate; this job only fills the release.
+  # Runs when every chain has ended, however it ended, on main only, and
+  # only for a run of all three (empty or all): it publishes when all three
+  # archives are there and fails, naming the file, when one is not. A
+  # single-target run publishes nothing. The archives stay as the run's
+  # artifacts either way, so a later run can carry on from them
+  # (resume_run_id). The tag was made by the gate; this job only fills the
+  # release.
   publish:
     name: publish
     needs: [gate, macos-arm64-8, macos-x64-8, windows-x64-8]
     # Not cancelled by a person: a cancelled run publishes nothing.
-    if: "!cancelled() && needs.gate.outputs.go == 'true' && github.ref == 'refs/heads/main'"
+    if: "!cancelled() && needs.gate.outputs.go == 'true' && github.ref == 'refs/heads/main' && (inputs.only || 'all') == 'all'"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

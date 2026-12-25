@@ -47,11 +47,11 @@ needs_json() {
   printf '{%s}\n' "$entries"
 }
 
-# verdict NAME NEEDS [RESUME]: runs the verdict over NEEDS (RUN_ID 4242, and
-# RESUME as given, or none), sets code and output.
+# verdict NAME NEEDS [RESUME [ONLY]]: runs the verdict over NEEDS (RUN_ID 4242,
+# RESUME as given, or none, and ONLY as given, or all), sets code and output.
 verdict() {
   set +e
-  output=$(NEEDS="$2" RUN_ID=4242 RESUME="${3-}" bash "$here/verdict.sh" 2>&1)
+  output=$(NEEDS="$2" RUN_ID=4242 RESUME="${3-}" ONLY="${4-}" bash "$here/verdict.sh" 2>&1)
   code=$?
   set -e
 }
@@ -110,13 +110,14 @@ check "a stage 1 cancel with no resume id names no other run" \
 verdict cancelled-at-1-resumed "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" 777
 resumed_line=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
 check "a stage 1 cancel of a resumed run: exit 1" "$([ "$code" -eq 1 ] && echo true || echo false)" "code $code: $output"
-check "a stage 1 cancel of a resumed run: this run's tree, else run 777, else afresh" \
-  "$(grep -q 'This run was given resume_run_id=777. To resume after a fix' <<< "$resumed_line" \
-    && grep -q 'if this run saved cef-tree-macos-arm64-1 (its build got that far), or else with resume_run_id=777; if run 777 left nothing for macos-arm64, the chain starts afresh' <<< "$resumed_line" && echo true || echo false)" "$resumed_line"
+check "a stage 1 cancel of a resumed run: the list this run first, then 777, and afresh when neither left a tree" \
+  "$(grep -q 'This run was given resume_run_id=777. To resume after a fix, run cef.yml on the same branch with resume_run_id=4242,777' <<< "$resumed_line" \
+    && grep -q 'this one first (it saved cef-tree-macos-arm64-1 only if its build got that far)' <<< "$resumed_line" \
+    && grep -q 'if none did, the chain starts afresh' <<< "$resumed_line" && echo true || echo false)" "$resumed_line"
 check "a stage 1 cancel of a resumed run says what the run was given, not what it carried on from" \
   "$(grep -q 'carried on' <<< "$resumed_line" && echo false || echo true)" "$resumed_line"
 check "one stage 1 cancel of a resumed run beside built chains: the one extra line about the two ids" \
-  "$([ "$(grep -c '^A resume id applies to every chain: resume_run_id=4242 takes .* resume_run_id=777 takes only what run 777 left' <<< "$output")" -eq 1 ] && echo true || echo false)" "$output"
+  "$([ "$(grep -c '^A resume id applies to every chain: resume_run_id=4242,777 takes, .* resume_run_id=777 takes only what those runs left' <<< "$output")" -eq 1 ] && echo true || echo false)" "$output"
 
 # 4c. A resume id that is not digits is refused before any line is printed.
 verdict bad-resume-id "$(needs_json success true "cancelled:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" "7;rm"
@@ -133,7 +134,7 @@ check "a failure before reporting: exit 1, the failure line, not a tree-saving c
 verdict failed-at-1-resumed "$(needs_json success true "failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-" "success:done" "success:done")" 777
 failed_one=$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)
 check "a stage 1 failure of a resumed run: exit 1, and the advice names run 777" \
-  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$failed_one" && grep -q 'or else with resume_run_id=777; if run 777 left nothing' <<< "$failed_one" && echo true || echo false)" "$output"
+  "$([ "$code" -eq 1 ] && grep -q 'macos-arm64-1\.' <<< "$failed_one" && grep -q 'with resume_run_id=4242,777: the runs are looked at in that order' <<< "$failed_one" && echo true || echo false)" "$output"
 check "a stage 1 failure never claims a tree kept by an earlier stage" \
   "$(grep -q 'or the one before' <<< "$failed_one" && echo false || echo true)" "$failed_one"
 
@@ -141,7 +142,7 @@ check "a stage 1 failure never claims a tree kept by an earlier stage" \
 # a stage 3 failure in the third (its tree is in this run). With resume_run_id
 # given, one extra line says what each id takes.
 at_one="failure:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:- skipped:-"
-extra_text="A resume id applies to every chain: resume_run_id=4242 takes each tree or archive this run saved, and a chain that saved nothing here starts afresh; resume_run_id=777 takes only what run 777 left, if anything, so whatever this run built beyond that is built again."
+extra_text="A resume id applies to every chain: resume_run_id=4242,777 takes, for each chain, the first run in that order that left its archive or tree, and a chain that left nothing starts afresh; resume_run_id=777 takes only what those runs left, if anything, so whatever this run built beyond that is built again."
 mixed_needs=$(needs_json success true "$at_one" "success:running success:running failure:failed" "$at_one")
 verdict mixed-resumed "$mixed_needs" 777
 check "a mixed run that was given a resume id: exit 1, and the one extra line with its exact text" \
@@ -175,6 +176,72 @@ check "a stage 1 failure beside a built chain, with a resume id: the one extra l
 verdict at-1-and-out-of-stages-resumed "$(needs_json success true "$at_one" "$eight" "$at_one")" 777
 check "a stage 1 failure beside a chain out of stages, with a resume id: the one extra line" \
   "$([ "$code" -eq 1 ] && [ "$(grep -Fxc "$extra_text" <<< "$output")" -eq 1 ] && echo true || echo false)" "code $code: $output"
+
+# 5g. A single-target run (ONLY) whose one chain reported done: green; the two
+# chains not asked for are named as such, and neither is called failed or missing.
+verdict only-arm64-done "$(needs_json success true "success:done" "$nothing_running" "$nothing_running")" "" macos-arm64
+check "a single target run whose chain is done: exit 0" \
+  "$([ "$code" -eq 0 ] && echo true || echo false)" "code $code: $output"
+check "a single target run: the chain built, the others not asked for, and no one called failed" \
+  "$(grep -q '^macos-arm64: built, macos-arm64-1 uploaded the archive$' <<< "$output" \
+    && grep -q '^macos-x64: not asked for in this run$' <<< "$output" \
+    && grep -q '^windows-x64: not asked for in this run$' <<< "$output" \
+    && ! grep -q '^::error::' <<< "$output" && echo true || echo false)" "$output"
+
+# 5h. A single-target run whose chain ran out of stages: red, and only that chain is named.
+verdict only-win-out "$(needs_json success true "$nothing_running" "$nothing_running" "$eight")" "" windows-x64
+ran_out_one=$(grep 'ran out of stages' <<< "$output" || true)
+check "a single target run whose chain ran out of stages: exit 1, naming its last stage" \
+  "$([ "$code" -eq 1 ] && grep -q 'windows-x64-8 ended running' <<< "$ran_out_one" && [ "$(grep -c 'ran out of stages' <<< "$output")" -eq 1 ] && echo true || echo false)" "code $code: $output"
+check "a single target run out of stages: the other two are not asked for" \
+  "$(grep -q '^macos-arm64: not asked for in this run$' <<< "$output" && grep -q '^macos-x64: not asked for in this run$' <<< "$output" && echo true || echo false)" "$output"
+
+# 5i. A single-target run whose chain failed at stage 2: red, the stage named, and
+# the others not asked for.
+verdict only-x64-failed "$(needs_json success true "$nothing_running" "success:running failure:failed" "$nothing_running")" "" macos-x64
+failed_x64=$(grep '^::error::macos-x64: a stage failed' <<< "$output" || true)
+check "a single target run whose chain failed at stage 2: exit 1, and stage 2 is named" \
+  "$([ "$code" -eq 1 ] && grep -q 'macos-x64: a stage failed or was cancelled: macos-x64-2\.' <<< "$failed_x64" && echo true || echo false)" "code $code: $output"
+check "a single target run that failed: no other chain is called failed" \
+  "$([ "$(grep -c '^::error::' <<< "$output")" -eq 1 ] && grep -q '^windows-x64: not asked for in this run$' <<< "$output" && echo true || echo false)" "$output"
+
+# 5j. A single-target run whose chain reported nothing: not green by default.
+verdict only-arm64-nothing "$(needs_json success true "$nothing_running" "$nothing_running" "$nothing_running")" "" macos-arm64
+check "a single target run whose chain reported nothing: exit 1, so it is not green by default" \
+  "$([ "$code" -eq 1 ] && grep -q '^::error::macos-arm64: no stage reported a state' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 5k. ONLY all, given explicitly, judges the three as an empty ONLY does.
+verdict all-explicit "$(needs_json success true "success:done" "success:done" "success:done")" "" all
+check "ONLY all, given: exit 0, and the three built lines" \
+  "$([ "$code" -eq 0 ] && [ "$(grep -c ': built, ' <<< "$output")" -eq 3 ] && echo true || echo false)" "code $code: $output"
+verdict all-explicit-missing "$(needs_json success true "success:done" "$nothing_running" "success:done")" "" all
+check "ONLY all, given, with a chain that reported nothing: exit 1, as an empty ONLY" \
+  "$([ "$code" -eq 1 ] && grep -q '^::error::macos-x64: no stage reported a state' <<< "$output" && ! grep -q 'not asked for' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 5l. An ONLY that is no choice is refused before any line is printed.
+verdict only-bogus "$(needs_json success true "success:done" "success:done" "success:done")" "" bogus
+check "an ONLY that is no choice: exit 1, and no verdict line" \
+  "$([ "$code" -eq 1 ] && grep -q 'only must be all, macos-arm64, macos-x64 or windows-x64' <<< "$output" && ! grep -q ': built, ' <<< "$output" && echo true || echo false)" "code $code: $output"
+
+# 5m. A resumed run that failed at stage 2: the hint names this run first, then the
+# run it was resumed from, so nothing an earlier run left is forgotten.
+verdict resumed-failed-at-2 "$(needs_json success true "success:running failure:failed" "success:done" "success:done")" 777
+check "a resumed run that failed at stage 2: the hint names 4242,777" \
+  "$([ "$code" -eq 1 ] && grep -q 'with resume_run_id=4242,777' <<< "$(grep '^::error::macos-arm64: a stage failed' <<< "$output" || true)" && echo true || echo false)" "$output"
+
+# 5n. A resumed run that ran out of stages: the same list in its hint.
+verdict resumed-out "$(needs_json success true "$eight" "success:done" "success:done")" 777
+check "a resumed run out of stages: the hint names 4242,777" \
+  "$([ "$code" -eq 1 ] && grep -q 'resume_run_id=4242,777' <<< "$(grep '^::error::macos-arm64: the chain ran out' <<< "$output" || true)" && echo true || echo false)" "$output"
+
+# 5o. A list with a comma and a space and a stray separator: the ids are read as
+# given, with no empty id, and the hint keeps the given order.
+verdict list-separators "$(needs_json success true "$eight" "success:done" "success:done")" " 777, 888 ,"
+check "a resume list with spaces and commas: the hint names this run, then 777,888 in the given order" \
+  "$([ "$code" -eq 1 ] && grep -q 'resume_run_id=4242,777,888' <<< "$(grep '^::error::macos-arm64: the chain ran out' <<< "$output" || true)" && echo true || echo false)" "$output"
+verdict list-bad "$(needs_json success true "$eight" "success:done" "success:done")" "777,x"
+check "a resume list with an id that is not digits: exit 1, and no verdict line" \
+  "$([ "$code" -eq 1 ] && grep -q "not a run id (digits only): 'x'" <<< "$output" && ! grep -q 'ran out' <<< "$output" && echo true || echo false)" "code $code: $output"
 
 # 6. Nothing to do: the gate said no, and every stage was skipped.
 verdict nothing "$(needs_json success false "$nothing_running" "$nothing_running" "$nothing_running")"

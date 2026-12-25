@@ -2,9 +2,9 @@
 # left, go on building until the time is spent, and save the tree; or,
 # when the build is finished and verified, upload the archive. Called
 # by cef.yml once per stage and target. Stage 1 may carry on from what
-# another run (resume_run_id) left for its target: a finished archive
-# is taken as it is, else the newest saved tree is restored, else the
-# chain starts afresh.
+# other runs (resume_run_id, a list) left for its target: the first listed
+# run's finished archive is taken as it is, else the first listed run's
+# newest saved tree is restored, else the chain starts afresh.
 name: CEF stage
 
 on:
@@ -27,7 +27,7 @@ on:
         type: number
         default: 0
       resume_run_id:
-        description: A run whose archive or saved tree stage 1 carries on from; empty to start afresh
+        description: Run ids, separated by commas or spaces, whose archive or saved tree stage 1 carries on from, the first listed preferred; empty to start afresh. Every stage is given it, for the resume hint on failure
         required: false
         type: string
         default: ""
@@ -108,11 +108,12 @@ jobs:
           name: cef-tree-${{ inputs.target }}-${{ inputs.previous }}
           path: ${{ env.PARTS }}
 
-      # resume_run_id: carry on from what that run left for this target.
-      # resume.sh refuses a run of another workflow or repository, or of
-      # another recipe (build.py's recipe-id); then a finished archive is
-      # taken as it is (it passed verify there), else the newest saved tree,
-      # else the chain starts afresh.
+      # resume_run_id: carry on from what the listed runs left for this target.
+      # resume.sh refuses the whole list when one run is of another workflow
+      # or repository, or of another recipe (build.py's recipe-id); then the
+      # first listed run's finished archive is taken as it is (it passed
+      # verify there), else the first listed run's newest saved tree, else
+      # the chain starts afresh.
       - name: What another run left
         id: carried
         if: inputs.stage == 1 && inputs.resume_run_id != ''
@@ -188,6 +189,12 @@ jobs:
         env:
           STAGE: ${{ inputs.stage }}
           RUN_ID: ${{ github.run_id }}
+          RESUMED: ${{ inputs.resume_run_id }}
         run: |
-          echo "::error::the build failed; its tree is saved as cef-tree-$TARGET-$STAGE for seven days. Fix, then run cef.yml with resume_run_id=$RUN_ID"
+          # This run first, then the runs it was resumed from, so that nothing
+          # an earlier run left is forgotten.
+          ids=$RUN_ID
+          resumed=$(sed 's/[, ][, ]*/,/g; s/^,//; s/,$//' <<< "$RESUMED")
+          if [ -n "$resumed" ]; then ids="$RUN_ID,$resumed"; fi
+          echo "::error::the build failed; its tree is saved as cef-tree-$TARGET-$STAGE for seven days. Fix, then run cef.yml with resume_run_id=$ids"
           exit 1
