@@ -2204,10 +2204,11 @@ def layout_checks():
         warns == [] and fails == [] and counts["same"] == 1,
         f"got {counts}",
     )
+    chunks = layout_chunks(b"/// foo bar\n   /// baz  qux\n")
     check(
         "a comment keeps its words and its single spaces in layout_chunks",
-        layout_chunks(b"/// foo bar\n   /// baz  qux\n") == ["/// foo bar", "/// baz qux"],
-        f"got {layout_chunks(b'/// foo bar')!r}",
+        chunks == ["/// foo bar", "/// baz qux"],
+        f"got {chunks!r}",
     )
     fails, warns, counts, missing = early_check({"include/capi/x.h": b"1"}, {})
     check(

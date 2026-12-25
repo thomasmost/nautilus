@@ -2,12 +2,16 @@
 
 This directory builds the Chromium Embedded Framework that the stable
 channel's Nautilus is built against: CEF 156.0.31 with H.264 and AAC, for
-macOS arm64, macOS x64 and Windows x64, on free runners. `pin.toml` is the one input (the version, the
-commit, the Chromium tag, the blob id of CEF's `automate-git.py`, the GN
-arguments and any patches); `build.py` does the work in steps (`sync`,
-`headers`, `build`, `distrib`, `verify`); `.github/workflows/cef-stage.yml` runs one
-stage of it on a runner and `.github/workflows/cef.yml` chains the stages,
-started by hand. The design is `docs/design-plans/2026-12-23-stable-channel.md`.
+macOS arm64, macOS x64 and Windows x64, on free runners. `pin.toml` is the
+one input (the version, the commit, the Chromium tag, the blob id of CEF's
+`automate-git.py`, the GN arguments and any patches); `build.py` does the
+work in steps (`sync`, `headers`, `build`, `distrib`, `verify`);
+`.github/workflows/cef-stage.yml` runs one stage of it on a runner, and
+`.github/workflows/cef.yml` chains the stages. `cef.yml` starts in two
+ways: on a push to `main` that changes `ci/cef/pin.toml` or a file under
+`ci/cef/patches/`, and by hand (`workflow_dispatch`). What a run publishes
+is set out in "Starting a run and the release" below. The design is
+`docs/design-plans/2026-12-23-stable-channel.md`.
 
 ## Running a step by hand
 
@@ -24,14 +28,18 @@ no spaces and about 150 GB free. `T` is `macos-arm64`, `macos-x64` or
   python3 -I ci/cef/build.py verify  --target T --work DIR
   python3 -I ci/cef/build.py name    --target T          (the stock archive's name)
   python3 -I ci/cef/build.py tag                          (the CEF release's tag)
+  python3 -I ci/cef/build.py recipe-id [--pin PATH]       (the digest of what the pin builds)
+  python3 -I ci/cef/build.py patch-names [--pin PATH]     (the patches the pin lists, one a line)
+  python3 -I ci/cef/build.py pin-value KEY [--pin PATH]   (cef_version or chromium: the release notes' field)
   python3 -I ci/cef/build.py --self-test
 ```
 
 `stage` runs whatever comes next (sync, then headers, then build, then
 distrib and verify) and stops the build cleanly at EPOCH (seconds), so a CI job can
-save the tree and a later job go on. Exit status: 0 done; 1 a step or a
-check failed; 2 the run could not be made; 3 the time was spent with work
-left (`build` and `stage`).
+save the tree and a later job go on. When `$GITHUB_OUTPUT` is set, `stage`
+also appends `status=running` or `status=done` to it. Exit status: 0 done;
+1 a step or a check failed; 2 the run could not be made; 3 the time was
+spent with work left (`build` and `stage`).
 
 The self-test runs the pure functions on sample data, the build year,
 the `.sha1` comparison, a real two-member tar, the stop of a fake ninja
@@ -43,6 +51,12 @@ python3 -I ci/cef/build.py --self-test
 
 It prints one `PASS` or `FAIL` line per check and then `RESULT PASS` or
 `RESULT FAIL (n)`.
+
+`recipe-id`, `patch-names` and `pin-value` read `ci/cef/pin.toml`, or the
+file given by `--pin`, and print to standard output. `recipe-id` reads the
+patches the pin lists from the `patches` directory beside the pin, and
+prints the digest the resume checks compare. `pin-value` takes `cef_version`
+or `chromium` and fails, printing nothing, when that field is not a version.
 
 `verify` leaves in `DIR/publish/` what a release holds: the archive under
 its plain name (`cef-<target>.tar.bz2`), the target's `args.gn`
@@ -68,10 +82,11 @@ its plain name (`cef-<target>.tar.bz2`), the target's `args.gn`
   code lines are left out; a comment keeps its words, its runs of white
   space counting as one space. So a PASS does not cover an `#include` line
   added, removed or renamed, nor white space inside code: verify, byte for
-  byte, is what catches those. A file under `include/capi/` that differs or
-  is missing from the tree fails the step, with its difference printed; any
-  other file that differs is a warning, and a stock file the tree lacks is
-  logged as skipped (the build and distrib write those). The generator's
+  byte, is what catches those. A file under `include/capi/` that differs fails the
+  step, with its difference printed. One that is missing from the tree also
+  fails the step, and is named, with no difference; any other file that
+  differs is a warning, and a stock file the tree lacks is logged as skipped
+  (the build and distrib write those). The generator's
   path and its `--version` are logged before it runs. A tree restored from
   before this step existed has its build, distrib and verify marks removed,
   so they run again.
@@ -163,11 +178,13 @@ minutes). A stage ends in one of three outcomes:
 A stage whose tree could not be deleted from the artifacts of the stage
 before does not fail for it: the old artifact expires after its seven days.
 
-`cef.yml` ends with a `verdict` job, which runs however the chain ended. It
-is green only when a stage reported `done`. A chain whose last stage
-(`macos-arm64-8`) ends `running` is red, and its log has the command that
-goes on from that run's saved tree. A failed stage is red too, and its log
-names the resume command.
+`cef.yml` ends with a `verdict` job, which runs however the chain ended. For
+each target the run asked for, it is green when a stage reported `done`,
+which means the stage uploaded the archive; it is also green when the gate
+found nothing to do. A chain whose eighth stage (`macos-arm64-8`,
+`macos-x64-8` or `windows-x64-8`) ends `running` is red, and its log has the
+command that goes on from that run's saved tree. A failed stage is red too,
+and its log names the resume command.
 
 A stage whose runner was lost saves nothing; the tree of the stage before
 is still there, so resume from the same run.
@@ -181,8 +198,9 @@ gh workflow run cef.yml --ref <branch> -f only=macos-arm64
 ```
 
 Runs of different targets from one branch go side by side; two runs of the
-same choice queue. Only a run of all three publishes, so a single-target run
-makes no release.
+same choice queue. Only a run of all three targets, on `main`, publishes, so
+a single-target run makes no release; its archive stays among the run's
+artifacts.
 
 To resume a failed or cancelled run without rebuilding what it finished,
 start `cef.yml` with the failed run's id as `resume_run_id`. It takes a list
@@ -204,6 +222,35 @@ names the command to resume with: this run first, then the runs it was
 itself resumed from. Its files come from the branch the run was started on,
 so a fix pushed to the branch is what the resumed stage runs.
 
+## Starting a run and the release
+
+A run starts on a push to `main` that changes `ci/cef/pin.toml` or a file
+under `ci/cef/patches/`, or by hand. Its first job checks that the user who
+started it is a repository admin, and stops the run when they are not: a
+CEF build takes most of a day of runner time.
+
+The gate then reads the release the pin names. The release's tag and name
+are the same, `cef-<cef_version>-r<recipe>`; for this pin that is
+`cef-156.0.31-r1`, which `python3 -I ci/cef/build.py tag` prints. When that
+release already holds `cef-macos-arm64.tar.bz2`,
+`cef-macos-x64.tar.bz2`, `cef-windows-x64.tar.bz2` and `SHA256SUMS`, the
+gate skips every chain, and nothing else in the run builds or publishes.
+The `force` input of a manual run, false by default, builds it again
+regardless.
+
+When the gate lets the run go on, a run on `main` makes the tag, at the
+commit it runs, unless the tag already exists. A run from any other branch
+makes no tag. It is a rehearsal: it builds and verifies, and it publishes
+nothing.
+
+Only a run of all three targets on `main` publishes. When every chain has
+ended, and the run was not cancelled, the `publish` job uploads the three
+archives with their `args-<target>.gn` and `ffmpeg-revision-<target>.txt`
+files, `pin.toml` and `SHA256SUMS`. A release that does not exist yet is
+created as a pre-release, never marked latest. One that exists keeps its
+tag, has those files replaced and its notes rewritten. If a file is
+missing, the job fails and names it.
+
 ## What the first builds showed
 
 The first chain to finish was `macos-arm64`, on 24 and 25 December 2026
@@ -220,16 +267,16 @@ point seen was at the end of stage 1, after packing: 191 GiB used of 320,
 
 | Stage | Started | Restore | Build | Steps done | Pack and upload | Tree saved |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 24 Dec 19:09 | none; sync 13 min | 19:22 to 00:04 | 27,446 | 14 min | 11.4 GB, 11 parts |
+| 1 | 24 Dec 19:09 | none; sync 13 min | 19:22 to 00:04 | 27,446 | 13 min | 11.4 GB, 11 parts |
 | 2 | 25 Dec 00:35 | 17 min | 00:52 to 05:31 | 12,641 | 10 min | 11.8 GB, 12 parts |
 | 3 | 25 Dec 05:51 | 18 min | 06:08 to 10:47 | 18,737 | 26 min | 12.3 GB, 12 parts |
-| 4 | 25 Dec 11:48 | 6 min | 11:54 to 12:09 | the last 276 | 14 min | 13.1 GB, 13 parts |
+| 4 | 25 Dec 11:40 | 14 min | 11:54 to 12:09 | the last 276 | 14 min | 13.1 GB, 13 parts |
 
 Stage 4 went on to `distrib` (2 minutes) and `verify` (1 minute), which
 failed on four headers (below). The run that passed restored stage 4's
-tree, ran `headers`, rebuilt 719 steps in 41 minutes (seven of them
-waiting for ninja to start), packaged and verified, 66 minutes in all.
-So a chain with no failure is four stages, about 16 hours.
+tree, ran `headers`, rebuilt 719 steps in 38 minutes, the first 7 minutes
+and 18 seconds of it before ninja's first step, packaged and verified, 66
+minutes in all. So a chain with no failure is four stages, about 17 hours.
 
 **The link.** The framework's ThinLTO link fitted in the runner's memory
 at the first try (about 15 minutes; 7.5 minutes the second time, in the

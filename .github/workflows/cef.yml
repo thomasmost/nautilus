@@ -4,7 +4,7 @@
 # which stable builds are made against (ci.yml). It starts when the
 # pin or a patch changes on main, or by hand (a repository admin). A
 # run from a branch other than main is a rehearsal: it builds and
-# verifies and publishes nothing. README, "Building CEF".
+# verifies and publishes nothing. See ci/cef/README.md.
 name: CEF
 
 on:
