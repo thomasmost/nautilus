@@ -208,6 +208,20 @@ def generator_python(target):
     return TARGETS[target].get("generator", sys.executable)
 
 
+def generator_version(python):
+    """What python prints for --version, or why it printed nothing. Nothing is refused on it: the early check fails on the effect."""
+    try:
+        result = subprocess.run([python, "--version"], capture_output=True, text=True)
+    except OSError as error:
+        return f"could not run it: {error}"
+    return (result.stdout + result.stderr).strip() or f"exit {result.returncode}, no output"
+
+
+def log_generator(python):
+    """Log the generator's path and its version before a step runs it: the stock wrapping depends on the Python."""
+    log(f"the generator is {python}: {generator_version(python)}")
+
+
 def git_blob_id(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
@@ -367,6 +381,10 @@ CAPI_PREFIX = "include/capi/"
 EARLY_PREFIXES = ("include/", "libcef_dll/")
 # The most lines of a difference that a failure shows.
 DIFF_LINES = 30
+# verify shows the first this many differing files; a file over DIFF_BYTES
+# in either archive is shown by its sizes, not diffed.
+DIFF_FILES = 10
+DIFF_BYTES = 256 * 1024
 
 
 def api_comments(header_text):
@@ -428,13 +446,19 @@ def stamp_api_comments(untracked, comments):
 
 
 def layout_chunks(data):
-    """A C++ file as its chunks, each with its whitespace taken out: a comment line is a chunk, and code runs to its ; { or }.
+    """A C++ file as its chunks, with the layout the formatter changes taken out: a comment line is a chunk, and code runs to its ; { or }.
 
     make_distrib.py runs clang-format over every such file it packs, which
     reflows statements and sorts includes; the tree's files have not been
-    formatted. Blank lines and #include lines are dropped. A chunk is the
-    same whatever the layout, so the chunks that differ are the content that
-    differs.
+    formatted. Blank lines and #include lines are dropped, and the white space
+    of a code line is removed, so a chunk of code is the same whatever the
+    layout. clang-format does not touch the spacing inside a comment, so a
+    comment line keeps its words: its runs of white space become one space,
+    and `/// foo bar` and `/// foobar` are different chunks.
+
+    What a pass does not cover: an #include line that is added, removed or
+    renamed (it is dropped here), and the white space inside a line of code.
+    Verify compares the packed files byte for byte, and is what catches those.
     """
     text = data.decode("utf-8", errors="replace")
     chunks, pending = [], ""
@@ -446,7 +470,7 @@ def layout_chunks(data):
             if pending:
                 chunks.append(pending)
                 pending = ""
-            chunks.append(re.sub(r"\s+", "", stripped))
+            chunks.append(re.sub(r"\s+", " ", stripped))
             continue
         pending += re.sub(r"\s+", "", stripped)
         if pending.endswith((";", "{", "}")):
@@ -468,26 +492,41 @@ def layout_bytes(data):
 
 
 def early_check(stock, ours):
-    """Compare the stock distribution's files with ours, both path -> bytes; a stock path ours lacks is skipped.
+    """Compare the stock distribution's files with ours, both path -> bytes.
 
     Files are compared without their layout (layout_free): the early check
     must not fail on what make_distrib.py's clang-format does, only on what
     the generator wrote. Verify still compares the packed files byte for byte.
-    Returns (fails, warns, counts): the paths under CAPI_PREFIX that differ
-    (fails), the other differing paths (warns), and the counts.
+    Returns (fails, warns, counts, missing).
+
+    fails are the paths under CAPI_PREFIX that differ or that the tree lacks:
+    a capi header is written by the headers step, so one the tree lacks before
+    the build is a failure. warns are the other differing paths. missing are
+    the other stock paths the tree lacks, which are skipped, and why that is
+    expected: the build writes the generated files into its output directory
+    (out/.../gen/cef/include: cef_api_versions.h, cef_color_ids.h,
+    cef_command_ids.h, cef_config.h, cef_pack_resources.h, cef_pack_strings.h,
+    cef_version.h), and make_distrib.py writes two more at distribution time
+    (base/internal/README-TRANSFER.txt and libcef_dll/CMakeLists.txt). None of
+    the nine is in the tree before the build, and none is under CAPI_PREFIX.
     """
-    fails, warns, same, skipped = [], [], 0, 0
+    fails, warns, missing, same = [], [], [], 0
     for path in sorted(stock):
         if path not in ours:
-            skipped += 1
+            (fails if path.startswith(CAPI_PREFIX) else missing).append(path)
         elif ours[path] == stock[path] or layout_free(ours[path]) == layout_free(stock[path]):
             same += 1
         elif path.startswith(CAPI_PREFIX):
             fails.append(path)
         else:
             warns.append(path)
-    counts = {"compared": same + len(fails) + len(warns), "same": same, "warned": len(warns), "skipped": skipped}
-    return fails, warns, counts
+    counts = {
+        "compared": len(stock) - len(missing),
+        "same": same,
+        "warned": len(warns),
+        "skipped": len(missing),
+    }
+    return fails, warns, counts, missing
 
 
 def difference_lines(stock, ours, path):
@@ -505,6 +544,13 @@ def difference_lines(stock, ours, path):
     if len(diff) > DIFF_LINES:
         return diff[:DIFF_LINES] + [f"... {len(diff) - DIFF_LINES} more diff lines"]
     return diff
+
+
+def difference_report(stock, ours, path, cap=DIFF_BYTES):
+    """The lines verify prints for one differing file: difference_lines, or the sizes when either copy is over cap bytes."""
+    if max(len(stock), len(ours)) > cap:
+        return [f"{path}: the stock distribution's {len(stock)} bytes, ours {len(ours)} bytes (too large to diff)"]
+    return difference_lines(stock, ours, path)
 
 
 def differing_paths(ours, theirs):
@@ -690,6 +736,7 @@ def step_sync(pin, target, work):
         log(f"applied {patch}")
     ensure_windows_sdk(work)
     # --no-build skipped CEF's own configure step: its patches, args.gn, gn gen.
+    log_generator(generator_python(target))
     run([generator_python(target), "tools/gclient_hook.py"], cwd=src(work) / "cef", env=env)
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -837,6 +884,17 @@ def archive_member(archive, path):
     return None
 
 
+def archive_members(archive, paths):
+    """path -> bytes of the archive's regular files among paths, read in one pass over the archive."""
+    wanted, found = set(paths), {}
+    with tarfile.open(archive, "r:bz2") as tar:
+        for member in tar:
+            path = strip_top(member.name)
+            if member.isfile() and path in wanted and path not in found:
+                found[path] = tar.extractfile(member).read()
+    return found
+
+
 def file_sha1(path):
     digest = hashlib.sha1()
     with open(path, "rb") as handle:
@@ -942,6 +1000,7 @@ def step_headers(pin, target, work):
     """
     refuse_other_year(pin)
     stock = fetch_stock(stock_archive_name(pin, target), work)
+    log_generator(generator_python(target))
     run(
         [generator_python(target), "tools/version_manager.py", "-u", "--fast-check"],
         cwd=src(work) / "cef",
@@ -954,15 +1013,20 @@ def step_headers(pin, target, work):
         candidate = src(work) / "cef" / path
         if candidate.is_file():
             ours[path] = candidate.read_bytes()
-    fails, warns, counts = early_check(stock_files, ours)
+    fails, warns, counts, missing = early_check(stock_files, ours)
+    for path in missing:
+        log(f"skipped before the build, the tree lacks it: {path}")
     for path in warns:
         log(f"WARNING differs from the stock distribution before the build: {path}")
     for path in fails:
+        if path not in ours:
+            log(f"FAIL missing from the tree before the build: {path}")
+            continue
         log(f"FAIL differs from the stock distribution before the build: {path}")
         for line in difference_lines(layout_bytes(stock_files[path]), layout_bytes(ours[path]), path):
             print(line, flush=True)
     if fails:
-        raise Failed(f"{len(fails)} generated header(s) differ from the stock distribution before the build")
+        raise Failed(f"{len(fails)} generated header(s) differ from or lack their stock files before the build")
     log(
         "PASS the files before the build: compared {compared}, same {same}, "
         "warned {warned}, skipped {skipped}".format(**counts)
@@ -995,10 +1059,18 @@ def step_verify(pin, target, work):
     for problem in problems:
         log(f"FAIL {problem}")
     if problems:
-        # The first differing files, so a mismatch shows what differs, not only its name.
-        for path in differing_paths(ours, theirs)[:10]:
-            for line in difference_lines(archive_member(stock, path), archive_member(archive, path), path):
-                print(line, flush=True)
+        # The first differing files, so a mismatch shows what differs, not only
+        # its name. Showing it is not the verdict: a failure here is logged, and
+        # the failure below stands.
+        paths = differing_paths(ours, theirs)[:DIFF_FILES]
+        try:
+            stock_bytes = archive_members(stock, paths)
+            our_bytes = archive_members(archive, paths)
+            for path in paths:
+                for line in difference_report(stock_bytes[path], our_bytes[path], path):
+                    print(line, flush=True)
+        except Exception as error:
+            log(f"could not show the difference: {error}")
         raise Failed(f"{len(problems)} check(s) failed; nothing is published")
     log(f"PASS {name}: the stock name, {len(ours)} files as the stock distribution has them, both decoders compiled")
 
@@ -1449,12 +1521,13 @@ def env_checks():
 
 
 def sync_run(pin, patch_dir):
-    """step_sync with its commands, fetches and copies replaced: (calls as (command, env), error or None).
+    """step_sync with its commands, fetches and copies replaced: (calls as (command, env), error or None, what it logged).
 
     The real step runs; what it could start, fetch, copy or remove is
     replaced for the length of the check (a call not faked raises WentOn),
     and the codec checks, which need a generated tree, pass. The patches
-    are read from patch_dir.
+    are read from patch_dir. The generator's --version is not run: it is
+    given a fixed answer.
     """
     script = b"# a stand-in for automate-git.py\n"
     pin = dict(pin, stock_year=datetime.datetime.now().year, automate_git_blob=git_blob_id(script))
@@ -1493,8 +1566,9 @@ def sync_run(pin, patch_dir):
     kept = [(module, attribute, getattr(module, attribute)) for module, attribute in held]
     saved_codec = globals()["codec_checks"]
     saved_patches = globals()["PATCH_DIR"]
+    saved_version = globals()["generator_version"]
     saved_update = os.environ.get("DEPOT_TOOLS_UPDATE")
-    error = None
+    error, logged = None, io.StringIO()
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp) / "work"
         try:
@@ -1502,8 +1576,9 @@ def sync_run(pin, patch_dir):
                 setattr(module, attribute, stand_in)
             globals()["codec_checks"] = lambda target, where: []
             globals()["PATCH_DIR"] = patch_dir
+            globals()["generator_version"] = lambda python: "Python 3.9.6 (fake)"
             os.environ["DEPOT_TOOLS_UPDATE"] = "0"
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(logged):
                 step_sync(pin, "macos-arm64", work)
         except Exception as other:
             error = repr(other)
@@ -1512,11 +1587,12 @@ def sync_run(pin, patch_dir):
                 setattr(module, attribute, original)
             globals()["codec_checks"] = saved_codec
             globals()["PATCH_DIR"] = saved_patches
+            globals()["generator_version"] = saved_version
             if saved_update is None:
                 os.environ.pop("DEPOT_TOOLS_UPDATE", None)
             else:
                 os.environ["DEPOT_TOOLS_UPDATE"] = saved_update
-    return calls, error
+    return calls, error, logged.getvalue()
 
 
 def sync_checks():
@@ -1538,8 +1614,13 @@ def sync_checks():
             ("a listed patch", sample_pin(patches=["lto.patch"]), listed, [listed / "lto.patch"]),
         )
         for label, text, patch_dir, patches in cases:
-            calls, error = sync_run(parse_pin(text), patch_dir)
+            calls, error, logged = sync_run(parse_pin(text), patch_dir)
             check(f"{label}: step_sync runs to its end with the fakes", error is None, error or "")
+            check(
+                f"{label}: step_sync logs the generator's path and version before it runs the generator",
+                "the generator is /usr/bin/python3: Python 3.9.6 (fake)" in logged,
+                f"logged {logged!r}",
+            )
             automate = [i for i, (command, _) in enumerate(calls) if any(str(part).endswith("automate-git.py") for part in command)]
             check(f"{label}: step_sync runs automate-git", bool(automate), f"calls: {[command[:2] for command, _ in calls]}")
             if not automate:
@@ -1740,11 +1821,12 @@ def headers_run(stock_members, tree_files, untracked, indent=2):
             (cef / path).parent.mkdir(parents=True, exist_ok=True)
             (cef / path).write_bytes(data)
         (cef / "cef_api_untracked.json").write_text(json.dumps(untracked, indent=indent, sort_keys=True), encoding="utf-8")
-        saved = {name: globals()[name] for name in ("run", "fetch_stock")}
+        saved = {name: globals()[name] for name in ("run", "fetch_stock", "generator_version")}
         error = None
         output = io.StringIO()
         globals()["run"] = fake_run
         globals()["fetch_stock"] = lambda name, where: stock
+        globals()["generator_version"] = lambda python: "Python 3.9.6 (fake)"
         try:
             with contextlib.redirect_stdout(output):
                 step_headers(pin, "macos-arm64", work)
@@ -1809,17 +1891,17 @@ def header_checks():
     )
 
     same_files = {"include/a.h": b"1", "include/capi/b.h": b"2"}
-    fails, warns, counts = early_check(same_files, dict(same_files))
+    fails, warns, counts, missing = early_check(same_files, dict(same_files))
     check("the early comparison passes files that are the same", fails == [] and warns == [] and counts["same"] == 2, f"got {counts}")
-    fails, warns, counts = early_check({"include/capi/x.h": b"1"}, {"include/capi/x.h": b"2"})
+    fails, warns, counts, missing = early_check({"include/capi/x.h": b"1"}, {"include/capi/x.h": b"2"})
     check("a differing include/capi file is a failure", fails == ["include/capi/x.h"] and warns == [], f"got {fails}, {warns}")
-    fails, warns, counts = early_check({"include/cef_base.h": b"1"}, {"include/cef_base.h": b"2"})
+    fails, warns, counts, missing = early_check({"include/cef_base.h": b"1"}, {"include/cef_base.h": b"2"})
     check("a differing other file is a warning", warns == ["include/cef_base.h"] and fails == [], f"got {fails}, {warns}")
-    fails, warns, counts = early_check({"libcef_dll/x.cc": b"1"}, {})
+    fails, warns, counts, missing = early_check({"libcef_dll/x.cc": b"1"}, {})
     check("a stock file the tree lacks is skipped", fails == [] and warns == [] and counts["skipped"] == 1, f"got {counts}")
     unformatted = b'#include "b.h"\n#include "a.h"\nint f(int a,\n    int b);\n\n'
     formatted = b'#include "a.h"\n\n#include "b.h"\nint f(int a, int b);\n'
-    fails, warns, counts = early_check({"include/capi/x.h": formatted}, {"include/capi/x.h": unformatted})
+    fails, warns, counts, missing = early_check({"include/capi/x.h": formatted}, {"include/capi/x.h": unformatted})
     check(
         "a file that differs only in clang-format's layout (lines, blank lines, include order) is the same",
         fails == [] and warns == [] and counts["same"] == 1,
@@ -1827,7 +1909,7 @@ def header_checks():
     )
     wrapped = b"/// Returns the cookie manager of get_global_context()->GetDefaultCookieManager().\n"
     rewrapped = b"/// Returns the cookie manager of get_global_context()-\n/// >GetDefaultCookieManager().\n"
-    fails, warns, counts = early_check({"include/capi/x.h": wrapped}, {"include/capi/x.h": rewrapped})
+    fails, warns, counts, missing = early_check({"include/capi/x.h": wrapped}, {"include/capi/x.h": rewrapped})
     check(
         "the translator's other wrapping of a doc comment is a failure, though the words are the same",
         fails == ["include/capi/x.h"],
@@ -1975,32 +2057,23 @@ def fetch_checks():
                 setattr(urllib.request, attribute, original)
 
 
-def verify_checks():
-    """step_verify prints the first differing files' lines before it refuses: the packed archive against the stock one."""
+def verify_run(stock_files, packed_files):
+    """step_verify on a stock archive and a packed one, each given as path -> bytes below the top directory: (the Failed message or None, what it printed).
+
+    The codec checks and the fetch are replaced for the length of the call.
+    """
     year = str(datetime.datetime.now().year).encode()
     pin = dict(parse_pin(sample_pin()), stock_year=int(year))
     saved = {name: globals()[name] for name in ("codec_checks", "fetch_stock")}
+    name = stock_archive_name(pin, "macos-arm64")
+    top = name.removesuffix(".tar.bz2")
     with tempfile.TemporaryDirectory() as tmp:
         folder = pathlib.Path(tmp)
         work = folder / "work"
-        name = stock_archive_name(pin, "macos-arm64")
-        top = name.removesuffix(".tar.bz2")
-        stock = archive_of(
-            folder / "stock.tar.bz2",
-            [
-                (f"{top}/include/cef_version.h", header_file(year)),
-                (f"{top}/include/cef_base.h", b"stock line\nshared\n"),
-            ],
-        )
+        stock = archive_of(folder / "stock.tar.bz2", [(f"{top}/{path}", data) for path, data in stock_files.items()])
         packed = work / "chromium" / "src" / "cef" / "binary_distrib"
         packed.mkdir(parents=True)
-        archive_of(
-            packed / name,
-            [
-                (f"{top}/include/cef_version.h", header_file(year)),
-                (f"{top}/include/cef_base.h", b"ours line\nshared\n"),
-            ],
-        )
+        archive_of(packed / name, [(f"{top}/{path}", data) for path, data in packed_files.items()])
         output = io.StringIO()
         error = None
         try:
@@ -2012,18 +2085,228 @@ def verify_checks():
             error = str(failed)
         finally:
             globals().update(saved)
-        text = output.getvalue()
+    return error, output.getvalue()
+
+
+def verify_checks():
+    """step_verify prints the first differing files' lines before it refuses, in one pass per archive, and what it prints never changes the verdict."""
+    year = str(datetime.datetime.now().year).encode()
+    header = header_file(year)
+    error, text = verify_run(
+        {"include/cef_version.h": header, "include/cef_base.h": b"stock line\nshared\n"},
+        {"include/cef_version.h": header, "include/cef_base.h": b"ours line\nshared\n"},
+    )
+    check(
+        "a verify that fails names the file and prints its differing lines, the stock's and ours",
+        error is not None and "nothing is published" in error
+        and "FAIL differs from the stock distribution: include/cef_base.h" in text
+        and "-stock line" in text and "+ours line" in text,
+        f"raised {error!r}, output {text!r}",
+    )
+    twelve_stock = {"include/cef_version.h": header}
+    twelve_ours = {"include/cef_version.h": header}
+    for index in range(12):
+        twelve_stock[f"include/cef_base_{index:02}.h"] = f"stock {index}\n".encode()
+        twelve_ours[f"include/cef_base_{index:02}.h"] = f"ours {index}\n".encode()
+    opened_archives = []
+    real_open = tarfile.open
+
+    def recording(*args, **kwargs):
+        mode = args[1] if len(args) > 1 else kwargs.get("mode", "r")
+        if mode.startswith("r"):
+            opened_archives.append(str(args[0]))
+        return real_open(*args, **kwargs)
+
+    tarfile.open = recording
+    try:
+        error, text = verify_run(twelve_stock, twelve_ours)
+    finally:
+        tarfile.open = real_open
+    check(
+        "a verify with twelve differing files shows the first ten, and not the eleventh or twelfth",
+        error is not None and "stock include/cef_base_09.h" in text
+        and "stock include/cef_base_10.h" not in text and "stock include/cef_base_11.h" not in text,
+        f"raised {error!r}, output {text!r}",
+    )
+    packed_name = stock_archive_name(parse_pin(sample_pin()), "macos-arm64")
+    packed_opens = sum(1 for path in opened_archives if path.endswith(packed_name))
+    check(
+        "verify opens the packed archive twice for twelve differing files (its checks, then one pass for the difference), not once a file",
+        packed_opens == 2,
+        f"opened the packed archive {packed_opens} times",
+    )
+    original = globals()["difference_report"]
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    globals()["difference_report"] = broken
+    try:
+        error, text = verify_run(
+            {"include/cef_version.h": header, "include/cef_base.h": b"stock\n"},
+            {"include/cef_version.h": header, "include/cef_base.h": b"ours\n"},
+        )
+    finally:
+        globals()["difference_report"] = original
+    check(
+        "a verify whose difference cannot be shown logs why, and still fails with its summary",
+        error is not None and "nothing is published" in error
+        and "could not show the difference: boom" in text,
+        f"raised {error!r}, output {text!r}",
+    )
+    opened = []
+    real_open = tarfile.open
+
+    def counting(*args, **kwargs):
+        opened.append(args[0])
+        return real_open(*args, **kwargs)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = archive_of(
+            pathlib.Path(tmp) / "a.tar.bz2",
+            [(f"top/include/f{index}.h", f"{index}".encode()) for index in range(12)],
+        )
+        tarfile.open = counting
+        try:
+            got = archive_members(archive, [f"include/f{index}.h" for index in range(10)])
+        finally:
+            tarfile.open = real_open
+    check(
+        "the first ten differing files are read from an archive in one pass",
+        len(opened) == 1 and sorted(got) == [f"include/f{index}.h" for index in range(10)],
+        f"opened {len(opened)} times, got {sorted(got)}",
+    )
+    capped = difference_report(b"x" * 10, b"y" * 10, "include/x.h", cap=5)
+    check(
+        "a file over the cap is shown by its sizes, not diffed",
+        len(capped) == 1 and "too large to diff" in capped[0] and "10 bytes" in capped[0],
+        f"got {capped!r}",
+    )
+    diffed = difference_report(b"x\n", b"y\n", "include/x.h", cap=100)
+    check(
+        "a file under the cap is diffed",
+        "-x" in diffed and "+y" in diffed,
+        f"got {diffed!r}",
+    )
+
+
+def layout_checks():
+    """What the early comparison sees of a comment, a skipped file and a missing capi header, and what the headers step prints of them."""
+    fails, warns, counts, missing = early_check({"include/x.h": b"/// foo bar\n"}, {"include/x.h": b"/// foobar\n"})
+    check(
+        "a comment whose words run together is a difference, though its code would be the same",
+        warns == ["include/x.h"] and fails == [] and missing == [],
+        f"got {warns}, {fails}, {missing}",
+    )
+    fails, warns, counts, missing = early_check({"include/x.h": b"/// foo  bar\n"}, {"include/x.h": b"/// foo bar\n"})
+    check(
+        "a comment's runs of white space are one space, so two runs of white space are the same",
+        warns == [] and fails == [] and counts["same"] == 1,
+        f"got {counts}",
+    )
+    check(
+        "a comment keeps its words and its single spaces in layout_chunks",
+        layout_chunks(b"/// foo bar\n   /// baz  qux\n") == ["/// foo bar", "/// baz qux"],
+        f"got {layout_chunks(b'/// foo bar')!r}",
+    )
+    fails, warns, counts, missing = early_check({"include/capi/x.h": b"1"}, {})
+    check(
+        "a stock capi header the tree lacks is a failure, not a skip",
+        fails == ["include/capi/x.h"] and missing == [] and counts["skipped"] == 0,
+        f"got fails {fails}, missing {missing}, counts {counts}",
+    )
+    fails, warns, counts, missing = early_check({"libcef_dll/x.cc": b"1"}, {})
+    check(
+        "a stock file outside include/capi the tree lacks is listed as skipped, and is no failure",
+        missing == ["libcef_dll/x.cc"] and fails == [] and warns == [] and counts["skipped"] == 1,
+        f"got fails {fails}, warns {warns}, missing {missing}",
+    )
+    stock = stock_members(capi=b"stock capi")
+    calls, output, error, after, text = headers_run(stock, {"include/cef_base.h": b"same"}, UNTRACKED)
+    check(
+        "the headers step fails on a stock capi header the tree lacks, and names it as missing",
+        isinstance(error, Failed) and "FAIL missing from the tree before the build: include/capi/cef_cookie_capi.h" in output,
+        f"raised {error!r}, log {output!r}",
+    )
+    calls, output, error, after, text = headers_run(
+        stock_members(extra=[("cef_x/libcef_dll/x.cc", b"stock x")]),
+        {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": b"stock capi", "include/cef_api_versions.h": API_TEXT},
+        UNTRACKED,
+    )
+    check(
+        "the headers step logs each skipped path, and passes",
+        error is None and "skipped before the build, the tree lacks it: libcef_dll/x.cc" in output,
+        f"raised {error!r}, log {output!r}",
+    )
+    calls, output, error, after, text = headers_run(
+        stock_members(), {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": b"stock capi"}, UNTRACKED
+    )
+    check(
+        "the headers step logs the generator's path and version before it runs the generator",
+        "the generator is /usr/bin/python3: Python 3.9.6 (fake)" in output,
+        f"log {output!r}",
+    )
+
+
+def generator_checks():
+    """generator_version asks the Python for --version, and says why when it cannot; log_generator logs it."""
+    text = generator_version(sys.executable)
+    check("the running Python says its version", text.startswith("Python 3"), f"got {text!r}")
+    missing = generator_version(str(HERE / "no-such-python-for-the-self-test"))
+    check(
+        "a generator that cannot run is said so, not raised",
+        missing.startswith("could not run it: "),
+        f"got {missing!r}",
+    )
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        log_generator(sys.executable)
+    check(
+        "log_generator logs the generator's path and its version",
+        buffer.getvalue() == f"[cef] the generator is {sys.executable}: {text}\n",
+        f"logged {buffer.getvalue()!r}",
+    )
+
+
+def dispatch_checks():
+    """main runs each step's function for the step's name, and marks the step done (the step's dispatch, with the function replaced by a recorder)."""
+    functions = {
+        "sync": "step_sync",
+        "headers": "step_headers",
+        "build": "step_build",
+        "distrib": "step_distrib",
+        "verify": "step_verify",
+    }
+    for step, function in functions.items():
+        saved = globals()[function]
+        calls = []
+
+        def recorder(*args):
+            calls.append(args)
+            return True
+
+        work = pathlib.Path(tempfile.mkdtemp(prefix="cef-main-"))
+        result, marked = None, []
+        try:
+            globals()[function] = recorder
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = main([step, "--target", "macos-arm64", "--work", str(work)])
+            marked = sorted(done_steps(work))
+        finally:
+            globals()[function] = saved
+            shutil.rmtree(work, ignore_errors=True)
         check(
-            "a verify that fails names the file and prints its differing lines, the stock's and ours",
-            error is not None and "nothing is published" in error
-            and "FAIL differs from the stock distribution: include/cef_base.h" in text
-            and "-stock line" in text and "+ours line" in text,
-            f"raised {error!r}, output {text!r}",
+            f"main runs {step} through {function}, returns 0, and marks {step} done",
+            len(calls) == 1 and result == 0 and marked == [step],
+            f"{function} called {len(calls)} time(s), result {result!r}, marked {marked}",
         )
 
 
 def more_checks():
     year_checks()
+    layout_checks()
+    generator_checks()
+    dispatch_checks()
     env_checks()
     sync_checks()
     recipe_checks()

@@ -63,12 +63,18 @@ its plain name (`cef-<target>.tar.bz2`), the target's `args.gn`
   builders used (on macOS `/usr/bin/python3`; elsewhere the one running
   `build.py`), copies the stock header's two "last updated" dates into
   `src/cef/cef_api_untracked.json`, and compares the tree's headers with
-  the stock archive's, leaving out blank lines, `#include` lines and
-  white space (`distrib` formats the files later, so bytes cannot be
-  compared yet). A file under `include/capi/` that differs fails the
-  step, with its difference printed; any other is a warning. A tree
-  restored from before this step existed has its build, distrib and
-  verify marks removed, so they run again.
+  the stock archive's (`distrib` formats the files later, so bytes cannot
+  be compared yet). Blank lines, `#include` lines and the white space of
+  code lines are left out; a comment keeps its words, its runs of white
+  space counting as one space. So a PASS does not cover an `#include` line
+  added, removed or renamed, nor white space inside code: verify, byte for
+  byte, is what catches those. A file under `include/capi/` that differs or
+  is missing from the tree fails the step, with its difference printed; any
+  other file that differs is a warning, and a stock file the tree lacks is
+  logged as skipped (the build and distrib write those). The generator's
+  path and its `--version` are logged before it runs. A tree restored from
+  before this step existed has its build, distrib and verify marks removed,
+  so they run again.
 - **verify** repeats the codec checks, fetches the stock archive if it is not
   there, and checks its SHA-1 against the CDN's `.sha1` file (the same URL
   with `.sha1` added); a copy that does not match is removed and verify
@@ -77,6 +83,9 @@ its plain name (`cef-<target>.tar.bz2`), the target's `args.gn`
   `pin.toml` says. Then every file under `include/`, `libcef_dll/`, `cmake/`
   and the top `CMakeLists.txt` is compared by hash with the stock archive's,
   byte for byte. Nothing is excepted: a file that differs in one byte fails.
+  A failure prints the first ten differing files (a diff, or the sizes of a
+  file over 256 KiB); if that cannot be printed the reason is logged, and the
+  failure stands.
 - The build's budget: when the time is spent, ninja's whole process group gets
   SIGTERM, has 30 seconds to stop, and is then killed with SIGKILL.
 
