@@ -159,7 +159,8 @@ If the count is not 0, or the build downloaded CEF anyway, the reason is in
 ## The stage contract
 
 `cef.yml` declares eight stages for each target (`macos-arm64-1` to
-`macos-arm64-8`, and the same for `macos-x64` and `windows-x64`); each runs only if the one before reported `running`.
+`macos-arm64-8`, and the same for `macos-x64` and `windows-x64`); each
+runs only if the one before reported `running`.
 Each stage runs `build.py stage` inside a budget of 300 minutes from the
 job's start (`BUDGET_MINUTES` in `cef-stage.yml`; the job's limit is 355
 minutes). A stage ends in one of three outcomes:
@@ -171,25 +172,37 @@ minutes). A stage ends in one of three outcomes:
 - **done**: `build.py stage` finished and `verify` passed, and the stage
   reports `done`. The stage then uploads the archive directory as
   `cef-archive-<target>` (kept 14 days) and drops the tree of the stage
-  before; the chain ends there.
-- **failed**: `build.py` exited with anything but 0 or 3. The stage saves its
-  tree as `cef-tree-<target>-<stage>` (kept 7 days), reports `failed`, and
-  fails. Later stages do not run.
+  before; the chain ends there. A failed upload fails the stage's job, and
+  the verdict counts it as failed.
+- **failed**: `build.py` exited with anything but 0 or 3. The stage saves
+  its tree as `cef-tree-<target>-<stage>` (kept 7 days), reports `failed`, and
+  fails. It does not drop the tree of the stage before, and later stages do
+  not run.
+
+A job that fails after its status was written is red for the verdict,
+whatever the status says: the archive upload and the tree save run after
+the status, and a failure in either fails the job. The stage after it does
+not run.
 
 A stage whose tree could not be deleted from the artifacts of the stage
 before does not fail for it: the old artifact expires after its seven days.
 
 `cef.yml` ends with a `verdict` job, which runs however the chain ended. For
-each target the run asked for, it is green when a stage reported `done`,
-which means `build.py stage` finished and `verify` passed (the stage then
-uploads the archive); it is also green when the gate found nothing to do.
-A chain whose eighth stage (`macos-arm64-8`, `macos-x64-8` or
-`windows-x64-8`) ends `running` is red, and its log has the command that
-goes on from that run's saved tree. A failed stage is red too, and its log
-names the resume command.
+each target the run asked for, it is green when a stage reported `done` and
+that stage's job succeeded, its archive uploaded. A `done` means
+`build.py stage` finished and `verify` passed; the stage then uploads the
+archive. A target the run did not ask for (`only`) is not judged, and the
+run is green when every target it asked for is. The verdict is also green
+for a target when the gate found nothing to do. A gate that did not pass is
+red, since no stage ran. A chain whose eighth stage (`macos-arm64-8`,
+`macos-x64-8` or `windows-x64-8`) ends `running` is red, and its log has the
+command that goes on from that run's saved tree. A failed or cancelled stage
+is red too; the verdict's log names the resume command, and a failed stage's
+own log names it as well.
 
-A stage whose runner was lost saves nothing; the tree of the stage before
-is still there, so resume from the same run.
+A stage whose runner was lost, or that was cancelled, saves nothing new:
+the steps after the loss or the cancel do not run, and the newest saved tree
+of the chain is still there, so resume from the same run.
 
 To run one target's chain alone (its retry, without the other two), start
 `cef.yml` with `only` set to that target (`macos-arm64`, `macos-x64` or
