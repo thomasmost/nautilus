@@ -168,9 +168,10 @@ minutes). A stage ends in one of three outcomes:
   tree as the artifact `cef-tree-<target>-<stage>` (kept 7 days), drops the
   tree of the stage before (already restored), and the next stage restores
   that tree and goes on.
-- **done**: `build.py stage` finished, `verify` passed. The stage uploads the
-  archive directory as `cef-archive-<target>` (kept 14 days), drops the
-  tree of the stage before, and reports `done`; the chain ends there.
+- **done**: `build.py stage` finished and `verify` passed, and the stage
+  reports `done`. The stage then uploads the archive directory as
+  `cef-archive-<target>` (kept 14 days) and drops the tree of the stage
+  before; the chain ends there.
 - **failed**: `build.py` exited with anything but 0 or 3. The stage saves its
   tree as `cef-tree-<target>-<stage>` (kept 7 days), reports `failed`, and
   fails. Later stages do not run.
@@ -180,11 +181,12 @@ before does not fail for it: the old artifact expires after its seven days.
 
 `cef.yml` ends with a `verdict` job, which runs however the chain ended. For
 each target the run asked for, it is green when a stage reported `done`,
-which means the stage uploaded the archive; it is also green when the gate
-found nothing to do. A chain whose eighth stage (`macos-arm64-8`,
-`macos-x64-8` or `windows-x64-8`) ends `running` is red, and its log has the
-command that goes on from that run's saved tree. A failed stage is red too,
-and its log names the resume command.
+which means `build.py stage` finished and `verify` passed (the stage then
+uploads the archive); it is also green when the gate found nothing to do.
+A chain whose eighth stage (`macos-arm64-8`, `macos-x64-8` or
+`windows-x64-8`) ends `running` is red, and its log has the command that
+goes on from that run's saved tree. A failed stage is red too, and its log
+names the resume command.
 
 A stage whose runner was lost saves nothing; the tree of the stage before
 is still there, so resume from the same run.
@@ -229,12 +231,13 @@ under `ci/cef/patches/`, or by hand. Its first job checks that the user who
 started it is a repository admin, and stops the run when they are not: a
 CEF build takes most of a day of runner time.
 
-The gate then reads the release the pin names. The release's tag and name
-are the same, `cef-<cef_version>-r<recipe>`; for this pin that is
-`cef-156.0.31-r1`, which `python3 -I ci/cef/build.py tag` prints. When that
-release already holds `cef-macos-arm64.tar.bz2`,
-`cef-macos-x64.tar.bz2`, `cef-windows-x64.tar.bz2` and `SHA256SUMS`, the
-gate skips every chain, and nothing else in the run builds or publishes.
+The gate then reads the release the pin names. The release's tag is
+`cef-<cef_version>-r<recipe>`; for this pin that is `cef-156.0.31-r1`,
+which `python3 -I ci/cef/build.py tag` prints. The publish job creates the
+release titled "CEF <tag> (H.264 and AAC)". When that release already
+holds `cef-macos-arm64.tar.bz2`, `cef-macos-x64.tar.bz2`,
+`cef-windows-x64.tar.bz2` and `SHA256SUMS`, the gate skips every chain,
+and nothing else in the run builds or publishes.
 The `force` input of a manual run, false by default, builds it again
 regardless.
 
@@ -267,10 +270,10 @@ point seen was at the end of stage 1, after packing: 191 GiB used of 320,
 
 | Stage | Started | Restore | Build | Steps done | Pack and upload | Tree saved |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 24 Dec 19:09 | none; sync 13 min | 19:22 to 00:04 | 27,446 | 13 min | 11.4 GB, 11 parts |
-| 2 | 25 Dec 00:35 | 17 min | 00:52 to 05:31 | 12,641 | 10 min | 11.8 GB, 12 parts |
-| 3 | 25 Dec 05:51 | 18 min | 06:08 to 10:47 | 18,737 | 26 min | 12.3 GB, 12 parts |
-| 4 | 25 Dec 11:40 | 14 min | 11:54 to 12:09 | the last 276 | 14 min | 13.1 GB, 13 parts |
+| 1 | 24 Dec 19:09 | none; sync 13 min | 19:22 to 00:04 | 27,446 | 16 min | 11.4 GB, 11 parts |
+| 2 | 25 Dec 00:35 | 17 min | 00:52 to 05:31 | 12,641 | 11 min | 11.8 GB, 12 parts |
+| 3 | 25 Dec 05:51 | 18 min | 06:08 to 10:47 | 18,737 | 28 min | 12.3 GB, 12 parts |
+| 4 | 25 Dec 11:40 | 14 min | 11:54 to 12:09 | the last 276 | 18 min | 13.1 GB, 13 parts |
 
 Stage 4 went on to `distrib` (2 minutes) and `verify` (1 minute), which
 failed on four headers (below). The run that passed restored stage 4's
