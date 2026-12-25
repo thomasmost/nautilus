@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A stable run: weekly, or started by hand by a repository admin
+  # (the gate job). From a branch other than main a manual run is a
+  # rehearsal: everything but the release.
+  schedule:
+    - cron: "23 7 * * 2"
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
@@ -18,8 +24,87 @@ env:
   CEF_PATH: ${{ github.workspace }}/.cef
 
 jobs:
+  # What this run is. A push or a pull request is a developer run; a
+  # scheduled or a manual one is a stable run, built against the CEF
+  # this repository publishes (cef.yml). ci/stable_gate.py decides.
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Reads only: the decision, the releases and the collaborator's
+    # permission. The release job keeps its own write scope.
+    permissions:
+      contents: read
+    outputs:
+      channel: ${{ steps.decide.outputs.channel }}
+      go: ${{ steps.decide.outputs.go }}
+      cef_tag: ${{ steps.cef.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # The scripts that guard the stable path, with the same trials
+      # cef.yml's gate runs. The Mach-O rows of same-binary-test.sh are
+      # skipped off macOS, as they should be here.
+      - name: The stable path's trials
+        run: |
+          python3 -I ci/stable_gate.py --self-test
+          python3 -I ci/cef/build.py --self-test
+          bash ci/cef/fetch-test.sh
+          bash ci/cef/same-binary-test.sh
+      - name: Decide
+        id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.triggering_actor }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          permission=""
+          latest=""
+          latest_commit=""
+          case "$EVENT" in
+            workflow_dispatch)
+              permission=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission)
+              ;;
+            schedule)
+              # The newest stable release: the developer builds are not
+              # what a stable run is judged against.
+              latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName \
+                --jq '[.[].tagName | select(startswith("stable-"))][0] // ""')
+              if [ -n "$latest" ]; then
+                latest_commit=$(gh api "repos/$REPO/commits/$latest" --jq .sha)
+              fi
+              ;;
+          esac
+          python3 -I ci/stable_gate.py --event "$EVENT" --permission "$permission" \
+            --latest-tag "$latest" --latest-commit "$latest_commit" --head "$SHA" >> "$GITHUB_OUTPUT"
+      # A stable build without its CEF fails here, in seconds, and
+      # says which release it wants.
+      - name: The CEF release for the pin
+        id: cef
+        if: steps.decide.outputs.channel == 'stable' && steps.decide.outputs.go == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(python3 -I ci/cef/build.py tag)
+          names=$(gh release view "$tag" --json assets --jq '.assets[].name' 2> /dev/null || true)
+          for want in cef-macos-arm64.tar.bz2 cef-macos-x64.tar.bz2 cef-windows-x64.tar.bz2 SHA256SUMS; do
+            if ! grep -q -x -F "$want" <<< "$names"; then
+              echo "::error::the CEF release $tag does not hold $want. It is built by the CEF workflow from ci/cef/pin.toml; a stable build waits for it."
+              exit 1
+            fi
+          done
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   check:
     name: ${{ matrix.os }}
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -121,27 +206,34 @@ jobs:
 
   package:
     name: package ${{ matrix.os }}
-    needs: check
-    # Packaging runs on pushes to main only: the Windows installer from
-    # cargo-packager, and the macOS app bundles (Apple silicon from
-    # macos-15, Intel from macos-15-intel) from `cargo xtask
-    # bundle-mac`, each started once on its runner as a smoke test
-    # (README.md, Packaging).
-    if: github.event_name == 'push'
+    needs: [gate, check]
+    # Packaging runs on pushes to main and on stable runs, never on a
+    # pull request: the Windows installer from cargo-packager, and the
+    # macOS app bundles (Apple silicon from macos-15, Intel from
+    # macos-15-intel) from `cargo xtask bundle-mac`, each started once
+    # on its runner as a smoke test (README.md, Packaging).
+    if: github.event_name != 'pull_request' && needs.gate.outputs.go == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, macos-15-intel]
+        include:
+          - os: windows-2025
+            cef-target: windows-x64
+          - os: macos-15
+            cef-target: macos-arm64
+          - os: macos-15-intel
+            cef-target: macos-x64
     env:
       # The build number the browser compares with the release manifest
       # (`Brand::build`, read at compile time); the release job tags the
       # release with the same number.
       OSMENA_BUILD_NUMBER: ${{ github.run_number }}
       # The channel this build is for, stamped into the binary beside
-      # the number (crates/nautilus/src/brand.rs).
-      OSMENA_BUILD_CHANNEL: developer
+      # the number (crates/nautilus/src/brand.rs): developer on a push,
+      # stable on a stable run (the gate job).
+      OSMENA_BUILD_CHANNEL: ${{ needs.gate.outputs.channel }}
       # The Google OAuth client id for the Launch Panel's Drive tile
       # (`Brand::google_client_id`): a repository variable, set once by
       # the owner (docs/LaunchPanelOps.md in browser-project). Unset, the
@@ -165,11 +257,36 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+          # A stable build's cache is its own: nothing built against the
+          # other CEF is restored into it.
+          key: ${{ needs.gate.outputs.channel == 'stable' && 'stable' || '' }}
       - name: Cache the CEF binary distribution
+        if: needs.gate.outputs.channel == 'developer'
         uses: actions/cache@v4
         with:
           path: .cef
           key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      # A stable build is made against the CEF this repository built
+      # (H.264 and AAC), fetched from its release, and against no
+      # other: cef-dll-sys downloads the stock CEF without a word when
+      # it rejects CEF_PATH, so the download is given an address that
+      # cannot answer, and the packaged binary is compared with the
+      # archive's after the build.
+      - if: needs.gate.outputs.channel == 'stable'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: The CEF this repository built
+        if: needs.gate.outputs.channel == 'stable'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CEF_TAG: ${{ needs.gate.outputs.cef_tag }}
+          CEF_TARGET: ${{ matrix.cef-target }}
+        run: |
+          archive=$(bash ci/cef/fetch.sh "$CEF_TAG" "$CEF_TARGET" .cef)
+          echo "CEF_ARCHIVE=$archive" >> "$GITHUB_ENV"
+          echo "CEF_DOWNLOAD_URL=http://127.0.0.1:9" >> "$GITHUB_ENV"
       # As in the check job.
       - name: Drop CMake build trees left by another toolchain
         shell: bash
@@ -198,7 +315,7 @@ jobs:
           locales=$(find .cef -type d -name locales -not -path '*/Debug/*' | head -1)
           cp "$locales"/* target/release/locales/
           ls -la target/release/libcef.dll target/release/resources.pak target/release/icudtl.dat
-          ls target/release/locales | wc -l
+          find target/release/locales -mindepth 1 -maxdepth 1 | wc -l
       - if: runner.os == 'Windows'
         run: cargo packager --release -p nautilus
       - if: runner.os == 'Windows'
@@ -211,6 +328,57 @@ jobs:
             echo "::error::the installer is too small to hold libcef.dll"
             exit 1
           fi
+      - if: runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
+        name: The packaged CEF is the one this repository built
+        shell: bash
+        run: |
+          if [ -n "$(find .cef -mindepth 1 -maxdepth 1 -name '[0-9]*' -print -quit)" ]; then
+            echo "::error::cef-dll-sys downloaded a CEF of its own into .cef"
+            exit 1
+          fi
+          bash ci/cef/same-binary.sh "$CEF_ARCHIVE" target/release/libcef.dll
+      # The browser runs from target/release/, where the build and the
+      # step "CEF runtime files beside the binary" put everything it needs.
+      - if: runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
+        name: Codec smoke test (Windows)
+        id: codec_windows
+        continue-on-error: true
+        shell: bash
+        env:
+          RUST_BACKTRACE: "1"
+          NAUTILUS_CHROMIUM_SWITCHES: disable-accelerated-video-decode,autoplay-policy=no-user-gesture-required
+        run: |
+          set +e
+          page="file:///$(cygpath -m "$PWD")/ci/codec-smoke.html"
+          for attempt in 1 2 3; do
+            log="codec-$attempt.log"
+            timeout 150 target/release/nautilus.exe --profile ci-smoke --exit-after 30 "$page" > "$log" 2>&1
+            code=$?
+            echo "::group::attempt $attempt (exit code $code)"
+            cat "$log"
+            echo "::endgroup::"
+            if [ "$code" -eq 124 ]; then
+              echo "::error::attempt $attempt: the browser did not exit within 150 s"
+              taskkill //F //T //IM nautilus.exe > /dev/null 2>&1
+              exit 1
+            fi
+            if [ "$code" -ne 0 ]; then
+              echo "::error::attempt $attempt: the browser exited with code $code"
+              exit 1
+            fi
+            title=$(grep -o '"codec smoke: [^"]*"' "$log" | tail -1)
+            echo "attempt $attempt: $title"
+            case "$title" in
+              '"codec smoke: PASS'*) exit 0 ;;
+              '"codec smoke: FAIL'*)
+                echo "::error::H.264 and AAC did not play in the stable build: $title"
+                exit 1
+                ;;
+            esac
+            echo "attempt $attempt: the page never settled"
+          done
+          echo "::error::the codec page never settled in three launches"
+          exit 1
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
@@ -218,7 +386,12 @@ jobs:
           path: |
             target/release/*-setup.exe
             target/release/nautilus.pdb
+            codec-*.log
           if-no-files-found: error
+      - if: runner.os == 'Windows' && steps.codec_windows.outcome == 'failure'
+        run: |
+          echo "::error::the codec smoke test failed; the installer was uploaded anyway"
+          exit 1
 
       # macOS: the app bundle (built, laid out, and ad-hoc signed by the
       # xtask), its symbols, and a smoke run: the bundle is started on
@@ -228,6 +401,16 @@ jobs:
       # every launch go up with the bundle.
       - if: runner.os == 'macOS'
         run: cargo xtask bundle-mac
+      - if: runner.os == 'macOS' && needs.gate.outputs.channel == 'stable'
+        name: The packaged CEF is the one this repository built
+        shell: bash
+        run: |
+          if [ -n "$(find .cef -mindepth 1 -maxdepth 1 -name '[0-9]*' -print -quit)" ]; then
+            echo "::error::cef-dll-sys downloaded a CEF of its own into .cef"
+            exit 1
+          fi
+          bash ci/cef/same-binary.sh "$CEF_ARCHIVE" \
+            "target/release/Nautilus.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
       # Every hook of a scripted run logs a line that starts so; a
       # binary built without the `test-hooks` feature holds none.
       - name: No test hooks in the packaged binary
@@ -291,6 +474,56 @@ jobs:
           done
           echo "::error::the page's title never reached the browser in three launches"
           exit 1
+      # Software decoding is the point of this test: it is what the stock
+      # build lacks, and it does not depend on the runner's hardware.
+      - if: runner.os == 'macOS' && needs.gate.outputs.channel == 'stable'
+        name: Codec smoke test
+        id: codec
+        continue-on-error: true
+        shell: bash
+        env:
+          RUST_BACKTRACE: "1"
+          NAUTILUS_CHROMIUM_SWITCHES: disable-accelerated-video-decode,autoplay-policy=no-user-gesture-required
+        run: |
+          set +e
+          app=target/release/Nautilus.app
+          page="file://$PWD/ci/codec-smoke.html"
+          for attempt in 1 2 3; do
+            log="codec-$attempt.log"
+            "$app/Contents/MacOS/Nautilus" --profile ci-smoke --exit-after 30 "$page" > "$log" 2>&1 &
+            pid=$!
+            for _ in $(seq 1 150); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "::error::attempt $attempt: the browser did not exit within 150 s"
+              kill -9 "$pid"
+              cat "$log"
+              exit 1
+            fi
+            wait "$pid"
+            code=$?
+            echo "::group::attempt $attempt (exit code $code)"
+            cat "$log"
+            echo "::endgroup::"
+            if [ "$code" -ne 0 ]; then
+              echo "::error::attempt $attempt: the browser exited with code $code"
+              exit 1
+            fi
+            title=$(grep -o '"codec smoke: [^"]*"' "$log" | tail -1)
+            echo "attempt $attempt: $title"
+            case "$title" in
+              '"codec smoke: PASS'*) exit 0 ;;
+              '"codec smoke: FAIL'*)
+                echo "::error::H.264 and AAC did not play in the stable build: $title"
+                exit 1
+                ;;
+            esac
+            echo "attempt $attempt: the page never settled"
+          done
+          echo "::error::the codec page never settled in three launches"
+          exit 1
       # The zips carry the architecture (`arm64` or `x86_64`) so the
       # two macOS artifacts' files tell apart once downloaded.
       - if: runner.os == 'macOS'
@@ -308,24 +541,30 @@ jobs:
             target/release/Nautilus-macos-*.zip
             target/release/Nautilus-*.dSYM.zip
             smoke-*.log
+            codec-*.log
           if-no-files-found: error
-      - if: runner.os == 'macOS' && steps.smoke.outcome == 'failure'
+      - if: runner.os == 'macOS' && (steps.smoke.outcome == 'failure' || steps.codec.outcome == 'failure')
         run: |
-          echo "::error::the smoke test failed; the bundle was uploaded anyway"
+          echo "::error::a smoke test failed; the bundle was uploaded anyway"
           exit 1
 
-  # Every green push to main is a GitHub release, tagged by the run
-  # number, carrying the installers and bundles the package job built,
-  # their symbols, and `latest.toml`: the manifest the browser's update
-  # check fetches at `releases/latest/download/latest.toml` (osmena's
-  # `update::Manifest`; ci/update-manifest.sh writes it). The build
-  # number inside the browser is the same run number (OSMENA_BUILD_NUMBER
-  # in the package job), which is how a running build knows a release is
-  # newer. A rerun of a run replaces its release.
+  # Two channels, one number sequence. Every green push to main is a
+  # developer release, `build-<n>`, whose manifest is also written to the
+  # permanent pre-release `channel-developer`. A stable run on main is
+  # `stable-<n>`, the only release marked "latest" once one exists, so
+  # releases/latest/download/latest.toml is the stable manifest. Each
+  # carries the package job's installers and bundles, their symbols and
+  # `latest.toml` (osmena's `update::Manifest`; ci/update-manifest.sh
+  # writes it). The build number inside the browser is the run number
+  # (OSMENA_BUILD_NUMBER), which is how a build knows a release is newer.
+  # A rerun of a run replaces its release.
   release:
     name: release
-    needs: package
-    if: github.event_name == 'push'
+    needs: [gate, package]
+    # A push releases a developer build; a stable run on main a stable
+    # one. A manual run from another branch is a rehearsal and stops
+    # before this job; a pull request never reaches package.
+    if: github.event_name == 'push' || (needs.gate.outputs.channel == 'stable' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -338,16 +577,26 @@ jobs:
       - name: Manifest
         id: manifest
         shell: bash
+        env:
+          CHANNEL: ${{ needs.gate.outputs.channel }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHA: ${{ github.sha }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          tag="build-${{ github.run_number }}"
-          release_url="${{ github.server_url }}/${{ github.repository }}/releases/tag/$tag"
+          if [ "$CHANNEL" = stable ]; then
+            tag="stable-$RUN_NUMBER"
+          else
+            tag="build-$RUN_NUMBER"
+          fi
+          release_url="$SERVER_URL/$REPOSITORY/releases/tag/$tag"
           # An artifact keeps the files' paths below their common parent,
           # so one uploaded from two roots (the macOS zips and the smoke
           # logs) nests them: find every asset by name.
           find artifacts -type f | sort
           asset() { find artifacts -type f -name "$1" | head -1; }
-          bash ci/update-manifest.sh "$version" "${{ github.run_number }}" developer "${{ github.sha }}" "$release_url" latest.toml \
+          bash ci/update-manifest.sh "$version" "$RUN_NUMBER" "$CHANNEL" "$SHA" "$release_url" latest.toml \
             "windows-x86_64=$(asset '*-setup.exe')" \
             "macos-aarch64=$(asset Nautilus-macos-arm64.zip)" \
             "macos-x86_64=$(asset Nautilus-macos-x86_64.zip)"
@@ -367,72 +616,93 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.gate.outputs.channel }}
+          TAG: ${{ steps.manifest.outputs.tag }}
+          FILES: ${{ steps.manifest.outputs.files }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          tag="${{ steps.manifest.outputs.tag }}"
+          tag="$TAG"
           if gh release view "$tag" > /dev/null 2>&1; then
             echo "replacing the release of an earlier attempt of this run"
             gh release delete "$tag" --yes --cleanup-tag
           fi
-          readarray -t files <<< "${{ steps.manifest.outputs.files }}"
-          # Stable releases alone are "latest" once one exists. Until
-          # then a developer build stays "latest", so every installed
-          # browser, which reads releases/latest, goes on updating. A
-          # rerun of an older run still takes "latest" back until the next
-          # push; the developer manifest below no longer does.
-          tags=$(gh api "repos/${{ github.repository }}/releases" --paginate --jq '.[].tag_name')
-          if grep -q '^stable-' <<< "$tags"; then
-            kind=(--prerelease --latest=false)
+          readarray -t files <<< "$FILES"
+          if [ "$CHANNEL" = stable ]; then
+            # The stable channel: the only releases marked "latest", so
+            # releases/latest/download/latest.toml is its manifest. Its
+            # notes run from the stable release before it.
+            previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 20 --json tagName \
+              --jq '[.[].tagName | select(startswith("stable-"))][0] // ""')
+            notes=(--generate-notes)
+            [ -n "$previous" ] && notes+=(--notes-start-tag "$previous")
+            gh release create "$tag" \
+              --target "$SHA" \
+              --title "Nautilus $VERSION (build $RUN_NUMBER, stable)" \
+              "${notes[@]}" --latest \
+              latest.toml "${files[@]}"
           else
-            kind=(--latest)
-          fi
-          gh release create "$tag" \
-            --target "${{ github.sha }}" \
-            --title "Nautilus ${{ steps.manifest.outputs.version }} (build ${{ github.run_number }}, developer)" \
-            --generate-notes "${kind[@]}" \
-            latest.toml "${files[@]}"
-          # The developer channel's manifest has an address of its own:
-          # a permanent pre-release that holds only this file. On a first
-          # attempt it is written after the build's release, so it never
-          # names assets that are not there yet. On a rerun of the run it
-          # already names, the old manifest stands while the release is
-          # deleted and made again: for that time, or until a failed rerun
-          # is run again, a developer-channel check finds the build and
-          # fails to download it. Nothing wrong is installed, since the
-          # download is checked against the manifest's hash.
-          if ! gh release view channel-developer > /dev/null 2>&1; then
-            gh release create channel-developer \
-              --prerelease --latest=false \
-              --target "${{ github.sha }}" \
-              --title "Developer channel" \
-              --notes "The update manifest of the newest developer build. The builds themselves are the build-<n> releases."
-          fi
-          # A rerun of an older run must not put its manifest back, so
-          # the upload waits for the build the channel names: it goes
-          # ahead unless that build is newer than this run's (equal goes
-          # ahead: a rerun of the newest run has re-created its release,
-          # and its manifest's published time and hashes may differ). No
-          # manifest on the release (just created, or the asset absent)
-          # goes ahead too. Browsers on a newer build would not downgrade
-          # anyway; older ones would move.
-          assets=$(gh release view channel-developer --json assets --jq '.assets[].name')
-          upload=yes
-          if grep -qx latest.toml <<< "$assets"; then
-            current_dir=$(mktemp -d)
-            gh release download channel-developer --pattern latest.toml --dir "$current_dir" --clobber
-            # The script always writes one `build = <n>` line. Anything
-            # else, a missing line included, fails the step: the channel's
-            # manifest is not replaced on a guess.
-            current=$(sed -n 's/^build = //p' "$current_dir/latest.toml")
-            if ! [[ "$current" =~ ^[0-9]+$ ]]; then
-              echo "channel-developer's latest.toml has no build number that is a number: '$current'" >&2
-              exit 1
+            # Stable releases alone are "latest" once one exists. Until
+            # then a developer build stays "latest", so every installed
+            # browser, which reads releases/latest, goes on updating. A
+            # rerun of an older run still takes "latest" back until the next
+            # push; the developer manifest below no longer does.
+            tags=$(gh api "repos/$REPOSITORY/releases" --paginate --jq '.[].tag_name')
+            if grep -q '^stable-' <<< "$tags"; then
+              kind=(--prerelease --latest=false)
+            else
+              kind=(--latest)
             fi
-            run_number="${{ github.run_number }}"
-            if [ "$run_number" -lt "$current" ]; then
-              upload=no
-              echo "channel-developer names build $current; this run's build $run_number is older, so the channel is left as it is"
+            gh release create "$tag" \
+              --target "$SHA" \
+              --title "Nautilus $VERSION (build $RUN_NUMBER, developer)" \
+              --generate-notes "${kind[@]}" \
+              latest.toml "${files[@]}"
+            # The developer channel's manifest has an address of its own:
+            # a permanent pre-release that holds only this file. On a first
+            # attempt it is written after the build's release, so it never
+            # names assets that are not there yet. On a rerun of the run it
+            # already names, the old manifest stands while the release is
+            # deleted and made again: for that time, or until a failed rerun
+            # is run again, a developer-channel check finds the build and
+            # fails to download it. Nothing wrong is installed, since the
+            # download is checked against the manifest's hash.
+            if ! gh release view channel-developer > /dev/null 2>&1; then
+              gh release create channel-developer \
+                --prerelease --latest=false \
+                --target "$SHA" \
+                --title "Developer channel" \
+                --notes "The update manifest of the newest developer build. The builds themselves are the build-<n> releases."
             fi
-          fi
-          if [ "$upload" = yes ]; then
-            gh release upload channel-developer latest.toml --clobber
+            # A rerun of an older run must not put its manifest back, so
+            # the upload waits for the build the channel names: it goes
+            # ahead unless that build is newer than this run's (equal goes
+            # ahead: a rerun of the newest run has re-created its release,
+            # and its manifest's published time and hashes may differ). No
+            # manifest on the release (just created, or the asset absent)
+            # goes ahead too. Browsers on a newer build would not downgrade
+            # anyway; older ones would move.
+            assets=$(gh release view channel-developer --json assets --jq '.assets[].name')
+            upload=yes
+            if grep -qx latest.toml <<< "$assets"; then
+              current_dir=$(mktemp -d)
+              gh release download channel-developer --pattern latest.toml --dir "$current_dir" --clobber
+              # The script always writes one `build = <n>` line. Anything
+              # else, a missing line included, fails the step: the channel's
+              # manifest is not replaced on a guess.
+              current=$(sed -n 's/^build = //p' "$current_dir/latest.toml")
+              if ! [[ "$current" =~ ^[0-9]+$ ]]; then
+                echo "channel-developer's latest.toml has no build number that is a number: '$current'" >&2
+                exit 1
+              fi
+              if [ "$RUN_NUMBER" -lt "$current" ]; then
+                upload=no
+                echo "channel-developer names build $current; this run's build $RUN_NUMBER is older, so the channel is left as it is"
+              fi
+            fi
+            if [ "$upload" = yes ]; then
+              gh release upload channel-developer latest.toml --clobber
+            fi
           fi
