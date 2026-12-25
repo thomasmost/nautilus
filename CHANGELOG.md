@@ -17,6 +17,18 @@ updates section says how); this file keeps everything made on `main` under
   same in every profile. Settings, Updates names a build's channel in
   its Version row: "Nautilus 0.1.0 (build 131, developer)" (osmena
   `2e64482`).
+- The stable channel. A stable build is made weekly, or when a
+  repository admin starts one, against a CEF this repository builds
+  from source with H.264 video and AAC audio (`ci/cef/`, the `CEF`
+  workflow), so those play: Google Drive's previews, and the many
+  sites that offer nothing else. It is released as `stable-<n>`, the
+  only releases marked "latest", and is what an installed browser
+  follows unless its Settings say Developer. A developer build, from
+  every push to `main`, still uses the stock CEF binary and plays
+  neither. The stable build's CEF is proved to be the one built here
+  (the packaged binary is compared with the archive's), and each
+  packaged build plays an H.264 and AAC clip with hardware decoding
+  switched off before it is released.
 
 ### Changed
 
