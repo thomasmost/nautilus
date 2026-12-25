@@ -195,16 +195,17 @@ and that stage's job succeeded, its archive uploaded. A `done` means
 `build.py stage` finished and `verify` passed; the stage then uploads the
 archive. A target the run did not ask for (`only`) is not judged, and the
 run is green when every target it asked for is. A chain whose eighth stage
-(`macos-arm64-8`,
-`macos-x64-8` or `windows-x64-8`) ends `running` is red, and its log has the
-command that goes on from that run's saved tree. A failed or cancelled stage
-is red too; the verdict's log names the resume command, and a failed stage's
-own log names it as well. A target none of whose stages reported a state
-is red: there is no archive.
+(`macos-arm64-8`, `macos-x64-8` or `windows-x64-8`) ends `running` is red,
+and its log has the command that goes on from that run's saved tree. A
+failed or cancelled stage is red too; the verdict's log names the resume
+command, and a stage that reported `failed` names it in its own log as
+well. A target none of whose stages reported a state is red: there is no
+archive.
 
 A stage whose runner was lost, or that was cancelled, saves nothing new:
-the steps after the loss or the cancel do not run, and the newest saved tree
-of the chain is still there, so resume from the same run.
+the steps after the loss or the cancel do not run, and what the chain saved
+before it is still there, so resume with the command the verdict's log
+names (this run first, then the runs it was resumed from).
 
 To run one target's chain alone (its retry, without the other two), start
 `cef.yml` with `only` set to that target (`macos-arm64`, `macos-x64` or
