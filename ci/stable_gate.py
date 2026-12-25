@@ -7,8 +7,10 @@
 
 E is the event's name. P is the actor's permission on the repository
 (asked for a manual run only). T and C are the tag and commit of the
-newest release that is not a pre-release (asked for a scheduled run
-only; empty when there is none). H is the commit the run is for.
+newest `stable-*` release among the releases that are not pre-releases
+(asked for a scheduled run only; empty when there is none). H is the
+commit the run is for. decide() reads a T that is not a `stable-*` tag
+as no stable release; ci.yml never passes one.
 
 Prints `channel=` and `go=` lines for $GITHUB_OUTPUT, and the reason on
 stderr. Exit status: 0 decided (go or not); 1 refused; 2 bad usage.

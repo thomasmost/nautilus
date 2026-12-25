@@ -44,8 +44,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      # The scripts that guard the stable path, with the same trials
-      # cef.yml's gate runs. The Mach-O rows of same-binary-test.sh are
+      # The scripts that guard the stable path, each with its own trials:
+      # stable_gate's self-test, build.py's self-test, fetch-test.sh and
+      # same-binary-test.sh. The Mach-O rows of same-binary-test.sh are
       # skipped off macOS, as they should be here.
       - name: The stable path's trials
         run: |
@@ -351,7 +352,9 @@ jobs:
           set +e
           page="file:///$(cygpath -m "$PWD")/ci/codec-smoke.html"
           for attempt in 1 2 3; do
-            log="codec-$attempt.log"
+            # Under target/release/ beside the installer, so the artifact
+            # keeps the same root it had before the codec test.
+            log="target/release/codec-$attempt.log"
             timeout 150 target/release/nautilus.exe --profile ci-smoke --exit-after 30 "$page" > "$log" 2>&1
             code=$?
             echo "::group::attempt $attempt (exit code $code)"
@@ -386,7 +389,7 @@ jobs:
           path: |
             target/release/*-setup.exe
             target/release/nautilus.pdb
-            codec-*.log
+            target/release/codec-*.log
           if-no-files-found: error
       - if: runner.os == 'Windows' && steps.codec_windows.outcome == 'failure'
         run: |
