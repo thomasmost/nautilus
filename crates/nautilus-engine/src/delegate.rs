@@ -42,8 +42,9 @@ use cef::{
 };
 use osmena_core::{
     BlockedSites, Cursor, DownloadPolicy, DownloadReport, DownloadState, EditState, EngineEvent,
-    ExtensionReply, ExtensionRequest, ExtensionSource, LoadState, Media, MediaKind, MediaRequest,
-    Misspelling, PageContext, PendingTab, RgbaImage, SleepRefusal, SleepVerdict, TabId,
+    ExtensionReply, ExtensionRequest, ExtensionSource, LoadFailure, LoadFailureKind, LoadState,
+    Media, MediaKind, MediaRequest, Misspelling, PageContext, PendingTab, RgbaImage, SleepRefusal,
+    SleepVerdict, TabId,
 };
 use url::Url;
 
@@ -2380,38 +2381,47 @@ wrap_load_handler! {
                 if frame.is_main() == 0 {
                     return;
                 }
-                let error_text = error_text.map(CefString::to_string).unwrap_or_default();
-                let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
-                let page = error_page(&failed_url, &error_text);
-                let uri = format!(
-                    "data:text/html;base64,{}",
-                    crate::crx::base64(page.as_bytes())
+                // Chromium commits an empty page under the address that
+                // failed, says nothing of it in `on_address_change`, and
+                // tries again by itself now and then (only the loading
+                // state tells of that until a page arrives). The chrome
+                // paints the error page over it.
+                let detail = error_text.map(CefString::to_string).unwrap_or_default();
+                let address = failed_url.map(CefString::to_string).unwrap_or_default();
+                log::debug!(
+                    "tab {}: {} did not load: {detail}",
+                    self.view.label(),
+                    crate::logged_address(&address)
                 );
-                frame.load_url(Some(&CefString::from(uri.as_str())));
+                let Ok(url) = Url::parse(&address) else {
+                    return;
+                };
+                let failure = LoadFailure {
+                    url,
+                    kind: failure_kind(error_code, &detail),
+                    detail,
+                };
+                self.view
+                    .report(move |tab| EngineEvent::LoadFailed { tab, failure });
             })
         }
     }
 }
 
-/// The page shown for a failed load, in place of Chromium's own (which
-/// belongs to the Chrome runtime style, not to windowless browsers).
-fn error_page(failed_url: &str, error_text: &str) -> String {
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Page not available</title>\
-         <style>body{{font-family:system-ui,sans-serif;margin:3em;color:#333}}\
-         code{{word-break:break-all}}</style></head>\
-         <body><h2>This page could not be loaded</h2>\
-         <p><code>{}</code></p><p>{}</p></body></html>",
-        escape_html(failed_url),
-        escape_html(error_text)
-    )
-}
-
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// What a failed load is to the user, by Chromium's error code, and by
+/// its name for the many about a certificate (`ERR_CERT_...`).
+fn failure_kind(code: Errorcode, name: &str) -> LoadFailureKind {
+    match code {
+        Errorcode::NAME_NOT_RESOLVED => LoadFailureKind::NameNotFound,
+        Errorcode::INTERNET_DISCONNECTED => LoadFailureKind::Offline,
+        Errorcode::CONNECTION_REFUSED => LoadFailureKind::Refused,
+        Errorcode::CONNECTION_TIMED_OUT | Errorcode::TIMED_OUT => LoadFailureKind::TimedOut,
+        Errorcode::SSL_PROTOCOL_ERROR | Errorcode::SSL_VERSION_OR_CIPHER_MISMATCH => {
+            LoadFailureKind::Insecure
+        }
+        _ if name.starts_with("ERR_CERT_") => LoadFailureKind::Insecure,
+        _ => LoadFailureKind::Other,
+    }
 }
 
 wrap_display_handler! {
@@ -3530,7 +3540,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     use super::strings_of;
     use super::{
-        DelegateState, ENGINE_TOKEN, EditCommand, PopupPlan, ViewState, edit_command, escape_html,
+        DelegateState, ENGINE_TOKEN, EditCommand, PopupPlan, ViewState, edit_command, failure_kind,
         media_request, popup_plan,
     };
     use crate::panel::PanelNotice;
@@ -4482,11 +4492,39 @@ mod tests {
     use crate::input::{FLAG_ALT, FLAG_COMMAND, FLAG_CONTROL, FLAG_SHIFT};
 
     #[test]
-    fn html_escaping_covers_the_four_characters() {
-        assert_eq!(
-            escape_html("<a href=\"x\">&</a>"),
-            "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;"
-        );
+    fn a_failed_load_is_told_apart_by_what_the_user_can_do() {
+        use cef::Errorcode;
+        use osmena_core::LoadFailureKind as Kind;
+        for (code, name, kind) in [
+            (
+                Errorcode::NAME_NOT_RESOLVED,
+                "ERR_NAME_NOT_RESOLVED",
+                Kind::NameNotFound,
+            ),
+            (
+                Errorcode::INTERNET_DISCONNECTED,
+                "ERR_INTERNET_DISCONNECTED",
+                Kind::Offline,
+            ),
+            (
+                Errorcode::CONNECTION_REFUSED,
+                "ERR_CONNECTION_REFUSED",
+                Kind::Refused,
+            ),
+            (
+                Errorcode::CONNECTION_TIMED_OUT,
+                "ERR_CONNECTION_TIMED_OUT",
+                Kind::TimedOut,
+            ),
+            (
+                Errorcode::CERT_DATE_INVALID,
+                "ERR_CERT_DATE_INVALID",
+                Kind::Insecure,
+            ),
+            (Errorcode::EMPTY_RESPONSE, "ERR_EMPTY_RESPONSE", Kind::Other),
+        ] {
+            assert_eq!(failure_kind(code, name), kind, "{name}");
+        }
     }
 
     #[test]
