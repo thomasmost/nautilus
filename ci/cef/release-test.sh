@@ -113,6 +113,15 @@ check "a revision file with CR LF: one link, as the same revision" \
 check "a revision file with CR LF: no carriage return in the notes" \
   "$(grep -q $'\r' <<< "$notes_crlf" && echo false || echo true)" "$notes_crlf"
 
+# 5c. A revision file with no newline at its end is still one revision, not
+# joined to the next file's.
+sample "$root/nonl" "$rev_a"
+printf '%s' "$rev_a" > "$root/nonl/ffmpeg-revision-macos-arm64.txt"
+pin_text > "$root/nonl/pin.toml"
+notes_nonl=$(bash "$here/release-notes.sh" "$root/nonl" 2>&1) || notes_nonl="release-notes.sh failed: $notes_nonl"
+check "a revision file with no final newline: one link, as the same revision" \
+  "$(grep -q "at revision \[$rev_a\](https://chromium.googlesource.com/chromium/third_party/ffmpeg/+/$rev_a)\. " <<< "$notes_nonl" && echo true || echo false)" "$notes_nonl"
+
 # 6. Two revisions: two links, "revisions", separated by a comma.
 sample "$root/two" "$rev_a"
 echo "$rev_b" > "$root/two/ffmpeg-revision-windows-x64.txt"

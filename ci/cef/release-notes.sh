@@ -47,8 +47,9 @@ while IFS= read -r rev; do
     links="$links, $link"
   fi
   count=$((count + 1))
-done < <(cat "$dir"/ffmpeg-revision-*.txt | tr -d '\r' | sort -u)
-# (tr: a revision file written on Windows ends its line with CR LF.)
+done < <(awk '{ sub(/\r$/, ""); print }' "$dir"/ffmpeg-revision-*.txt | sort -u)
+# (awk: a revision file written on Windows ends its line with CR LF, and a
+# file with no final newline is still a line of its own.)
 if [ "$count" -eq 0 ]; then
   echo "no FFmpeg revision in $dir" >&2
   exit 1
