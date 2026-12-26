@@ -6,8 +6,10 @@
 # Downloads cef-<target>.tar.bz2 and SHA256SUMS from the release,
 # checks the archive against the sums, gives it back its stock name
 # (export-cef-dir and the cef crate's version check both read the
-# name), and unpacks it into <CEF_PATH> with export-cef-dir. Prints the
-# archive's path on its last line, for ci/cef/same-binary.sh.
+# name), and unpacks it into <CEF_PATH> with export-cef-dir. A relative
+# <CEF_PATH> is resolved against the working directory first, since
+# export-cef-dir needs an absolute destination. Prints the archive's
+# path on its last line, for ci/cef/same-binary.sh.
 #
 # There is no fallback: a missing release or asset is an error that
 # names the tag. Needs gh (GH_TOKEN in CI), cargo and Python 3.11 or later.
@@ -20,6 +22,18 @@ fi
 tag=$1
 target=$2
 out=$3
+# export-cef-dir canonicalizes the destination's parent, so it must be absolute:
+# a relative <CEF_PATH> is made absolute from this directory (its parent created
+# first). An absolute path is used as given. `pwd -P` gives the physical path on
+# macOS, where /var is a link to /private/var. On Git Bash `pwd` gives the
+# /d/a/... form, which MSYS converts for a native exe (the Windows run is not
+# verified here).
+case $out in
+  /* | [A-Za-z]:[\\/]*) ;;
+  *)
+    mkdir -p "$(dirname -- "$out")"
+    out=$(cd "$(dirname -- "$out")" && pwd -P)/$(basename -- "$out") ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 

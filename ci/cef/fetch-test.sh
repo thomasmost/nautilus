@@ -96,6 +96,14 @@ while [ $# -gt 0 ]; do
     *) out=$1; shift ;;
   esac
 done
+case $out in
+  /* | [A-Za-z]:[\\/]*) ;;
+  *)
+    # The real tool canonicalizes the destination's parent, which a bare name has none of.
+    echo "Error: File I/O error: failed to create \`$archive\`" >&2
+    echo "Caused by: No such file or directory (os error 2) while canonicalizing $out" >&2
+    exit 1 ;;
+esac
 mkdir -p "$out"
 if [ -n "${FAKE_OMIT_NAME:-}" ]; then
   printf '{"archive":"some-other.tar.bz2"}\n' > "$out/archive.json"
@@ -259,6 +267,26 @@ fetch r-ok "$stale_out"
 check "a good fetch removes the stale download in CEF_PATH" \
   "$([ "$code" -eq 0 ] && [ ! -e "$stale_out/156.0.31/stale" ] && echo true || echo false)" \
   "code $code, stderr [$err_txt]"
+
+# 7d. A bare relative CEF_PATH (as the workflow passes `.cef`), from a working
+# directory of its own: export-cef-dir must still get an absolute destination
+# naming that directory's .cef, and archive.json must land there.
+relwork=$root/relwork
+mkdir -p "$relwork"
+rel_code=0
+: > "$root/export.log"
+(cd "$relwork" && env FAKE_EXPORT_LOG="$root/export.log" FAKE_GH_LOG="$root/gh.log" FAKE_CARGO_LOG="$root/cargo.log" \
+  bash "$co/ci/cef/fetch.sh" r-ok macos-arm64 .cef) > "$root/rel-out.txt" 2> "$root/rel-err.txt" || rel_code=$?
+rel_err=$(cat "$root/rel-err.txt")
+if [ "$rel_code" -eq 0 ]; then good_runs=$((good_runs + 1)); fi
+rel_want=$(cd "$relwork" && pwd -P)/.cef
+rel_dest=$(tail -n 1 "$root/export.log" | awk '{ print $NF }')
+check "a bare relative CEF_PATH: exit 0" "$([ "$rel_code" -eq 0 ] && echo true || echo false)" "code $rel_code, stderr [$rel_err]"
+check "a bare relative CEF_PATH: export-cef-dir is given the absolute .cef of the working directory" \
+  "$([ "$rel_dest" = "$rel_want" ] && echo true || echo false)" "destination [$rel_dest], wanted [$rel_want]"
+check "a bare relative CEF_PATH: archive.json names the stock archive in that .cef" \
+  "$([ -f "$rel_want/archive.json" ] && grep -q -F "\"$stock\"" "$rel_want/archive.json" && echo true || echo false)" \
+  "archive.json under [$rel_want] missing or wrong"
 
 # 8. The gh fake refuses everything but release download: the script never asks for more.
 code=0
