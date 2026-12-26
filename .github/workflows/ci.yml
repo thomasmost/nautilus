@@ -345,7 +345,9 @@ jobs:
       # test: opengl32.dll and the driver it loads, and nothing else of the
       # archive (its libEGL.dll and libGLESv2.dll would replace CEF's). The
       # installer is already built and the upload below names its files, so
-      # neither holds Mesa. The archive is held to its SHA-256.
+      # neither holds Mesa. It must stay after `cargo packager`: the
+      # installer's `*.dll` glob would take these. The step after the test
+      # takes them away again. The archive is held to its SHA-256.
       - if: runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
         name: A software OpenGL for the codec smoke test
         shell: bash
@@ -359,8 +361,9 @@ jobs:
           7z x -y "-o$RUNNER_TEMP/mesa" "$RUNNER_TEMP/mesa/mesa.7z" x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
           cp "$RUNNER_TEMP/mesa/x64/opengl32.dll" "$RUNNER_TEMP/mesa/x64/libgallium_wgl.dll" target/release/
           ls -la target/release/opengl32.dll target/release/libgallium_wgl.dll
-      # The browser runs from target/release/, where the build and the
-      # step "CEF runtime files beside the binary" put everything it needs.
+      # The browser runs from target/release/, where the build, the step
+      # "CEF runtime files beside the binary" and, for this test alone, the
+      # software OpenGL of the step before put everything it needs.
       - if: runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
         name: Codec smoke test (Windows)
         id: codec_windows
@@ -369,6 +372,9 @@ jobs:
         env:
           RUST_BACKTRACE: "1"
           NAUTILUS_CHROMIUM_SWITCHES: disable-accelerated-video-decode,autoplay-policy=no-user-gesture-required
+          # Mesa's software rasteriser and nothing else: its D3D12 driver
+          # would want dxil.dll, which is not copied.
+          GALLIUM_DRIVER: llvmpipe
         run: |
           set +e
           page="file:///$(cygpath -m "$PWD")/ci/codec-smoke.html"
@@ -403,6 +409,10 @@ jobs:
           done
           echo "::error::the codec page never settled in three launches"
           exit 1
+      - if: always() && runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
+        name: The software OpenGL taken away again
+        shell: bash
+        run: rm -f target/release/opengl32.dll target/release/libgallium_wgl.dll
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
