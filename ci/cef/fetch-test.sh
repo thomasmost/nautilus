@@ -99,7 +99,9 @@ done
 case $out in
   /* | [A-Za-z]:[\\/]*) ;;
   *)
-    # The real tool canonicalizes the destination's parent, which a bare name has none of.
+    # The real tool unpacks into the destination's parent, which tar canonicalizes;
+    # a bare name's parent is empty, so it fails. This fake refuses every relative
+    # destination, stricter than the tool, since fetch.sh must pass an absolute one.
     echo "Error: File I/O error: failed to create \`$archive\`" >&2
     echo "Caused by: No such file or directory (os error 2) while canonicalizing $out" >&2
     exit 1 ;;

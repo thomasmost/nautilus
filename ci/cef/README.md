@@ -407,10 +407,11 @@ The release `cef-156.0.31-r1` was published on 26 December 2026 by run
 51990611458 on `main`, which built nothing: it was started with
 `resume_run_id=51823183520,51820056229,51862148395`: the `macos-arm64`
 run that passed `verify` (51823183520, the one that restored stage 4's
-tree, above), and 51820056229 and 51862148395 above. Each chain's first stage carried that
-run's archive over. A run with no inputs after it stopped at the gate
-(run 52007291083): "the release cef-156.0.31-r1 already holds all three
-archives: nothing to do (force builds it again)".
+tree, above), and 51820056229 and 51862148395 above. Each chain's
+first stage carried that run's archive over. A run with no inputs after
+it stopped at the gate (run 52007291083): "the release cef-156.0.31-r1
+already holds all three archives: nothing to do (force builds it
+again)".
 
 What publishing fixed, a sentence each:
 
