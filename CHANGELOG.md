@@ -20,6 +20,13 @@ updates section says how); this file keeps everything made on `main` under
 
 ### Changed
 
+- A page that does not load gets a proper error page. The address bar
+  keeps the address that was typed (it showed a long `data:` address), the
+  page says what went wrong in plain words, Try Again loads the address
+  again, and a name no site has can be searched for with one click. The
+  page comes up by itself once the site can be reached, and an address
+  that did not load is no longer kept in the history (osmena
+  `b51553e`).
 - A new tab opens right of the current tab, in its folder when that is
   expanded, and no longer at the end of the strip. A link from another
   application and a bookmark group open there too (osmena `be0a1ef`).
