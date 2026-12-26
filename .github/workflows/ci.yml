@@ -339,9 +339,10 @@ jobs:
           fi
           bash ci/cef/same-binary.sh "$CEF_ARCHIVE" target/release/libcef.dll
       # The runner has no graphics card, so Windows offers OpenGL 1.1 only
-      # and the browser's own window, which needs 2.0, cannot open (the
-      # first rehearsal: "egui_glow requires opengl 2.0+", and the browser
-      # never exited). Mesa's software OpenGL goes beside the binary for the
+      # and the browser's own window, which asks for 3.3 and whose
+      # egui_glow needs at least 2.0, cannot open (the first rehearsal:
+      # "egui_glow requires opengl 2.0+", and the browser never exited).
+      # Mesa's software OpenGL goes beside the binary for the
       # test: opengl32.dll and the driver it loads, and nothing else of the
       # archive (its libEGL.dll and libGLESv2.dll would replace CEF's). The
       # installer is already built and the upload below names its files, so
