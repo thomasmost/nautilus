@@ -338,6 +338,27 @@ jobs:
             exit 1
           fi
           bash ci/cef/same-binary.sh "$CEF_ARCHIVE" target/release/libcef.dll
+      # The runner has no graphics card, so Windows offers OpenGL 1.1 only
+      # and the browser's own window, which needs 2.0, cannot open (the
+      # first rehearsal: "egui_glow requires opengl 2.0+", and the browser
+      # never exited). Mesa's software OpenGL goes beside the binary for the
+      # test: opengl32.dll and the driver it loads, and nothing else of the
+      # archive (its libEGL.dll and libGLESv2.dll would replace CEF's). The
+      # installer is already built and the upload below names its files, so
+      # neither holds Mesa. The archive is held to its SHA-256.
+      - if: runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
+        name: A software OpenGL for the codec smoke test
+        shell: bash
+        env:
+          MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          mkdir -p "$RUNNER_TEMP/mesa"
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/mesa/mesa.7z" "$MESA_URL"
+          echo "$MESA_SHA256 *$RUNNER_TEMP/mesa/mesa.7z" | sha256sum -c -
+          7z x -y "-o$RUNNER_TEMP/mesa" "$RUNNER_TEMP/mesa/mesa.7z" x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
+          cp "$RUNNER_TEMP/mesa/x64/opengl32.dll" "$RUNNER_TEMP/mesa/x64/libgallium_wgl.dll" target/release/
+          ls -la target/release/opengl32.dll target/release/libgallium_wgl.dll
       # The browser runs from target/release/, where the build and the
       # step "CEF runtime files beside the binary" put everything it needs.
       - if: runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
