@@ -355,9 +355,9 @@ first stage restored the tree an earlier run (51778815188) had saved.
 
 | Stage | Started | Steps done | Tree saved |
 | --- | --- | --- | --- |
-| 1 | 25 Dec 17:13 | to step 25,990 of 59,608 | 11.2 GB, 11 parts |
-| 2 | 25 Dec 22:40 | 12,141 of the 33,284 left | |
-| 3 | 26 Dec 04:08 | the last 21,144, then `distrib` and `verify`, done 08:45 | |
+| 1 | 25 Dec 17:13 | to step 26,325 of 59,608 | 11.2 GB, 11 parts |
+| 2 | 25 Dec 22:40 | 12,141 of the 33,284 left | 11.5 GB, 11 parts |
+| 3 | 26 Dec 04:08 | the last 21,144, then `distrib` and `verify`, done 08:45 | none: done |
 
 So a chain with no failure is three stages, about 15.5 hours. The early
 check in `headers` printed `PASS the files before the build: compared 691,
@@ -382,12 +382,12 @@ some targets for the runner as well (`clang_arm64`,
 
 | Run and stage | Started | Steps done | Tree saved |
 | --- | --- | --- | --- |
-| 51823186270, 1 | 25 Dec 17:39 | 44,501 of 95,295 | 11.85 GB |
-| 51823186270, 2 | | none: no runner was given | |
-| 51862148395, 1 | 25 Dec 23:10 | 15,928 of the 50,793 left | 12.3 GB |
-| 51862148395, 2 | 26 Dec 04:25 | 20,641 of 34,865 | |
-| 51862148395, 3 | 26 Dec 09:41 | 13,948 of 14,224 | 13.2 GB |
-| 51862148395, 4 | 26 Dec 15:00 | the last 276, `distrib`, `verify`, done 15:43 | |
+| 51823186270, 1 | 25 Dec 17:39 | 44,501 of 95,295 | 11.8 GB, 12 parts |
+| 51823186270, 2 | | none: no runner was given | none |
+| 51862148395, 1 | 25 Dec 23:10 | 15,928 of the 50,793 left | 12.3 GB, 12 parts |
+| 51862148395, 2 | 26 Dec 04:25 | 20,641 of 34,865 | 12.8 GB, 13 parts |
+| 51862148395, 3 | 26 Dec 09:41 | 13,948 of 14,224 | 13.2 GB, 13 parts |
+| 51862148395, 4 | 26 Dec 15:00 | the last 276, `distrib`, `verify`, done 15:43 | none: done |
 
 So a chain with no failure is five stages, about 22 hours. Stage 3 spent
 its last 35 minutes in the framework's link and did not finish it; stage 4
@@ -405,21 +405,26 @@ run yet.
 
 The release `cef-156.0.31-r1` was published on 26 December 2026 by run
 51990611458 on `main`, which built nothing: it was started with
-`resume_run_id=51823183520,51820056229,51862148395`, the three runs above,
-and each chain's first stage carried that run's archive over. A run with
-no inputs after it stopped at the gate: "the release cef-156.0.31-r1
-already holds all three archives: nothing to do".
+`resume_run_id=51823183520,51820056229,51862148395`: the run of the last
+`macos-arm64` stage (51823183520, the run that passed `verify`), and
+51820056229 and 51862148395 above. Each chain's first stage carried that
+run's archive over. A run with no inputs after it stopped at the gate
+(run 52007291083): "the release cef-156.0.31-r1 already holds all three
+archives: nothing to do (force builds it again)".
 
 What publishing fixed, a sentence each:
 
 - `ffmpeg-revision-windows-x64.txt` ended its line with CR LF, and
   `release-notes.sh` refused the revision as "not a commit id".
   `build.py` now writes the file as bytes, and the script reads CR LF and
-  a file with no final newline as one revision.
+  a file with no final newline as one revision. The file in
+  `cef-156.0.31-r1` is the carried-over one and still ends CR LF;
+  `release-notes.sh` reads it.
 - A stage that only carries an archive over still runs on its target's
   runner, so a macOS carry-over can be dropped for want of a runner as a
-  build stage can: `macos-x64-1` was, three times, and
-  `gh run rerun <run id> --failed` got it a runner at the fourth try.
+  build stage can: `macos-x64-1` was, in attempts 1 to 4 of run
+  51990611458, and the fourth `gh run rerun <run id> --failed` got it a
+  runner (attempt 5).
 - A push to `main` that changes `ci/cef/pin.toml`, even only a comment in
   it, starts a full build; the one that push started was cancelled by
   hand before the publishing run.
