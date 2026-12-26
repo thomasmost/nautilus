@@ -102,6 +102,17 @@ check "one revision: a Markdown link to its commit" \
   "$(grep -q "from Chromium's \`third_party/ffmpeg\` at revision \[$rev_a\](https://chromium.googlesource.com/chromium/third_party/ffmpeg/+/$rev_a)\. " <<< "$notes_one" && echo true || echo false)" "$notes_one"
 check "one revision: no line starts with a space" "$(grep -q '^ ' <<< "$notes_one" && echo false || echo true)" "$notes_one"
 
+# 5b. A revision file written on Windows ends its line with CR LF: the same
+# revision as the others', one link, and no carriage return in the notes.
+sample "$root/crlf" "$rev_a"
+printf '%s\r\n' "$rev_a" > "$root/crlf/ffmpeg-revision-windows-x64.txt"
+pin_text > "$root/crlf/pin.toml"
+notes_crlf=$(bash "$here/release-notes.sh" "$root/crlf" 2>&1) || notes_crlf="release-notes.sh failed: $notes_crlf"
+check "a revision file with CR LF: one link, as the same revision" \
+  "$(grep -q "at revision \[$rev_a\](https://chromium.googlesource.com/chromium/third_party/ffmpeg/+/$rev_a)\. " <<< "$notes_crlf" && echo true || echo false)" "$notes_crlf"
+check "a revision file with CR LF: no carriage return in the notes" \
+  "$(grep -q $'\r' <<< "$notes_crlf" && echo false || echo true)" "$notes_crlf"
+
 # 6. Two revisions: two links, "revisions", separated by a comma.
 sample "$root/two" "$rev_a"
 echo "$rev_b" > "$root/two/ffmpeg-revision-windows-x64.txt"

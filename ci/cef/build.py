@@ -745,7 +745,8 @@ def step_sync(pin, target, work):
         text=True,
         check=True,
     ).stdout.strip()
-    (work / "ffmpeg-revision.txt").write_text(revision + "\n")
+    # Bytes, so the line ends with LF on Windows too: release-notes.sh reads it.
+    (work / "ffmpeg-revision.txt").write_bytes((revision + "\n").encode("ascii"))
     log(f"ffmpeg is at {revision}")
     # gn has generated the output directory by now (the build step needs its
     # args.gn), so the codec checks can run here instead of hours later.
