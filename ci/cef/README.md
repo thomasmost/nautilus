@@ -273,8 +273,9 @@ missing, the job fails and names it.
 ## What the first builds showed
 
 The first chain to finish was `macos-arm64`, on 24 and 25 December 2026
-(UTC), over four runs from the branch `stable-channel`. The figures for
-`macos-x64` and `windows-x64` are added when their chains have finished.
+(UTC), over four runs from the branch `stable-channel`. Its figures come
+first; `windows-x64` and `macos-x64`, which finished on 26 December, and
+the publishing follow under their own headings.
 
 **The runner.** `macos-26` (image `macos-26-arm64`, version
 20261215.0569.1), Xcode 26.6 (`/Applications/Xcode_26.6.app`). Free disk
@@ -338,3 +339,87 @@ off: `"codec smoke: PASS frames=20 audio=8172"`.
   the build (688 of 689 the same; the one warned file,
   `include/base/internal/cef_net_error_list.h`, is replaced by
   `distrib`), and `verify` prints the difference of each file it fails.
+
+### `windows-x64`
+
+**The runner.** `windows-2025` (image `windows-2025-vs2026`, version
+20261213.340.1), Visual Studio 2026 Enterprise (`C:\Program Files\Microsoft
+Visual Studio\18\Enterprise`, `GYP_MSVS_VERSION` 2026), Python 3.12.10,
+and the Windows SDK 10.0.28000.0, which `build.py` installs because
+Chromium names it and the image does not have it. `C:` had 28 GB free
+before the cleanup and 56 GB after it; the tree is on `D:`, 116 GB free of
+150 at the start and 111 GB at the end of stage 1's build.
+
+**The stages.** 59,608 ninja steps with `-j 4`, in run 51820056229, whose
+first stage restored the tree an earlier run (51778815188) had saved.
+
+| Stage | Started | Steps done | Tree saved |
+| --- | --- | --- | --- |
+| 1 | 25 Dec 17:13 | to step 25,990 of 59,608 | 11.2 GB, 11 parts |
+| 2 | 25 Dec 22:40 | 12,141 of the 33,284 left | |
+| 3 | 26 Dec 04:08 | the last 21,144, then `distrib` and `verify`, done 08:45 | |
+
+So a chain with no failure is three stages, about 15.5 hours. The early
+check in `headers` printed `PASS the files before the build: compared 691,
+same 690, warned 1, skipped 9`, and the untracked API versions took the
+stock header's date, November 18, 2026.
+
+**The result.** `verify` printed `PASS …windows64_minimal.tar.bz2: the
+stock name, 704 files as the stock distribution has them, both decoders
+compiled`. The archive is 176.0 MB, ffmpeg at the same revision as the
+other two. No bundle built against it has been run yet.
+
+### `macos-x64`
+
+**The runner.** The same `macos-26` Apple silicon runner as `macos-arm64`
+(image version 20261215.0569.1, Xcode 26.6): Intel is cross-built. Free
+disk was 96 GiB before the cleanup, 183 GiB after it, and 105 GiB at the
+end of stage 1.
+
+**The stages.** 95,295 ninja steps with `-j 3`: a cross build compiles
+some targets for the runner as well (`clang_arm64`,
+`clang_arm64_v8_x64`), so it is 1.6 times the arm64 build.
+
+| Run and stage | Started | Steps done | Tree saved |
+| --- | --- | --- | --- |
+| 51823186270, 1 | 25 Dec 17:39 | 44,501 of 95,295 | 11.85 GB |
+| 51823186270, 2 | | none: no runner was given | |
+| 51862148395, 1 | 25 Dec 23:10 | 15,928 of the 50,793 left | 12.3 GB |
+| 51862148395, 2 | 26 Dec 04:25 | 20,641 of 34,865 | |
+| 51862148395, 3 | 26 Dec 09:41 | 13,948 of 14,224 | 13.2 GB |
+| 51862148395, 4 | 26 Dec 15:00 | the last 276, `distrib`, `verify`, done 15:43 | |
+
+So a chain with no failure is five stages, about 22 hours. Stage 3 spent
+its last 35 minutes in the framework's link and did not finish it; stage 4
+linked it again in about 21 minutes. A stage that ends inside
+the link loses that link, which the budget does not foresee. The early
+check printed `PASS the files before the build: compared 689, same 688,
+warned 1, skipped 9`, with the stock date November 17, 2026.
+
+**The result.** `verify` printed `PASS …macosx64_minimal.tar.bz2: the
+stock name, 702 files as the stock distribution has them, both decoders
+compiled`. The archive is 142.3 MB. No bundle built against it has been
+run yet.
+
+### Publishing
+
+The release `cef-156.0.31-r1` was published on 26 December 2026 by run
+51990611458 on `main`, which built nothing: it was started with
+`resume_run_id=51823183520,51820056229,51862148395`, the three runs above,
+and each chain's first stage carried that run's archive over. A run with
+no inputs after it stopped at the gate: "the release cef-156.0.31-r1
+already holds all three archives: nothing to do".
+
+What publishing fixed, a sentence each:
+
+- `ffmpeg-revision-windows-x64.txt` ended its line with CR LF, and
+  `release-notes.sh` refused the revision as "not a commit id".
+  `build.py` now writes the file as bytes, and the script reads CR LF and
+  a file with no final newline as one revision.
+- A stage that only carries an archive over still runs on its target's
+  runner, so a macOS carry-over can be dropped for want of a runner as a
+  build stage can: `macos-x64-1` was, three times, and
+  `gh run rerun <run id> --failed` got it a runner at the fourth try.
+- A push to `main` that changes `ci/cef/pin.toml`, even only a comment in
+  it, starts a full build; the one that push started was cancelled by
+  hand before the publishing run.
