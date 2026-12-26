@@ -412,7 +412,14 @@ jobs:
       - if: always() && runner.os == 'Windows' && needs.gate.outputs.channel == 'stable'
         name: The software OpenGL taken away again
         shell: bash
-        run: rm -f target/release/opengl32.dll target/release/libgallium_wgl.dll
+        # A process of the browser's that is still ending holds the files
+        # for a moment; one that will not let go is no reason to fail.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            rm -f target/release/opengl32.dll target/release/libgallium_wgl.dll && exit 0
+            sleep 2
+          done
+          echo "::warning::the software OpenGL could not be removed from target/release (still in use); nothing after this step takes it"
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
