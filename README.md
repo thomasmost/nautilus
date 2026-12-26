@@ -1329,6 +1329,16 @@ builds it on every push to `main` and uploads it as the workflow artifact
 `nautilus-windows-2025`, together with `nautilus.pdb` (the release profile
 keeps line tables) so a crash in an installed build can be symbolized.
 
+A stable build's package job then starts `target/release/nautilus.exe` on
+`ci/codec-smoke.html`, which must play an H.264 and AAC clip. GitHub's
+Windows runner has no graphics card and offers OpenGL 1.1, and the
+browser's window needs 3.3, so the job first puts Mesa's software OpenGL
+(`opengl32.dll` and `libgallium_wgl.dll` of mesa-dist-win 26.3.3, held to
+a SHA-256) beside the binary and runs the test with
+`GALLIUM_DRIVER=llvmpipe`. The two files arrive after `cargo packager` has
+made the installer and are removed after the test: they are for the test
+only, and no installer holds them.
+
 ### Releases and updates
 
 Every green push to `main` also becomes a GitHub release

@@ -28,7 +28,9 @@ updates section says how); this file keeps everything made on `main` under
   neither. The stable build's CEF is proved to be the one built here
   (the packaged binary is compared with the archive's), and each
   packaged build plays an H.264 and AAC clip with hardware decoding
-  switched off before it is released.
+  switched off before it is released. On Windows the test runs with a
+  software OpenGL (Mesa's llvmpipe) for the browser's own window, since
+  GitHub's runner has no graphics card; it is not in the installer.
 
 ### Changed
 
