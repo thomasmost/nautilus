@@ -56,6 +56,10 @@ row "a malformed tag is not the newest (older run)" \
 row "the newest is 137 by number, not 99 by text" 'stable-99\nstable-137\n' 120 false stable-99
 # A rerun of the oldest stable run: no stable release below it.
 row "a rerun below every stable release has no start tag" 'stable-130\nstable-137\n' 100 false ''
+# The last line counts without a final newline: printf '%b' sends none here.
+row "the last tag counts without a final newline" 'stable-130\nstable-200' 150 false stable-130
+# A tag that only ends in stable-N is not a stable tag.
+row "a tag that only ends in stable-N is ignored" 'xstable-200\nstable-137\n' 138 true stable-137
 
 if [ "$fails" -eq 0 ]; then
   echo "RESULT PASS ($rows rows)"

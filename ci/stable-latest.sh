@@ -26,7 +26,7 @@ fi
 newest=-1
 previous_tag=""
 previous=-1
-while IFS= read -r tag; do
+while IFS= read -r tag || [ -n "$tag" ]; do
   [[ "$tag" =~ ^stable-([0-9]+)$ ]] || continue
   n=$((10#${BASH_REMATCH[1]}))
   if [ "$n" -gt "$newest" ]; then
