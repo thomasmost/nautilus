@@ -73,6 +73,8 @@ build.
   system's asks "Open Zoom?" (naming the application macOS opens it with),
   and Open hands the link to it. The answer holds for that kind of link
   on the page until the tab goes elsewhere.
+- A rerun of an older stable run no longer takes "latest" from a newer
+  stable release, and its notes start from the stable release below it.
 
 ### Added
 

@@ -1509,7 +1509,10 @@ activity in a public repository. To switch `ci.yml` back on, use the
 repository's Actions tab, the workflow, and "Enable workflow", or run
 `gh workflow enable ci.yml`.
 
-A rerun of a workflow run replaces that run's release.
+A rerun of a workflow run replaces that run's release. A rerun of an older
+stable run does not take "latest": while a newer `stable-N` release exists,
+its release is not marked "latest", and its notes start from the newest
+stable release below its own number.
 
 ### Building CEF
 

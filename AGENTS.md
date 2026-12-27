@@ -90,6 +90,10 @@ Ninja on `PATH`:
   year, the `.sha1` comparison, a real tar, a fake ninja's stop and
   `stage`'s marks; no build and no network. It prints `RESULT PASS` or
   `RESULT FAIL (n)`.
+- `bash ci/stable-latest-test.sh` — the stable release's "latest" mark and
+  the start tag of its notes, from the release tags on standard input
+  (`ci/stable-latest.sh`); no network. It prints `RESULT PASS` or
+  `RESULT FAIL (n)`.
 - The codec smoke test by hand (macOS): the bundle, with the two switches
   `disable-accelerated-video-decode` and
   `autoplay-policy=no-user-gesture-required` in `NAUTILUS_CHROMIUM_SWITCHES`,
@@ -1208,7 +1212,9 @@ Ninja on `PATH`:
   a step proves the packaged CEF is the archive's. The build is stamped
   `OSMENA_BUILD_CHANNEL=stable`. The codec smoke test runs on the packaged
   browser (`ci/codec-smoke.html`), and the release is `stable-N`, marked
-  "latest".
+  "latest" unless a newer `stable-N` exists: a rerun of an older run is not
+  marked, and its notes start from the stable release below it
+  (`ci/stable-latest.sh`, tested by `ci/stable-latest-test.sh`).
 - **Generated icons are committed.** Edit `assets/logo.svg` (pure vector,
   no `<text>`, no raster `<image>`: osmena's xtask builds resvg without
   font support), run `cargo xtask icons`, commit the result. Never
