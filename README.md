@@ -147,7 +147,7 @@ this repository holds only what is Chromium's.
 | Layer     | Choice                                                            |
 | --------- | ----------------------------------------------------------------- |
 | Language  | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024       |
-| Engine    | Chromium 156 through CEF (the `cef` crate 156.7), confined to `crates/nautilus-engine` |
+| Engine    | Chromium 156 through CEF (the `cef` crate 156.7): the stock binary for developer builds, CEF 156.0.31 built in `ci/cef/` with H.264 and AAC for stable; confined to `crates/nautilus-engine` |
 | Shell     | [osmena](https://github.com/thomasmost/osmena): the model, the egui 0.34 chrome on winit 0.30, the settings window, pinned by git revision |
 | Chrome GL | osmena's glutin surface (Chromium paints off screen, so the chrome owns the GL context) |
 | Pages     | CEF off-screen rendering. On macOS each tab's frame is a shared texture of Chromium's GPU process, copied on the GPU into a texture of the window's own (`accel.rs`); on Windows each tab paints BGRA frames that osmena draws as a texture |
@@ -214,7 +214,7 @@ mkdir -p ~/.local/share/cef-custom && cd ~/.local/share/cef-custom
 gh release download cef-156.0.31-r1 --repo thomasmost/nautilus \
   --pattern cef-macos-arm64.tar.bz2 --dir download
 mv download/cef-macos-arm64.tar.bz2 "$name"
-~/.local/share/export-cef-156/bin/export-cef-dir --force --archive "$name" \
+export-cef-dir --force --archive "$name" \
   ~/.local/share/cef-156-codecs
 export CEF_PATH=~/.local/share/cef-156-codecs
 ls "$CEF_PATH" | grep -c '^156\.'
@@ -279,8 +279,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   sample data: the build year, the `.sha1` comparison, a real two-member
   tar, the stop of a fake ninja, and `stage`'s marks with fake steps. It
   needs no build and no network, and prints `PASS` or `FAIL` for each
-  check, then `RESULT PASS` or `RESULT FAIL (n)`. CI runs it on the stable
-  path.
+  check, then `RESULT PASS` or `RESULT FAIL (n)`. CI runs it in the `gate`
+  job of every run.
 - `cargo test -p xtask` — two tests in `xtask/src/cef_pin.rs` hold the
   `cef_version` of `ci/cef/pin.toml` to the `cef` crate's version in
   `Cargo.lock`. A CEF bump fails them until the pin and the lock agree.
@@ -289,7 +289,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   of H.264 video and AAC audio, and sets its title to
   `codec smoke: PASS frames=N audio=M` only when frames and audio bytes
   were decoded. Its `FAIL` titles say why: the clip did not load or
-  decode, it played with nothing decoded, or nothing happened for 15 s. A
+  decode, `play()` was refused, it played with nothing decoded, or nothing
+  happened for 15 s. A
   build against the stock CEF binary ends in `FAIL`, having neither
   decoder. CI sets `disable-accelerated-video-decode` in
   `NAUTILUS_CHROMIUM_SWITCHES`, so the software decoders are what is
@@ -300,7 +301,9 @@ under `<dir>` instead, for a second Nautilus beside the first.
   NAUTILUS_CHROMIUM_SWITCHES="disable-accelerated-video-decode,\
 autoplay-policy=no-user-gesture-required" \
     target/release/Nautilus.app/Contents/MacOS/Nautilus \
-    --data-dir "$(mktemp -d)" --exit-after 20 "file://$PWD/ci/codec-smoke.html"
+    --data-dir "$(mktemp -d)" --exit-after 30 \
+    "file://$PWD/ci/codec-smoke.html" 2>&1 \
+    | grep -o '"codec smoke: [^"]*"'
   ```
 
   Its title is the quoted text after `codec smoke:` in the browser's log
@@ -1459,8 +1462,10 @@ run number, and it is the only kind marked "latest". Its manifest is
 `crates/nautilus/src/brand.rs`.
 
 *Developer* is built on every green push to `main`, against the stock
-CEF binary. Its release is tagged `build-N` and is a pre-release. Its
-manifest is also written to `releases/download/channel-developer/latest.toml`:
+CEF binary. Its release is tagged `build-N`; once a stable release exists
+it is made as a pre-release (`ci.yml`, the `release` job; not yet seen,
+since no push has been released after `stable-137`). Its manifest is also
+written to `releases/download/channel-developer/latest.toml`:
 the permanent pre-release `channel-developer` holds that file and
 nothing else.
 
@@ -1492,8 +1497,9 @@ disabled in it.
 A stable run that finds no CEF release for its pin fails in its gate
 job, names the release it wants (`cef-156.0.31-r1` for this tree), and
 never falls back to the stock CEF. After a CEF bump the developer channel
-moves at once, and stable follows when the CEF build has finished: about
-22 hours later for the slowest of the three chains in the first build.
+moves at once. The CEF build takes about 22 hours (the slowest of the three
+chains in the first build); the first stable run after the release holds
+its three archives, weekly or started by an admin, is built against it.
 
 A scheduled run ends early when `main` has not moved since the last stable
 release. The decision is tested by `ci/stable_gate.py --self-test`; the
@@ -1588,7 +1594,7 @@ log says which it took. The `only` input (`macos-arm64`, `macos-x64` or
 `windows-x64`) starts one target's chain alone. A single-target run
 publishes nothing.
 
-**Bumping CEF** is a numbered list:
+**Bumping CEF.**
 
 1. Bump the `cef` crate pin in the workspace `Cargo.toml` and
    `INFO.version` (the existing convention).
@@ -1602,7 +1608,7 @@ publishes nothing.
 5. Re-check every `C` entry of `docs/upstream-issues.md` (the existing
    rule).
 
-**Trying a build patch**: add the file under `ci/cef/patches/`, list it
+**Trying a build patch.** Add the file under `ci/cef/patches/`, list it
 in `patches` in the pin, and raise `recipe`. The new CEF release is built
 beside the old one, which stays. To drop the patch, revert the pin. No
 patch is applied today, and a patch is kept only with a measurement that
@@ -2041,7 +2047,5 @@ in the package; a Todo item tracks shipping them.
       build, and say which work
 - [ ] Symbols for Chromium in a stable build (`symbol_level=0` today)
 - [ ] Measure the custom CEF's speed against the stock binary
-- [ ] See the first scheduled stable run fire (it has not yet), and
-      the sixty-day switch-off
+- [ ] See the first scheduled stable run fire (it has not yet)
 - [ ] Decide the Intel macOS build before GitHub retires its runners
-- [ ] Add a build patch only with a measurement that shows it helps

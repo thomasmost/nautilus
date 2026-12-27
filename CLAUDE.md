@@ -90,10 +90,13 @@ Ninja on `PATH`:
   year, the `.sha1` comparison, a real tar, a fake ninja's stop and
   `stage`'s marks; no build and no network. It prints `RESULT PASS` or
   `RESULT FAIL (n)`.
-- The codec smoke test by hand (macOS): the bundle, with
-  `NAUTILUS_CHROMIUM_SWITCHES=disable-accelerated-video-decode,autoplay-policy=no-user-gesture-required`
-  in the environment, and `file://` followed by the absolute path of
-  `ci/codec-smoke.html` as its address; the page's title reads
+- The codec smoke test by hand (macOS): the bundle, with the two switches
+  `disable-accelerated-video-decode` and
+  `autoplay-policy=no-user-gesture-required` in `NAUTILUS_CHROMIUM_SWITCHES`,
+  comma-separated, and `--data-dir "$(mktemp -d)" --exit-after 30`; the
+  address is `file://` followed by the absolute path of
+  `ci/codec-smoke.html`, and the output is piped through `2>&1 |
+  grep -o '"codec smoke: [^"]*"'`. The page's title reads
   `codec smoke: PASS frames=… audio=…` when H.264 and AAC played, or
   `codec smoke: FAIL` otherwise. CI runs it on each stable package,
   three launches at most (`.github/workflows/ci.yml`, "Codec smoke test");
@@ -578,8 +581,8 @@ Ninja on `PATH`:
   `export-cef-dir` for the matching version, and re-checking the handler
   signatures (they are generated from CEF's headers and change between
   releases). A CEF bump also moves `ci/cef/pin.toml` (the xtask test fails
-  otherwise), which starts a CEF build on `main` (`cef.yml`); the stable
-  channel follows once that release holds its three archives.
+  otherwise), which starts a CEF build on `main` (`cef.yml`); the next stable
+  run after that release, which holds its three archives, uses it.
 - **The custom CEF is the stock one plus two arguments, and it proves it.**
   The pin is the one input: `ci/cef/build.py` reads `pin.toml` and nothing
   else. Its arguments are the stock distribution's (an official build) plus
@@ -1352,8 +1355,8 @@ The stable channel: the CEF this repository builds (`ci/cef/`), the
 weekly stable release (`stable-N`), the developer release on every push
 to `main`, and the browser's choice of channel. The work is Phases 3 to 7
 of `docs/implementation-plans/2026-12-23-stable-channel/` (the plan files
-are kept untracked). It runs from `6c56997` to `212187f`, with the code's
-last commit at `2d19d2a`.
+are kept untracked). It runs from `6c56997` to the documents commits made
+after `2d19d2a`, with the code's last commit at `2d19d2a`.
 
 **What was built, by file** (`git diff --stat 6c56997 HEAD`):
 
@@ -1393,17 +1396,18 @@ scoped patch table; every command exit 0):
   `fetch-test.sh` (19 rows): `RESULT PASS` each.
 - `python3 -I ci/stable_gate.py --self-test`: `RESULT PASS`.
 
-`212187f` (the README) and the commit that adds this section are documents
-only. The gate was not run again on them.
+The commits after `2d19d2a` are documents only. The gate was not run again
+on them.
 
 **Run**:
 
-- CEF, `cef.yml`: the `macos-arm64` chain of four stages in run
-  51823183520, whose fourth stage restored the tree and passed `verify`
-  (archive 135.6 MB). The `windows-x64` chain of three stages in run
-  51820056229, restoring the tree of run 51778815188 (archive 176.0 MB). The
-  `macos-x64` chain of four stages in run 51862148395, its first stage from
-  run 51823186270 (archive 142.3 MB).
+- CEF, `cef.yml`, from `stable-channel`: the `macos-arm64` chain was four
+  stages over earlier runs, and run 51823183520 restored stage 4's tree,
+  rebuilt 719 steps and passed `verify` (archive 135.6 MB). The
+  `windows-x64` chain of three stages in run 51820056229, restoring the tree
+  of run 51778815188 (archive 176.0 MB). The `macos-x64` chain of five
+  stages, the first in run 51823186270 and four in run 51862148395 (archive
+  142.3 MB).
 - The publishing run 51990611458, on `main`, built nothing. It was started
   with `resume_run_id` set to 51823183520, 51820056229 and 51862148395, and
   published `cef-156.0.31-r1` on 26 December 2026 as a pre-release: the three

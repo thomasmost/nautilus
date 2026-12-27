@@ -2,9 +2,10 @@
 
 All notable changes to Nautilus are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every green
-push to `main` is released as a numbered build (the README's Releases and
-updates section says how); this file keeps everything made on `main` under
-`Unreleased` rather than a heading per build.
+push to `main` is released as a developer build, and the weekly run as a
+stable one (the README's Releases and updates section says how); this file
+keeps everything made on `main` under `Unreleased` rather than a heading per
+build.
 
 ## [Unreleased]
 
