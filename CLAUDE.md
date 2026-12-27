@@ -1365,6 +1365,13 @@ from `Brand::build_note`, where it read the bundle's `CFBundleVersion`,
 "(137)". The bundle's `CFBundleVersion` is still the build number. No code
 of this repository changed.
 
+**Run**: the push of `1f028a5` to `main` (run 52172565814, green at the
+first attempt) released `build-138` as a pre-release, the first developer
+release since a stable one exists; `stable-137` kept "Latest", the stable
+manifest still names build 137 and `channel-developer`'s names build 138.
+So "the next push to `main` is released as a pre-release", listed as not
+verified below, has now been seen.
+
 **Not verified**: the panel on screen (no script can click the menu on this
 Mac); the owner's to look at once a build with it is installed.
 
