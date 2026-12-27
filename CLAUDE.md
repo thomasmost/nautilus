@@ -1448,6 +1448,10 @@ on them.
   `6c56997`, so they are not claimed here. `ci/edit-keys/check.py`,
   `ci/side-panel/panel.sh panel` and `ci/memory/run.sh` did not get a clean
   pass in this work; the cause was not looked into.
+- On 2026-12-27 a bundle built against the stock CEF binary on this Mac
+  (Apple silicon) printed `codec smoke: FAIL the clip did not load or decode
+  (media error 4)` for `ci/codec-smoke.html`, as the stock build should; the
+  record is in `ci/cef/README.md`.
 
 **Not verified**:
 
