@@ -310,6 +310,12 @@ the stock distribution has them, both decoders compiled`. The archive is
 against the archive played `ci/codec-smoke.html` with hardware decoding
 off: `"codec smoke: PASS frames=20 audio=8172"`.
 
+**The stock binary.** On 2026-12-27, a bundle built against the stock CEF
+binary on this Mac (Apple silicon), whose framework is the stock one (UUID
+4C4C4467, not the 4C4C44F5 of the custom build in `cef-156-codecs`), played
+the same page and printed
+`"codec smoke: FAIL the clip did not load or decode (media error 4)"`.
+
 **What the loop fixed**, a sentence each:
 
 - depot_tools: the runner's own checkout is used and added to `PATH`
@@ -367,7 +373,9 @@ stock header's date, November 18, 2026.
 **The result.** `verify` printed `PASS …windows64_minimal.tar.bz2: the
 stock name, 704 files as the stock distribution has them, both decoders
 compiled`. The archive is 176.0 MB, ffmpeg at the same revision as the
-other two. No bundle built against it has been run yet.
+other two. The stable run 52085364669 played `ci/codec-smoke.html` against
+it, on Mesa's software OpenGL (the runner has no graphics card), and printed
+`"codec smoke: PASS frames=20 audio=8172"`.
 
 ### `macos-x64`
 
@@ -398,8 +406,9 @@ warned 1, skipped 9`, with the stock date November 17, 2026.
 
 **The result.** `verify` printed `PASS …macosx64_minimal.tar.bz2: the
 stock name, 702 files as the stock distribution has them, both decoders
-compiled`. The archive is 142.3 MB. No bundle built against it has been
-run yet.
+compiled`. The archive is 142.3 MB. The stable run 52085364669 played
+`ci/codec-smoke.html` against it and printed
+`"codec smoke: PASS frames=20 audio=8172"`.
 
 ### Publishing
 
