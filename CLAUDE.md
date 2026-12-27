@@ -581,8 +581,8 @@ Ninja on `PATH`:
   `export-cef-dir` for the matching version, and re-checking the handler
   signatures (they are generated from CEF's headers and change between
   releases). A CEF bump also moves `ci/cef/pin.toml` (the xtask test fails
-  otherwise), which starts a CEF build on `main` (`cef.yml`); the next stable
-  run after that release, which holds its three archives, uses it.
+  otherwise), which starts a CEF build on `main` (`cef.yml`); once the
+  build's release holds its three archives, the next stable run uses it.
 - **The custom CEF is the stock one plus two arguments, and it proves it.**
   The pin is the one input: `ci/cef/build.py` reads `pin.toml` and nothing
   else. Its arguments are the stock distribution's (an official build) plus

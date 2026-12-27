@@ -290,9 +290,8 @@ under `<dir>` instead, for a second Nautilus beside the first.
   `codec smoke: PASS frames=N audio=M` only when frames and audio bytes
   were decoded. Its `FAIL` titles say why: the clip did not load or
   decode, `play()` was refused, it played with nothing decoded, or nothing
-  happened for 15 s. A
-  build against the stock CEF binary ends in `FAIL`, having neither
-  decoder. CI sets `disable-accelerated-video-decode` in
+  happened for 15 s. A build against the stock CEF binary ends in `FAIL`,
+  having neither decoder. CI sets `disable-accelerated-video-decode` in
   `NAUTILUS_CHROMIUM_SWITCHES`, so the software decoders are what is
   tested, and it launches up to three times. To run it by hand against a
   bundle, from the repository root:
