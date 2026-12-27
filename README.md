@@ -1314,7 +1314,48 @@ engine glue. Each item must pass.
     button does nothing until the tab goes to another address. A
     `mailto:` link asks to open Mail (or the mail application set).
 
-Items 27 to 37 have not yet been run by hand.
+38. **The Channel row.** Settings, Updates. The Version row reads "Nautilus
+    0.1.0 (build 137, stable)" at the first stable release, and at a later
+    one the same form with that release's version and build number. The
+    Channel row reads Stable, with "A tested build, about once a week."
+    under it.
+
+39. **To Developer.** Choose Developer. Within about a minute the status
+    line reads "Downloading Nautilus", then the build's version and
+    number and a percentage, and the "Restart to update" pill appears, if
+    a developer build newer than this stable build exists. Otherwise the
+    status line reads "Nautilus is up to date." and no pill appears.
+    Restart when the pill is there. The Version row then reads "Nautilus
+    0.1.0 (build N, developer)", with N greater than the stable build's
+    number.
+
+40. **Back to Stable, and the line under the row.** Choose Stable. The
+    status reads "Nautilus is up to date." If the browser runs a developer
+    build newer than the latest stable release, a line under the Channel
+    row reads "This developer build is newer than what the stable channel
+    offers. It moves to stable at the next stable release." Where the
+    browser runs the latest stable release, that line is not shown. No
+    download starts, and nothing is installed.
+
+41. **One choice for the browser.** With a second profile open (Profiles
+    menu), open its Settings: its Channel row shows the same choice. Change
+    it there; the first profile's Settings shows the change without being
+    reopened.
+
+42. **The choice survives a restart.** Quit and start again: the row is as
+    it was left.
+
+43. **H.264 and AAC.** On a stable build, open the Google Drive preview of
+    an MP4 (the page that started this work): it plays, with sound. On a
+    developer build the same page shows its missing-codec message.
+
+44. **The next stable release.** After the next weekly run (or a manual
+    one), a browser on Stable that runs a developer build older than the
+    new stable release shows the "Restart to update" pill and, restarted,
+    its Version row reads "Nautilus 0.1.0 (build N, stable)", with N the
+    new release's build number.
+
+Items 27 to 44 have not yet been run by hand.
 
 ## Packaging
 

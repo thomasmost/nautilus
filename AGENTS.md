@@ -1453,9 +1453,9 @@ only. The gate was not run again on them.
 - The scripted runs `ci/edit-keys/check.py`, `ci/side-panel/panel.sh panel`
   and `ci/memory/run.sh` (see Run): not clean in this work, cause not looked
   into.
-- The hand checklist: the README's Manual checklist items for the update
-  channels and the codecs, which the next commit adds, are not yet performed.
-  The owner's answers are not in yet, so they stay not yet performed.
+- The hand checklist: the README's Manual checklist items 38 to 44 (the
+  update channels and the codecs) are not yet performed. The owner's answers
+  are not in yet, so they stay not yet performed.
 
 **Known and left**:
 
