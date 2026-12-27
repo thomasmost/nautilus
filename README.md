@@ -281,6 +281,14 @@ under `<dir>` instead, for a second Nautilus beside the first.
   needs no build and no network, and prints `PASS` or `FAIL` for each
   check, then `RESULT PASS` or `RESULT FAIL (n)`. CI runs it in the `gate`
   job of every run.
+- `bash ci/stable-latest-test.sh` — the trial of `ci/stable-latest.sh`, which
+  decides whether a stable release is marked "latest" and where its notes
+  start. Each of its 11 rows feeds release tags, as `gh release list` names
+  them, and a run number, and checks the two lines the script prints. The
+  rows cover an older rerun, a newer run, no stable release yet, malformed
+  tags, the order of the numbers, and a last tag with no final newline. It
+  needs no network and prints `RESULT PASS (11 rows)` or
+  `RESULT FAIL (n of 11 rows)`. CI runs it in the `gate` job of every run.
 - `cargo test -p xtask` — two tests in `xtask/src/cef_pin.rs` hold the
   `cef_version` of `ci/cef/pin.toml` to the `cef` crate's version in
   `Cargo.lock`. A CEF bump fails them until the pin and the lock agree.
@@ -1512,7 +1520,8 @@ repository's Actions tab, the workflow, and "Enable workflow", or run
 A rerun of a workflow run replaces that run's release. A rerun of an older
 stable run does not take "latest": while a newer `stable-N` release exists,
 its release is not marked "latest", and its notes start from the newest
-stable release below its own number.
+stable release below its own number. The decision is `ci/stable-latest.sh`,
+tested by `bash ci/stable-latest-test.sh`; no stable run has used it yet.
 
 ### Building CEF
 
