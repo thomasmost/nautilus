@@ -38,8 +38,10 @@ mod tests {
     }
 
     /// A CEF bump moves the `cef` crate; this fails until the pin moves
-    /// with it, since the pin is what cef.yml builds (it is started by
-    /// hand for now, so a changed pin starts nothing by itself).
+    /// with it, since the pin is what cef.yml builds. A push to `main` that
+    /// changes `ci/cef/pin.toml` or `ci/cef/patches/` starts that build
+    /// (cef.yml's `on:`), so a changed pin starts one by itself once it is
+    /// on `main`.
     #[test]
     fn the_cef_pin_names_the_cef_the_bindings_were_made_for() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
