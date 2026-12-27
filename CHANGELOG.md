@@ -11,18 +11,18 @@ updates section says how); this file keeps everything made on `main` under
 ### Added
 
 - Update channels. Settings, Updates has a Channel row: Stable (the
-  default) or Developer. For now every build is a developer build, made
-  on every change, and both channels lead to it; stable releases, built
-  weekly with H.264 and AAC, follow. The choice is the browser's, the
-  same in every profile. Settings, Updates names a build's channel in
-  its Version row: "Nautilus 0.1.0 (build 131, developer)" (osmena
-  `2e64482`).
+  default) or Developer. Stable is released weekly, built with H.264 and
+  AAC; Developer is built on every change to `main`, against the stock
+  CEF binary. The choice is the browser's, the same in every profile.
+  Settings, Updates names a build's channel in its Version row:
+  "Nautilus 0.1.0 (build 131, developer)" (osmena `2e64482`).
 - The stable channel. A stable build is made weekly, or when a
   repository admin starts one, against a CEF this repository builds
   from source with H.264 video and AAC audio (`ci/cef/`, the `CEF`
-  workflow), so those play: Google Drive's previews, and the many
-  sites that offer nothing else. It is released as `stable-<n>`, the
-  only releases marked "latest", and is what an installed browser
+  workflow), so those play: Google Drive's previews of MP4 files (not
+  yet checked by the owner), and the many sites that offer nothing
+  else. It is released as `stable-N`, the only releases marked
+  "latest", and is what an installed browser
   follows unless its Settings say Developer. A developer build, from
   every push to `main`, still uses the stock CEF binary and plays
   neither. The stable build's CEF is proved to be the one built here
@@ -50,6 +50,9 @@ updates section says how); this file keeps everything made on `main` under
 - An expanded tab folder is one shape in the strip: its chip and its
   tabs share one body, which reaches a pixel over the tabs and a pixel
   past the last (osmena `a412e6f`).
+- An installed browser moves to the stable channel on its own at the
+  first stable release, and from then on updates about weekly unless
+  Developer is chosen in Settings, Updates.
 
 ### Fixed
 

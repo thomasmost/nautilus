@@ -6,7 +6,7 @@ pages; the model, the egui chrome, and the winit application come from
 with Paladin (Servo). This repository holds only what is Chromium's: the
 engine crate and the binary that brands it.
 
-_Last updated: 2026-12-26 (the stable build's codec test on Windows runs with Mesa's software OpenGL, copied after `cargo packager` and removed after the test; see the convention "Packaging metadata"; before that, 2026-12-25, the osmena pins at `b51553e`: a failed load is reported to osmena, which draws the error page; see the convention "A failed load is reported, not replaced"; before that, 2026-12-24, the osmena pins at `2e64482`: update channels; the brand's developer manifest and `OSMENA_BUILD_CHANNEL`; `ci/update-manifest.sh` takes the channel; the release job's `channel-developer` pre-release; see the convention "Every green push to `main` is a developer release"; before that, 2026-12-23, the osmena pins at `be0a1ef`: a new tab opens beside the current one, a reopened tab goes back to its place; see the status section of that date; before that, 2026-12-22, the osmena pins at `a1887db`; a download outlives its tab and a tab opened for one closes itself: `DelegateState::close_view`, `ViewState::was_download`, `ci/downloads/run.py`, the test control's `close_tab`; see the convention "A download outlives its tab, by its browser"; before that, 2026-12-17, the osmena pins at `a412e6f`: a folder's icon, "New tab in folder", the address bar's icon; the bridge's `Folder` literals name `icon`; see the status section of that date; before that, 2026-12-15, links for another application: `on_before_browse` refuses a scheme Chromium does not show and reports `EngineEvent::ExternalLinkRequested`, `delegate::external_link`, see the convention "A link for another application is refused and reported"; before that, 2026-12-10, the passkey dialog no longer freezes the browser: osmena `8141c5a` serves an engine's wake once a pass of the event loop, C27, see the status section "the passkey dialog's freeze"; before that, the same day, shared textures only once the GPU process is proven: `gpu.rs`, `on_before_child_process_launch`, `NAUTILUS_PAINT=gpu`, C26; before that, the same day, a touchpad's pinch magnifies the page about the pointer: `pinch.rs`, `PinchObserver`, `host::pinch`, `devtools::set_page_scale`, `INFO.pinch_zoom`, the test control's `pinch`, C25; see the convention "A pinch is the page's scale, set in rounds" and the status section "the pinch"; before that, the same day, on macOS a view's frames are shared textures: `accel.rs`, `on_accelerated_paint`, `TabHost::paint_page` handing `PagePaint::Blit`, `NAUTILUS_PAINT=memory` for the old path, the memory run expecting no texture let go by such a window; see the convention "On macOS a view's pixels stay on the GPU" and the status section of 2026-12-10; before that, 2026-12-09, the Payment Request API is off, `WebPayments` in `DISABLED_FEATURES`, so Google Pay's script opens its popup: C24, see the status section of 2026-12-09; before that, 2026-12-08, the sleep question asks the page: `sleep_check.js` dispatches a `beforeunload` of its own making and keeps a tab awake only when a handler objects, where it had taken a handler's presence for unsaved work and tabs of sites that keep one never slept; `devtools::evaluate_with_command_line_api` is gone; `sleep::edit_sign` logs which sign made an edit; the macOS bundle's `CFBundleVersion` is the build number, `bundle_mac::bundle_build`; see the status section of 2026-12-08; before that, 2026-12-04, tab sleeping: osmena asks whether a tab behind another may sleep, and `TabHost::ask_sleep` answers from `sleep.rs` (`first_refusal` over what the engine knows, `page_verdict` over the page's answer) and the page script `sleep_check.js`, the question kept on `DelegateState` and settled in `Engine::spin`, a page's yes read again there (`settle_sleeps`), a `beforeunload` handler and an open opener keeping a tab awake, `chrome.tabs.discard` as `ExtensionRequest::DiscardTab`; the frame release, a view hidden for 30 s letting its frame go (`ViewState::release_frame`, `popup_pause::release_hidden_frames`) unless it is the active tab of a covered window; `ci/memory/run.sh` measuring both; see the conventions "Whether a tab may sleep is two pure decisions and one question to the page" and "A hidden view's pixels are let go after 30 seconds" and the status section of 2026-12-04, tab sleeping, frame release, redraw cost; before that, 2026-12-04, the memory run's `sleep` mode, `ci/memory/run.sh [live] [released] [minimised] [sleep]`, which puts tabs to sleep and checks the page script where it runs, and the tab sleeping figures in its README paragraph; before that, 2026-12-04, the memory run's `released` mode and its cycle of next-tab switches, `ci/memory/run.sh [live] [released] [minimised]`, the minimised window after the cycle, and its paragraph in the README; before that, 2026-12-04, the memory run's minimised window, `ci/memory/run.sh [live] [minimised]`, and its paragraph in the README; before that, 2026-12-04, the memory run's repaint tally of the idle minute, `ci/memory/run.sh`, and its paragraph after the baseline in the README; before that, 2026-12-04, the memory run, `ci/memory/run.sh`, and its baseline in the README; before that, 2026-12-03, diagnostics, released as build 109: the hand checks not yet performed; what a recorded log line prints is held by the helpers and by `log_rule.rs`, see the convention "What a page wrote is never recorded"; every `wrap_*!` handler method runs under `guard.rs`, held by a test that reads the sources (`guard::source_rule`); `main` calls `osmena_shell::diagnostics::watch_if_asked` first and hands its logger to `install_logger`; `TabHost::diagnose`, `reset_input`, `end_unresponsive` and `Engine::diagnose` over `facts.rs`; `ViewState::renderer_ended`; the `Spinning` guard; `ci/diagnostics/run.sh`; see the conventions "A handler runs under the guard" and "What a view holds is said, aged and dropped", and the status section of 2026-12-03; before that, 2026-12-01, files dragged in from another application are dropped on the page: `EngineInput::FilesHovered`, `FilesLeft`, `FilesDropped` in `host.rs`, see the convention "Drags are carried out within the view"; before that, 2026-11-29, a key the page left alone is told to the shell, `EngineEvent::KeyUnhandled` from `delegate::unhandled_key` with `input::SentKeys`, `INFO.unhandled_keys`, so osmena gives a page a shortcut's key before the browser; see the convention "A key the page left alone is reported" and the status section of 2026-11-29, a page's shortcuts first; before that, the same day, a worker's debugger reports wait for its sessions hello, and a tab is not forgotten by a hello whose probe can predate its attach, `debugger::Debuggers::judge`, see the status section of 2026-11-29, the debugger's order; before that, 2026-11-28, the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, the macOS menu bar's editing commands reach a view that has the keyboard as the keys they stand for, so the page's own handler runs first: `host::page_command`, `input::key_for_command`, the test control's `page_command` and `view_focus`, and `ci/edit-keys/check.py`, see the status section of 2026-11-28, the editing keys; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
+_Last updated: 2026-12-27 (the stable channel: `ci/cef/pin.toml`, `ci/cef/build.py`, `cef.yml` and `cef-stage.yml` build the CEF that the stable path of `ci.yml` is built against, `ci/codec-smoke.html` is run on each stable package, and the xtask's pin test (`cargo test -p xtask`) holds the pin to `Cargo.lock`; see the conventions "The custom CEF is the stock one plus two arguments, and it proves it" and "Every green push to `main` is a developer release, and the browser updates from its channel"; before that, 2026-12-26, the stable build's codec test on Windows runs with Mesa's software OpenGL, copied after `cargo packager` and removed after the test; see the convention "Packaging metadata"; before that, 2026-12-25, the osmena pins at `b51553e`: a failed load is reported to osmena, which draws the error page; see the convention "A failed load is reported, not replaced"; before that, 2026-12-24, the osmena pins at `2e64482`: update channels; the brand's developer manifest and `OSMENA_BUILD_CHANNEL`; `ci/update-manifest.sh` takes the channel; the release job's `channel-developer` pre-release; see the convention "Every green push to `main` is a developer release"; before that, 2026-12-23, the osmena pins at `be0a1ef`: a new tab opens beside the current one, a reopened tab goes back to its place; see the status section of that date; before that, 2026-12-22, the osmena pins at `a1887db`; a download outlives its tab and a tab opened for one closes itself: `DelegateState::close_view`, `ViewState::was_download`, `ci/downloads/run.py`, the test control's `close_tab`; see the convention "A download outlives its tab, by its browser"; before that, 2026-12-17, the osmena pins at `a412e6f`: a folder's icon, "New tab in folder", the address bar's icon; the bridge's `Folder` literals name `icon`; see the status section of that date; before that, 2026-12-15, links for another application: `on_before_browse` refuses a scheme Chromium does not show and reports `EngineEvent::ExternalLinkRequested`, `delegate::external_link`, see the convention "A link for another application is refused and reported"; before that, 2026-12-10, the passkey dialog no longer freezes the browser: osmena `8141c5a` serves an engine's wake once a pass of the event loop, C27, see the status section "the passkey dialog's freeze"; before that, the same day, shared textures only once the GPU process is proven: `gpu.rs`, `on_before_child_process_launch`, `NAUTILUS_PAINT=gpu`, C26; before that, the same day, a touchpad's pinch magnifies the page about the pointer: `pinch.rs`, `PinchObserver`, `host::pinch`, `devtools::set_page_scale`, `INFO.pinch_zoom`, the test control's `pinch`, C25; see the convention "A pinch is the page's scale, set in rounds" and the status section "the pinch"; before that, the same day, on macOS a view's frames are shared textures: `accel.rs`, `on_accelerated_paint`, `TabHost::paint_page` handing `PagePaint::Blit`, `NAUTILUS_PAINT=memory` for the old path, the memory run expecting no texture let go by such a window; see the convention "On macOS a view's pixels stay on the GPU" and the status section of 2026-12-10; before that, 2026-12-09, the Payment Request API is off, `WebPayments` in `DISABLED_FEATURES`, so Google Pay's script opens its popup: C24, see the status section of 2026-12-09; before that, 2026-12-08, the sleep question asks the page: `sleep_check.js` dispatches a `beforeunload` of its own making and keeps a tab awake only when a handler objects, where it had taken a handler's presence for unsaved work and tabs of sites that keep one never slept; `devtools::evaluate_with_command_line_api` is gone; `sleep::edit_sign` logs which sign made an edit; the macOS bundle's `CFBundleVersion` is the build number, `bundle_mac::bundle_build`; see the status section of 2026-12-08; before that, 2026-12-04, tab sleeping: osmena asks whether a tab behind another may sleep, and `TabHost::ask_sleep` answers from `sleep.rs` (`first_refusal` over what the engine knows, `page_verdict` over the page's answer) and the page script `sleep_check.js`, the question kept on `DelegateState` and settled in `Engine::spin`, a page's yes read again there (`settle_sleeps`), a `beforeunload` handler and an open opener keeping a tab awake, `chrome.tabs.discard` as `ExtensionRequest::DiscardTab`; the frame release, a view hidden for 30 s letting its frame go (`ViewState::release_frame`, `popup_pause::release_hidden_frames`) unless it is the active tab of a covered window; `ci/memory/run.sh` measuring both; see the conventions "Whether a tab may sleep is two pure decisions and one question to the page" and "A hidden view's pixels are let go after 30 seconds" and the status section of 2026-12-04, tab sleeping, frame release, redraw cost; before that, 2026-12-04, the memory run's `sleep` mode, `ci/memory/run.sh [live] [released] [minimised] [sleep]`, which puts tabs to sleep and checks the page script where it runs, and the tab sleeping figures in its README paragraph; before that, 2026-12-04, the memory run's `released` mode and its cycle of next-tab switches, `ci/memory/run.sh [live] [released] [minimised]`, the minimised window after the cycle, and its paragraph in the README; before that, 2026-12-04, the memory run's minimised window, `ci/memory/run.sh [live] [minimised]`, and its paragraph in the README; before that, 2026-12-04, the memory run's repaint tally of the idle minute, `ci/memory/run.sh`, and its paragraph after the baseline in the README; before that, 2026-12-04, the memory run, `ci/memory/run.sh`, and its baseline in the README; before that, 2026-12-03, diagnostics, released as build 109: the hand checks not yet performed; what a recorded log line prints is held by the helpers and by `log_rule.rs`, see the convention "What a page wrote is never recorded"; every `wrap_*!` handler method runs under `guard.rs`, held by a test that reads the sources (`guard::source_rule`); `main` calls `osmena_shell::diagnostics::watch_if_asked` first and hands its logger to `install_logger`; `TabHost::diagnose`, `reset_input`, `end_unresponsive` and `Engine::diagnose` over `facts.rs`; `ViewState::renderer_ended`; the `Spinning` guard; `ci/diagnostics/run.sh`; see the conventions "A handler runs under the guard" and "What a view holds is said, aged and dropped", and the status section of 2026-12-03; before that, 2026-12-01, files dragged in from another application are dropped on the page: `EngineInput::FilesHovered`, `FilesLeft`, `FilesDropped` in `host.rs`, see the convention "Drags are carried out within the view"; before that, 2026-11-29, a key the page left alone is told to the shell, `EngineEvent::KeyUnhandled` from `delegate::unhandled_key` with `input::SentKeys`, `INFO.unhandled_keys`, so osmena gives a page a shortcut's key before the browser; see the convention "A key the page left alone is reported" and the status section of 2026-11-29, a page's shortcuts first; before that, the same day, a worker's debugger reports wait for its sessions hello, and a tab is not forgotten by a hello whose probe can predate its attach, `debugger::Debuggers::judge`, see the status section of 2026-11-29, the debugger's order; before that, 2026-11-28, the engine tells the bridge's state of each tab it makes and lets go of, `BridgeState::tab_made` and `tab_gone`: a worker's `stripOf` waits for the strip of a tab the shell has not described yet, a closed tab keeps its id until the strip without it is published, and the test control clicks for the window's active tab, `front_tab`, see the status section of 2026-11-28, the panel suite's three races; before that, the same day, the macOS menu bar's editing commands reach a view that has the keyboard as the keys they stand for, so the page's own handler runs first: `host::page_command`, `input::key_for_command`, the test control's `page_command` and `view_focus`, and `ci/edit-keys/check.py`, see the status section of 2026-11-28, the editing keys; before that, the same day, a web page framed in a side panel reaches its extension as the panel does: `runtime.onMessageExternal` is wrapped beside `onMessage` in `js/runtime.js`, a sender whose tab is a panel's arrives without `sender.tab`, and one whose tab id the context does not know waits for the engine's word, see the status section of 2026-11-28, the panel's handshake; before that, 2026-11-27, the last round on the side panel branch: each namespace is installed in its own guard and refused when it cannot be put in (`js/refuse.js`), `commands` is replaced in place and not pinned (`defineInPlace`, C19 now seen), a panel's first message is held until its worker knows the panel (`js/page_report.js`, `bridge.told`), a worker's tab calls wait for the tabs' real ids (`BridgeState::worker_call`), and the scripts' behaviour is checked in `bridge_check.mjs`, not by reading their text; before that, the same day, extension side panels, tab groups as folders and extension shortcuts: a side panel is one more view of the tab host (`panel.rs`, `TabHost::create_view`), `chrome.sidePanel`, `chrome.tabGroups` and `chrome.commands` are answered by the bridge, every replaced namespace but `commands` is pinned on `chrome` and on `browser` (`pin` in `js/core.js`, C19), a debugger attached from an extension's page is reported, `ci/side-panel/panel.sh` is the scripted run, and the Claude extension's panel opened in a real run, see the status section of 2026-11-27, the extension side panel; before that, 2026-11-24, Chromium's own PDF viewer is not bridged: `pages::CHROMIUM_OWN`, see the status section of 2026-11-24, the PDF viewer; before that, 2026-11-23, Chromium 156: the `cef` pin is 156.7.0, see the status section of 2026-11-23, Chromium 156; before that, the same day, three Chromium features are off after Thorium's defaults, and a feature list is added to, never replaced: `DISABLED_FEATURES` and `add_to_list_switch` in `engine.rs`, C18, see the status section of 2026-11-23, the performance review; before that, the same day, the default profile is pinned to `Default/`: `--profile-directory=Default`, or Chromium hands the global context the profile used last, see the status section of 2026-11-23, the shared cookies, and C17; before that, the same day, a tab shown again is given a new surface: every way of showing a view goes through `delegate::show_view`, and the bridge's hidden pages are told they are hidden for as long as they live, see the status section of 2026-11-23, the frozen tabs, and C16; before that, the same day, a `<select>` opens with a second window open and an extension installed, see the status section of 2026-11-23, `<select>` with two windows and an extension, whose pausing of the bridge's pages the later change replaced; before that, 2026-11-22, a `<select>` opens with more than one window open: `popup_pause.rs` tells the other tab views they are hidden while a popup widget is open, see the status section of 2026-11-22 and C15; before that, 2026-11-19, every profile in one process: one `Runtime` (CEF) per process and an `Engine` per open profile, each profile but the default one a request context under the default profile's `chromium/`, see the status section of 2026-11-19, one process; before that, the relay and the tab probe choose their own DevTools message ids, see the status section of 2026-11-19, the message ids; before that, the scripted runs' hooks are behind the `test-hooks` cargo feature and in no packaged build, see the status section of 2026-11-19, the test hooks; before that, a worker's tab cache follows the tabs the engine opens, renames and closes, `js/runtime.js` with `js/core.js` `tap`, so `sender.tab` carries the strip's fields from an extension page's first message; see the status section of 2026-11-19, the sender's strip; before that, review 1 of Phase 5: extensions without a worker are served through their pages, listeners are kept per context, the bridge's ports are taken by address, the copy replacement and the migration are ordered, the capture reads only web and extension pages, page calls and screenshots are bounded; see the status section of 2026-11-19, review 1 of Phase 5; before that, an extension page reports its own Chromium tab id to the engine, `bridge/js/page_report.js` and `bridge/table.rs` `report`, so its row exists and `sender.tab` carries the strip's fields; a worker's call that finds no listener is sent again, `bridge/js/bridge.js` `resend`, so the restored launch's first call is answered; an extension page's namespaces are installed at its first document change, `bridge/js/page_defer.js`, because Chromium defines `chrome` in the page after its context is created; the browser no longer traps on the page; a page's calls are held for their tab and for their extension (`BridgeState::page_call`), so the scripted run passes 66 of its checks, see the status section of 2026-11-18 (page-call holds); before that, Phase 5, Task 13: the scripted run `ci/side-panel/phase5.py` is a command; its two passes stop at an extension page opened as a tab (no bridge in it, and a SIGTRAP in the browser process); the regression modes pass on the Phase 5 build, and a delivered event starts a stopped listening worker; before that, Phase 5, Task 12: extension pages are bridged on their own page lane (`bridge/pages.rs`), not the relay page or the helper's pages; the page's port is not hidden and its `chrome.debugger` calls are not reported; before that, review cycle 6 of the side panel's Phase 1: a worker-target change asks its relay which worker it reaches, and the answer decides (`policy::asks_on`, `policy::after_ask`); the two-refresh grace is gone; `identify` rejects in a zombie page; before that, review cycle 5 of the side panel's Phase 1: a worker-target change waits for a hello received after it (`policy::WorkerWatch`), the "hidden again" line on every forget, the hello's whole chain bounded at 2 s; before that, review cycle 4 of the side panel's Phase 1: the debugger rule (uncertainty never forgets), the three-state hello, the worker-target detector with its grace, the list hold and `relay_eval` controls, the zombie, idle and stop provocations; before that, review cycle 3 of the side panel's Phase 1: a worker's identity and debugger sessions, a hidden page given up after five openings, the harness's reload, stop and broken provocations; before that, review cycle 2 of the side panel's Phase 1: the harness judges each launch, relays reopen on the engine's turn, page loss and debugger reports by targetId, the Windows control-directory rule, the test extension probes onConnect; before that, 2026-11-17 the extension bridge's spike (a loader ahead of an extension's worker, a relay page, the tab-id table) and the message pump's fallback tick; before that a page's request for the microphone or the
 camera is answered through osmena's dialog; popups are browsers
 Chromium creates, so `window.open` keeps its opener; before that blocked sites over Chromium's before-browse
 hook (osmena's list and block page); before that osmena's restored tabs warmed one by one
@@ -25,7 +25,7 @@ Cargo workspace (Rust 1.97.1 pinned in `rust-toolchain.toml`, edition 2024).
 | ------------------------ | ---------- |
 | `crates/nautilus-engine` | `nautilus-engine` — the only crate that imports `cef`. Implements `osmena_engine::Engine` (`engine.rs`: `run_subprocess`, `Engine`, the message-pump bridge, `INFO`) and `osmena_engine::TabHost` (`host.rs`: the tabs of one window, each a windowless browser, handing the shell `PagePaint::Frame`s, and the page commands). `delegate.rs` turns CEF handlers into `EngineEvent`s (the context menu and downloads among them), `frame.rs` composes a tab's BGRA pixels with the popup widget, `accel.rs` keeps a view's pixels on the GPU where Chromium hands shared textures (macOS), `input.rs` and `keycodes.rs` turn `EngineInput` into CEF events, `devtools.rs` opens a tab's developer tools, `mac_app.rs` gives winit's `NSApplication` the protocol CEF requires. `guard.rs` runs the body of every CEF handler method under `catch_unwind` (`run`, `run_or`; its rule is a test that reads the sources), and `facts.rs` is the pure half of what a view and the engine report to osmena's snapshot. `extensions.rs` drives Chromium's extension system through a hidden `chrome://extensions` page (`crx.rs` reads store downloads), `popup.rs` opens an action's popup in an owned window, `store.rs` reroutes the Chrome Web Store's own install buttons to the manager from inside the renderer. `panel.rs` is a side panel's pure half (its page's address, a size per view, what a panel's view reports, the registry of open panels) and `commands.rs` an extension's keyboard commands (the manifest's shortcut as a chord, `commands.getAll`'s text). `bridge/` puts a script ahead of an extension's service worker (`rewrite.rs`, `install.rs`), reaches it through a relay page in a hidden browser (`relay.rs`), and joins tab ids with a helper extension's DevTools targets (`table.rs`); it answers `chrome.tabs`, `windows`, `tabGroups` and `commands` from the strip the shell publishes (`hub.rs`, `state.rs`, `router.rs`, `differ.rs`, `groups.rs`) and `chrome.sidePanel` from the engine's own stores (`side_panel.rs`), in workers and in extension pages (`pages.rs`), with the scripts under `bridge/js/`; `docs/bridge-protocol.md` has the messages. |
 | `crates/nautilus`        | `nautilus` — the binary: `brand.rs` (the `Brand`), `main.rs` (the exit watcher's dispatch, then Chromium's helper processes, then the logger handed to osmena's recorder, clap, and `osmena_shell::run`), `helper.rs` (the `nautilus-helper` bin for macOS), `build.rs` (the Windows icon resource), and the cargo-packager metadata in its `Cargo.toml`. |
-| `xtask`                  | `cargo xtask icons`, through `osmena-xtask`, and `cargo xtask bundle-mac` (`bundle_mac.rs`: the macOS app bundle). |
+| `xtask`                  | `cargo xtask icons`, through `osmena-xtask`, and `cargo xtask bundle-mac` (`bundle_mac.rs`: the macOS app bundle). `cargo test -p xtask` holds `ci/cef/pin.toml`'s `cef_version` to the `cef` crate's version in `Cargo.lock` (`cef_pin.rs`). |
 
 The osmena crates (`osmena-core`, `osmena-engine`, `osmena-shell`,
 `osmena-xtask`) are git dependencies pinned by revision in the workspace
@@ -77,6 +77,27 @@ Ninja on `PATH`:
 - `cargo clippy --workspace --all-targets -- -D warnings` — lint.
 - `cargo fmt --all` — format; CI runs `cargo fmt --all --check`.
 - `cargo xtask icons` — regenerate `assets/icons/` from `assets/logo.svg`.
+- `python3 -I ci/cef/build.py stage --target T --work DIR --stop-at EPOCH`,
+  and `sync`, `headers`, `build`, `distrib` and `verify` with `--target T
+  --work DIR` (`build` takes `--stop-at EPOCH` too; `stage` runs whatever
+  comes next): the CEF build of `ci/cef/pin.toml`, one step at a time. `T`
+  is `macos-arm64`, `macos-x64` or `windows-x64`; `DIR` is a short build tree
+  with about 150 GB free. Exit 0 done, 1 a step or check failed, 2 the run
+  could not be made, 3 the time was spent with work left (`build` and
+  `stage`). `name`, `tag`, `recipe-id`, `patch-names` and `pin-value KEY`
+  print what the pin says (`ci/cef/README.md`, "Running a step by hand").
+- `python3 -I ci/cef/build.py --self-test` — the pure functions, the build
+  year, the `.sha1` comparison, a real tar, a fake ninja's stop and
+  `stage`'s marks; no build and no network. It prints `RESULT PASS` or
+  `RESULT FAIL (n)`.
+- The codec smoke test by hand (macOS): the bundle, with
+  `NAUTILUS_CHROMIUM_SWITCHES=disable-accelerated-video-decode,autoplay-policy=no-user-gesture-required`
+  in the environment, and `file://` followed by the absolute path of
+  `ci/codec-smoke.html` as its address; the page's title reads
+  `codec smoke: PASS frames=… audio=…` when H.264 and AAC played, or
+  `codec smoke: FAIL` otherwise. CI runs it on each stable package,
+  three launches at most (`.github/workflows/ci.yml`, "Codec smoke test");
+  on Windows CI runs it with Mesa's software OpenGL beside the binary.
 - Packaging (see `README.md`): `cargo build --release -p nautilus`, then
   `cargo packager --release -p nautilus` (Windows), or `cargo xtask
   bundle-mac` (macOS; CI zips the bundle, runs it once as a smoke test
@@ -556,7 +577,32 @@ Ninja on `PATH`:
   crate pin in the workspace `Cargo.toml` and `INFO.version`, re-running
   `export-cef-dir` for the matching version, and re-checking the handler
   signatures (they are generated from CEF's headers and change between
-  releases).
+  releases). A CEF bump also moves `ci/cef/pin.toml` (the xtask test fails
+  otherwise), which starts a CEF build on `main` (`cef.yml`); the stable
+  channel follows once that release holds its three archives.
+- **The custom CEF is the stock one plus two arguments, and it proves it.**
+  The pin is the one input: `ci/cef/build.py` reads `pin.toml` and nothing
+  else. Its arguments are the stock distribution's (an official build) plus
+  the two that compile H.264 and AAC, `proprietary_codecs=true` and
+  `ffmpeg_branding=Chrome`, and `symbol_level=0`, which leaves out the
+  symbols. No patch is applied. `verify` checks
+  three things, each for a reason. The archive carries the stock name,
+  which the `cef` crate's version check reads and `export-cef-dir` needs.
+  Every file under `include/`, `libcef_dll/`, `cmake/` and the top
+  `CMakeLists.txt` is byte for byte the stock file, since cef-rs's bindings
+  are generated from the stock headers; the build year is `stock_year` in
+  the pin, so a build passes only in the calendar year its stock archive
+  was built in. Both codec decoders are compiled, because a build without
+  the codec arguments and ffmpeg's ninja files looks the same from outside.
+  The `headers` step checks the generated headers before the build, so a
+  difference is found on the first day rather than at `verify`. A chain is
+  stages (`cef.yml`, `cef-stage.yml`): each restores the tree of the stage
+  before, runs `build.py stage` to a budget of 300 minutes, and either saves
+  its tree (`running`), or verifies, uploads the archive and reports `done`,
+  or reports `failed` with its tree saved. `resume_run_id` carries a chain
+  on from the archive or the saved tree of the listed runs. Archives are
+  kept 14 days and saved trees 7. The self-test
+  (`python3 -I ci/cef/build.py --self-test`) checks the pure parts.
 - **macOS runs from the bundle, and the bundle's names matter.**
   Chromium derives the helper apps' paths from the main executable's
   file name (`<Name> Helper.app` beside the framework, then the
@@ -1085,10 +1131,14 @@ Ninja on `PATH`:
   (`engine.rs`), in the browser process only; the defaults are
   `DISABLED_FEATURES`, each with the reason and the Thorium patch it
   follows, or, for one whose UI a windowless browser cannot show
-  (`WebPayments`, C24), the failure it removes. A source patch of Thorium's can be followed only where a
-  feature or a switch reaches the same code: Nautilus ships CEF's
-  binary, so nothing of Thorium's build (`-O3`, AVX, ThinLTO, PGO) or
-  of its source changes applies. Add a feature only with a run that
+  (`WebPayments`, C24), the failure it removes. A source patch of Thorium's
+  can be followed only where a feature or a switch reaches the same code.
+  Stable now ships a CEF built here, with the stock arguments plus the two
+  codec arguments and no patch; a build patch goes through `patches` in the
+  pin with a raised `recipe`, and is kept only with a measurement. Thorium's
+  build (`-O3`, AVX, ThinLTO, PGO) applies to neither channel, and the
+  developer channel is still the stock binary, so a source patch is never
+  something both channels have. Add a feature only with a run that
   shows its effect (a page probe, or a network log:
   `NAUTILUS_CHROMIUM_SWITCHES=log-net-log=<file>`).
 - **DirectComposition is off.** With it on, the GPU process crashes
@@ -1141,6 +1191,21 @@ Ninja on `PATH`:
   kills every `nautilus.exe`, so the restart closes other profiles'
   windows too. Keep the asset names the release job lists in step with
   the package job's uploads.
+- **A stable run is the weekly or admin run of the same workflow on
+  `main`, against the CEF this repository built.** Its `gate` job
+  (`ci/stable_gate.py`, tested by its `--self-test`) refuses a manual run
+  that the actor does not start as a repository admin, ends a scheduled run
+  early when `main` has not moved since the last stable release, and stops
+  a run whose pin's CEF release does not hold the four files (the three
+  archives and `SHA256SUMS`). It never falls back to stock CEF. The package
+  job downloads the archive with `ci/cef/fetch.sh` and checks it against
+  `SHA256SUMS`; `CEF_DOWNLOAD_URL` is set to `http://127.0.0.1:9`, an
+  address that cannot answer, so a download of CEF fails and is not made
+  silently; and
+  a step proves the packaged CEF is the archive's. The build is stamped
+  `OSMENA_BUILD_CHANNEL=stable`. The codec smoke test runs on the packaged
+  browser (`ci/codec-smoke.html`), and the release is `stable-N`, marked
+  "latest".
 - **Generated icons are committed.** Edit `assets/logo.svg` (pure vector,
   no `<text>`, no raster `<image>`: osmena's xtask builds resvg without
   font support), run `cargo xtask icons`, commit the result. Never
@@ -1280,6 +1345,161 @@ A task is complete only when:
   issues Nautilus depends on and the features each one blocks. Add an entry
   when a bug or feature turns out to be upstream; re-check every `C` entry
   on a CEF bump.
+
+## Status and handoff (2026-12-27, the stable channel)
+
+The stable channel: the CEF this repository builds (`ci/cef/`), the
+weekly stable release (`stable-N`), the developer release on every push
+to `main`, and the browser's choice of channel. The work is Phases 3 to 7
+of `docs/implementation-plans/2026-12-23-stable-channel/` (the plan files
+are kept untracked). It runs from `6c56997` to `212187f`, with the code's
+last commit at `2d19d2a`.
+
+**What was built, by file** (`git diff --stat 6c56997 HEAD`):
+
+- `.github/workflows/ci.yml`: the gate, the stable path (the CEF fetch with
+  no fallback, the codec smoke test on macOS and Windows, the channel), the
+  `stable-N` release, and the weekly `schedule` (Tuesdays, 07:23 UTC).
+- `.github/workflows/cef.yml` (new): the CEF gate, the chains of stages for
+  the three targets, the verdict and the publish job.
+- `.github/workflows/cef-stage.yml` (new): one stage of a chain, on a runner.
+- `ci/cef/build.py` (new), `pin.toml`, `README.md`, `fetch.sh`,
+  `same-binary.sh`, `resume.sh`, `tree.sh`, `verdict.sh`, `release-notes.sh`,
+  `release-files.sh`, `windows-prepare.sh`, `patches/` (empty), and the
+  trials `fetch-test.sh`, `resume-test.sh`, `verdict-test.sh`,
+  `release-test.sh`, `same-binary-test.sh` (all new).
+- `ci/stable_gate.py` (new, with its `--self-test`); `ci/update-manifest.sh`
+  (the channel as an argument).
+- `ci/codec-smoke.html` and `ci/codec-smoke.mp4` (new).
+- `xtask/src/cef_pin.rs` (new: the pin test); `xtask/src/main.rs`;
+  `xtask/src/bundle_mac.rs` (two lines).
+- `crates/nautilus/src/brand.rs`: the channel and the developer manifest.
+- `crates/nautilus-engine/src/delegate.rs`: a failed load is reported to
+  osmena (`0dc135e`, merged from `main`).
+- `Cargo.toml` and `Cargo.lock`: the osmena pins (`2e64482`, then
+  `b51553e`); `.gitattributes` (new, 11 lines).
+- `README.md`, `CHANGELOG.md`, `CLAUDE.md`, `AGENTS.md`.
+
+**Verified** (the Mac, at `2d19d2a`, against the osmena worktree through a
+scoped patch table; every command exit 0):
+
+- `cargo fmt --all --check`.
+- `cargo clippy --workspace --all-targets -- -D warnings`, with and without
+  `--all-features`.
+- `cargo test --workspace`: nautilus-engine 527 passed, xtask 6; with
+  `--all-features`, 541 and 6.
+- `python3 -I ci/cef/build.py --self-test`: `RESULT PASS`.
+- `ci/cef/verdict-test.sh`, `resume-test.sh`, `release-test.sh` and
+  `fetch-test.sh` (19 rows): `RESULT PASS` each.
+- `python3 -I ci/stable_gate.py --self-test`: `RESULT PASS`.
+
+`212187f` (the README) and the commit that adds this section are documents
+only. The gate was not run again on them.
+
+**Run**:
+
+- CEF, `cef.yml`: the `macos-arm64` chain of four stages in run
+  51823183520, whose fourth stage restored the tree and passed `verify`
+  (archive 135.6 MB). The `windows-x64` chain of three stages in run
+  51820056229, restoring the tree of run 51778815188 (archive 176.0 MB). The
+  `macos-x64` chain of four stages in run 51862148395, its first stage from
+  run 51823186270 (archive 142.3 MB).
+- The publishing run 51990611458, on `main`, built nothing. It was started
+  with `resume_run_id` set to 51823183520, 51820056229 and 51862148395, and
+  published `cef-156.0.31-r1` on 26 December 2026 as a pre-release: the three
+  archives, `SHA256SUMS`, the three `args-*.gn` files, the three
+  `ffmpeg-revision-*.txt` files and `pin.toml`.
+- Run 52007291083, on `main` with no input, was green and did nothing: its
+  gate printed "the release cef-156.0.31-r1 already holds all three archives:
+  nothing to do (force builds it again)".
+- Stable rehearsals of `ci.yml` from `stable-channel` (publishing nothing):
+  52007288127 failed in all three package jobs (`fetch.sh` gave
+  `export-cef-dir` a relative destination; fixed in `cc1a2e8`); 52008901711
+  passed on both macOS targets and failed the Windows codec test ("egui_glow
+  requires opengl 2.0+": the runner has no graphics card; fixed with Mesa's
+  software OpenGL in `d33a080`, `b850549` and `6fc4fcd`); 52018205126 at
+  `b850549` was green on all three targets.
+- 2026-12-27: `main` was fast-forwarded to `2d19d2a`. Its push run 52082577775
+  released `build-136` (developer; `channel-developer` holds build 136). The
+  stable run 52085364669 on `main` at `2d19d2a` released `stable-137`,
+  "Nautilus 0.1.0 (build 137, stable)", marked latest, with seven assets;
+  `releases/latest/download/latest.toml` has `build = 137` and
+  `channel = "stable"`. Both runs needed re-runs only because GitHub did not
+  assign a macOS arm64 runner to the `package macos-15` job (the developer
+  run once, the stable run three times); nothing failed.
+- In the stable run, on each of the three targets: the archive matched
+  `SHA256SUMS`; "the packaged CEF is the archive's"; the start line read
+  `running Nautilus 0.1.0 (build 137, stable); following the stable channel`;
+  and attempt 1 of the codec smoke test read
+  `"codec smoke: PASS frames=20 audio=8172"`. The Windows codec test ran with
+  Mesa's llvmpipe, copied beside the binary after `cargo packager` and removed
+  after the test; no exemption was needed.
+- Phase 3's scripted runs are not recorded in the tree or in `git log` since
+  `6c56997`, so they are not claimed here. `ci/edit-keys/check.py`,
+  `ci/side-panel/panel.sh panel` and `ci/memory/run.sh` did not get a clean
+  pass in this work; the cause was not looked into.
+
+**Not verified**:
+
+- The owner's installed browser taking build 137, and a real Google Drive
+  preview of an MP4 (asked 2026-12-27; no answer yet).
+- Windows by hand. The codec test ran on Windows in CI only.
+- The scheduled trigger: it has never fired.
+- The "ends early when `main` has not moved" path: run only by
+  `ci/stable_gate.py --self-test`.
+- That the next push to `main` is released as a pre-release.
+- HEVC, WebRTC with H.264 or H.265, and H.264 encoding (OpenH264).
+- Any speed measurement, stock CEF against the custom one.
+- The scripted runs `ci/edit-keys/check.py`, `ci/side-panel/panel.sh panel`
+  and `ci/memory/run.sh` (see Run): not clean in this work, cause not looked
+  into.
+- The hand checklist: the README's Manual checklist items for the update
+  channels and the codecs, which the next commit adds, are not yet performed.
+  The owner's answers are not in yet, so they stay not yet performed.
+
+**Known and left**:
+
+- The chain is the fragile part. A lost runner, or a runner image that
+  changes mid-chain, breaks it; `resume_run_id` is why a break costs one
+  stage. A stage that ends inside the framework's link loses that link, which
+  its budget does not foresee (the `macos-x64` chain's stage 3, relinked in
+  stage 4).
+- Runner images move. Free disk and the Xcode and Visual Studio versions
+  change; GitHub's macOS arm64 runner sometimes drops a job ("not acquired by
+  Runner"), remedied by re-running the failed jobs.
+- Intel macOS ends in the autumn of 2027. CEF is cross-built from the arm64
+  runner; the Nautilus binary and its smoke test still use the Intel runner.
+- CEF 156.0.34 and later ship as `.tar.xz`, which `download-cef` 3.0.1 cannot
+  read. The custom build writes `.tar.bz2`; the stock path needs a newer `cef`
+  crate.
+- A CEF bump takes a day before stable can follow. The developer channel
+  moves at once; a stable run in between fails on the missing release, by
+  design, and names the tag it wants.
+- GitHub switches a scheduled workflow off after sixty days without activity
+  in a public repository; the README says how to switch `ci.yml` back on.
+- No symbols for the custom CEF (`symbol_level=0`), so a crash inside
+  Chromium on stable is not symbolised.
+- No speed measurement. The arguments are the stock ones plus the codecs, so
+  none is expected.
+- The `thinlto_optimize_max` question for CEF's library target, which the
+  design raises (`docs/design-plans/2026-12-23-stable-channel.md`). Nobody
+  has looked at the first build's link line: its log shows ninja's step
+  names, not the link's command line, so the LTO level was not read.
+- The build year: a custom build passes `verify` only in the calendar year
+  its stock archive was built in. From 1 January a custom build needs a CEF
+  bump first (the `cef` crate pin, `ci/cef/pin.toml` and `INFO.version`, to a
+  CEF version whose stock archive was built that year); archives already
+  published stay valid (`ci/cef/README.md`, "The build year").
+- A Windows machine without OpenGL 2.0 gets a browser that hangs at start: a
+  panic in `osmena_shell::window::BrowserWindow::open`, and the process does
+  not exit. This is older than this work and osmena's.
+- The packaged application does not carry CEF's `LICENSE.txt` or Chromium's
+  `CREDITS.html`; they are in each CEF archive and the release only (a Todo
+  item).
+- Patents: stable builds are public releases with ffmpeg's H.264 and AAC
+  decoders, the owner's decision of 2026-12-23 (the README's "Patents").
+  The switch also turns on OpenH264 encoding, H.264 and H.265 in WebRTC, and
+  HEVC through the system's decoders; none of them was tried.
 
 ## Status and handoff (2026-12-23, the osmena pins at `be0a1ef`)
 
