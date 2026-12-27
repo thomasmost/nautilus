@@ -35,6 +35,10 @@ build.
 
 ### Changed
 
+- On macOS, "About Nautilus" names the build as Settings does: "Version
+  0.1.0 (build 137, stable)", or "(build 137, developer)", where it showed
+  the number alone; a build made by hand reads "(local build)" (osmena
+  f40b8b0).
 - A page that does not load gets a proper error page. The address bar
   keeps the address that was typed (it showed a long `data:` address), the
   page says what went wrong in plain words, Try Again loads the address
