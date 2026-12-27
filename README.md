@@ -283,11 +283,11 @@ under `<dir>` instead, for a second Nautilus beside the first.
   job of every run.
 - `bash ci/stable-latest-test.sh` — the trial of `ci/stable-latest.sh`, which
   decides whether a stable release is marked "latest" and where its notes
-  start. Each of its 11 rows feeds release tags, as `gh release list` names
-  them, and a run number, and checks the two lines the script prints. The
-  rows cover an older rerun, a newer run, no stable release yet, malformed
-  tags, the order of the numbers, and a last tag with no final newline. It
-  needs no network and prints `RESULT PASS (11 rows)` or
+  start. Each of its 11 rows feeds release tags, one a line as the Release
+  step reads them, and a run number, and checks the two lines the script
+  prints. The rows cover an older rerun, a newer run, no stable release
+  yet, malformed tags, the order of the numbers, and a last tag with no
+  final newline. It needs no network and prints `RESULT PASS (11 rows)` or
   `RESULT FAIL (n of 11 rows)`. CI runs it in the `gate` job of every run.
 - `cargo test -p xtask` — two tests in `xtask/src/cef_pin.rs` hold the
   `cef_version` of `ci/cef/pin.toml` to the `cef` crate's version in

@@ -1479,9 +1479,11 @@ xtask 6. Not run again on that tree: clippy and the tests with
   `ci/stable_gate.py --self-test`.
 - The Release step's use of `ci/stable-latest.sh` (a rerun of an older stable
   run left unmarked, and notes from the stable release below it): run only by
-  `ci/stable-latest-test.sh`, which feeds it the tags in the form the step's
-  `gh api` call gives them; the step's `gh` calls have been run neither with
-  a stub nor against GitHub, and no stable run has used it.
+  `ci/stable-latest-test.sh` and, on the Mac, as the step's own text under
+  the runner's shell flags with a stub `gh` (bash 3.2, with a stand-in for
+  `readarray`), which showed the `gh release create` call for an older
+  rerun, the same number, a newer run and no stable release yet. The step
+  has not been run against GitHub, and no stable run has used it.
 - That the next push to `main` is released as a pre-release.
 - HEVC, WebRTC with H.264 or H.265, and H.264 encoding (OpenH264).
 - Any speed measurement, stock CEF against the custom one.
