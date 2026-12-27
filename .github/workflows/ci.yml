@@ -45,15 +45,17 @@ jobs:
         with:
           python-version: "3.12"
       # The scripts that guard the stable path, each with its own trials:
-      # stable_gate's self-test, build.py's self-test, fetch-test.sh and
-      # same-binary-test.sh. The Mach-O rows of same-binary-test.sh are
-      # skipped off macOS, as they should be here.
+      # stable_gate's self-test, build.py's self-test, fetch-test.sh,
+      # same-binary-test.sh and the stable release's "latest" decision.
+      # The Mach-O rows of same-binary-test.sh are skipped off macOS, as
+      # they should be here.
       - name: The stable path's trials
         run: |
           python3 -I ci/stable_gate.py --self-test
           python3 -I ci/cef/build.py --self-test
           bash ci/cef/fetch-test.sh
           bash ci/cef/same-binary-test.sh
+          bash ci/stable-latest-test.sh
       - name: Decide
         id: decide
         shell: bash
@@ -674,16 +676,27 @@ jobs:
           readarray -t files <<< "$FILES"
           if [ "$CHANNEL" = stable ]; then
             # The stable channel: the only releases marked "latest", so
-            # releases/latest/download/latest.toml is its manifest. Its
-            # notes run from the stable release before it.
-            previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 20 --json tagName \
-              --jq '[.[].tagName | select(startswith("stable-"))][0] // ""')
+            # releases/latest/download/latest.toml is its manifest. A rerun
+            # of an older run is not marked "latest" while a newer stable
+            # release exists, and its notes start from the newest stable
+            # release below its own number (ci/stable-latest.sh, tested by
+            # ci/stable-latest-test.sh). Every release is read, not the
+            # newest twenty: developer builds could push the stable ones out.
+            tags=$(gh api "repos/$REPOSITORY/releases" --paginate --jq '.[].tag_name')
+            decision=$(printf '%s\n' "$tags" | bash ci/stable-latest.sh "$RUN_NUMBER")
+            latest=$(sed -n 's/^latest=//p' <<< "$decision")
+            previous=$(sed -n 's/^previous=//p' <<< "$decision")
             notes=(--generate-notes)
             [ -n "$previous" ] && notes+=(--notes-start-tag "$previous")
+            mark=(--latest)
+            if [ "$latest" = false ]; then
+              mark=(--latest=false)
+              echo "a newer stable release exists; build $RUN_NUMBER is older, so its release is not marked latest"
+            fi
             gh release create "$tag" \
               --target "$SHA" \
               --title "Nautilus $VERSION (build $RUN_NUMBER, stable)" \
-              "${notes[@]}" --latest \
+              "${notes[@]}" "${mark[@]}" \
               latest.toml "${files[@]}"
           else
             # Stable releases alone are "latest" once one exists. Until
