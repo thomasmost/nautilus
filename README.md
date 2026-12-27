@@ -160,6 +160,7 @@ this repository holds only what is Chromium's.
 crates/
   nautilus-engine/  CEF glue: osmena's Engine and TabHost over CEF, handlers -> events, frames
   nautilus/         The binary: the Brand, Chromium's process preamble, the command line, packaging metadata
+ci/                 CI scripts and pages, and the CEF build (`cef/`)
 xtask/              `cargo xtask icons` (osmena's icon task for logo.svg -> icns/ico/png)
 assets/
   logo.svg          The shell logo (pure vector)
@@ -199,6 +200,32 @@ cargo install export-cef-dir --version 156.7.0 --locked
 export-cef-dir --force ~/.local/share/cef        # downloads and unpacks
 export CEF_PATH=~/.local/share/cef               # add to your shell profile
 ```
+
+To build against the CEF of the stable channel instead (H.264 and AAC,
+built from `ci/cef/`), download its archive from the release
+`cef-156.0.31-r1`, the one this tree's pin names (`python3 -I
+ci/cef/build.py tag` prints the tag), rename it to the stock name, and
+export it. Run the first command from the repository root, before
+changing directory:
+
+```bash
+name=$(python3 -I ci/cef/build.py name --target macos-arm64)
+mkdir -p ~/.local/share/cef-custom && cd ~/.local/share/cef-custom
+gh release download cef-156.0.31-r1 --repo thomasmost/nautilus \
+  --pattern cef-macos-arm64.tar.bz2 --dir download
+mv download/cef-macos-arm64.tar.bz2 "$name"
+~/.local/share/export-cef-156/bin/export-cef-dir --force --archive "$name" \
+  ~/.local/share/cef-156-codecs
+export CEF_PATH=~/.local/share/cef-156-codecs
+ls "$CEF_PATH" | grep -c '^156\.'
+```
+
+The last command must print 0: a directory named for a CEF 156 release
+under `CEF_PATH` would make `cef-dll-sys` download the stock build. The
+rename is needed because `export-cef-dir --archive` reads the version
+from the stock file name. The other two archives are
+`cef-macos-x64.tar.bz2` and `cef-windows-x64.tar.bz2`, with `--target`
+set to match.
 
 On Windows the build copies the CEF runtime files (`libcef.dll`, the
 `.pak` resources, `locales/`, and the rest) next to the binaries in
@@ -248,6 +275,36 @@ under `<dir>` instead, for a second Nautilus beside the first.
   and routing tests live in osmena.
 - `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo fmt --all --check` — what CI runs.
+- `python3 -I ci/cef/build.py --self-test` — the CEF build's pure steps on
+  sample data: the build year, the `.sha1` comparison, a real two-member
+  tar, the stop of a fake ninja, and `stage`'s marks with fake steps. It
+  needs no build and no network, and prints `PASS` or `FAIL` for each
+  check, then `RESULT PASS` or `RESULT FAIL (n)`. CI runs it on the stable
+  path.
+- `cargo test -p xtask` — two tests in `xtask/src/cef_pin.rs` hold the
+  `cef_version` of `ci/cef/pin.toml` to the `cef` crate's version in
+  `Cargo.lock`. A CEF bump fails them until the pin and the lock agree.
+- The codec test, `ci/codec-smoke.html`, which every stable build runs on
+  each of its three targets. The page plays `codec-smoke.mp4`, two seconds
+  of H.264 video and AAC audio, and sets its title to
+  `codec smoke: PASS frames=N audio=M` only when frames and audio bytes
+  were decoded. Its `FAIL` titles say why: the clip did not load or
+  decode, it played with nothing decoded, or nothing happened for 15 s. A
+  build against the stock CEF binary ends in `FAIL`, having neither
+  decoder. CI sets `disable-accelerated-video-decode` in
+  `NAUTILUS_CHROMIUM_SWITCHES`, so the software decoders are what is
+  tested, and it launches up to three times. To run it by hand against a
+  bundle, from the repository root:
+
+  ```bash
+  NAUTILUS_CHROMIUM_SWITCHES="disable-accelerated-video-decode,\
+autoplay-policy=no-user-gesture-required" \
+    target/release/Nautilus.app/Contents/MacOS/Nautilus \
+    --data-dir "$(mktemp -d)" --exit-after 20 "file://$PWD/ci/codec-smoke.html"
+  ```
+
+  Its title is the quoted text after `codec smoke:` in the browser's log
+  (`grep -o '"codec smoke: [^"]*"'`).
 - `ci/side-panel/run.sh spike` (macOS, needs the bundle built with
   `cargo xtask bundle-mac --features test-hooks`) — the scripted
   run of the extension bridge: installs a test extension through the
@@ -1289,7 +1346,9 @@ launch of a fresh profile sometimes stalls on the Intel runner, C6 in
 `nautilus-macos-15` (Apple silicon) and `nautilus-macos-15-intel`
 (Intel), each with `Nautilus-macos-<arch>.zip` (`arm64` or `x86_64`),
 `Nautilus-<arch>.dSYM.zip` (the symbols, for crash logs) and the
-smoke test's logs. The Intel bundle also runs on Apple silicon under
+smoke test's logs. A stable build is also run on `ci/codec-smoke.html`
+and must play its clip (see Tests). The Intel bundle also runs on Apple
+silicon under
 Rosetta, which is how to try it without an Intel Mac; the Apple
 silicon bundle does not run on an Intel Mac. A bundle downloaded from
 CI carries the quarantine attribute and,
@@ -1343,31 +1402,170 @@ no installer holds them.
 
 ### Releases and updates
 
-Every green push to `main` also becomes a GitHub release
-(<https://github.com/thomasmost/nautilus/releases>), tagged `build-<run
-number>` and titled "Nautilus <version> (build <run number>)", made by
-the workflow's `release` job from the package job's artifacts: the
-Windows installer, both macOS bundles as zips, the symbol files, and `latest.toml`, the
-update manifest (`ci/update-manifest.sh` writes it; the format is
-osmena-core's `update::Manifest`). GitHub's
-`releases/latest/download/latest.toml` always points at the newest
-release, and that is the URL in `crates/nautilus/src/brand.rs`.
+There are two channels. Both are GitHub releases
+(<https://github.com/thomasmost/nautilus/releases>), made by the
+`release` job of `ci.yml` from the package job's artifacts: the Windows
+installer, both macOS bundles as zips, the symbol files, and
+`latest.toml`, the update manifest (`ci/update-manifest.sh` writes it;
+the format is osmena-core's `update::Manifest`).
 
-The browser updates itself from it (osmena's flow, see its README): the
-package job sets `OSMENA_BUILD_NUMBER` to the run number, which the
-brand reads at compile time, so a running build knows whether a release
-is newer. It checks 15 seconds after it starts and every six hours,
-downloads the newer build into `<config dir>/Nautilus/updates/`,
-verifies it, and shows a green "Restart to update" pill in the toolbar
-(also "Restart to update Nautilus" in the ☰ menu and the application
-menu on macOS, and in Settings, whose Updates section has the
+*Stable* is built weekly, by the workflow's `schedule` (Tuesdays at
+07:23 UTC), and when a repository admin runs the workflow by hand. It is
+built against the CEF this repository builds, with H.264 and AAC (see
+"Building CEF" below). Its release is tagged `stable-N`, where N is the
+run number, and it is the only kind marked "latest". Its manifest is
+`releases/latest/download/latest.toml`, the URL in
+`crates/nautilus/src/brand.rs`.
+
+*Developer* is built on every green push to `main`, against the stock
+CEF binary. Its release is tagged `build-N` and is a pre-release. Its
+manifest is also written to `releases/download/channel-developer/latest.toml`:
+the permanent pre-release `channel-developer` holds that file and
+nothing else.
+
+Both channels take their numbers from `github.run_number` of `ci.yml`,
+one sequence. The browser installs only a build with a higher number, so
+it never goes back to an older Chromium, whichever way the channel is
+switched. A developer build told to follow Stable waits for the next
+stable release.
+
+The browser updates itself from its channel (osmena's flow, see its
+README). The package job sets `OSMENA_BUILD_NUMBER` to the run number,
+which the brand reads at compile time, so a running build knows whether a
+release is newer. It checks 15 seconds after it starts and every six
+hours, downloads a newer build into `Nautilus/updates/` under its config
+directory, verifies it, and shows a green "Restart to update" pill in the
+toolbar (also "Restart to update Nautilus" in the ☰ menu and the
+application menu on macOS, and in Settings, whose Updates section has the
 "Check for updates and download them in the background" switch, "Check
-now" and the release notes). The restart runs the installer silently
+now" and the release notes). Settings, Updates also has the Channel row:
+Stable by default, and the same choice in every profile, kept in
+`update.toml` in Nautilus's data directory, beside `profiles/`. osmena's
+README, "Updates", has the rest. The restart runs the installer silently
 on Windows (it closes every other Nautilus window, other profiles
 included, and installs over the previous location) or swaps the bundle
 on macOS, and starts the same profile again. A build made outside CI
 has no build number and never updates itself; "Check for updates…" is
-disabled in it. A rerun of a workflow run replaces that run's release.
+disabled in it.
+
+A stable run that finds no CEF release for its pin fails in its gate
+job, names the release it wants (`cef-156.0.31-r1` for this tree), and
+never falls back to the stock CEF. After a CEF bump the developer channel
+moves at once, and stable follows when the CEF build has finished: about
+22 hours later for the slowest of the three chains in the first build.
+
+A scheduled run ends early when `main` has not moved since the last stable
+release. The decision is tested by `ci/stable_gate.py --self-test`; the
+scheduled trigger itself has not yet fired.
+
+GitHub switches a scheduled workflow off after sixty days without
+activity in a public repository. To switch `ci.yml` back on, use the
+repository's Actions tab, the workflow, and "Enable workflow", or run
+`gh workflow enable ci.yml`.
+
+A rerun of a workflow run replaces that run's release.
+
+### Building CEF
+
+The stable channel is built against a CEF that this repository builds from
+Chromium's source, in `ci/cef/`. Its one input is `ci/cef/pin.toml`:
+
+- `cef_version` and `cef_commit`: the CEF version, and the full commit of
+  CEF it is built from.
+- `branch` and `chromium`: CEF's release branch, and the Chromium tag
+  that commit builds.
+- `stock_year`: the year the stock archive of that version was built in.
+  The build's generated files carry the year, so a build made in another
+  year does not verify.
+- `automate_git_blob`: the git blob id of CEF's `automate-git.py`,
+  checked before it runs.
+- `recipe`: raised when the arguments or the patches change while the
+  version stays. The version and the recipe name the release.
+- `gn_defines`: the stock distribution's arguments, plus
+  `proprietary_codecs=true`, `ffmpeg_branding=Chrome` and
+  `symbol_level=0` (no symbols).
+- `patches`: files under `ci/cef/patches/`, applied after the sync. None
+  is used.
+
+A push to `main` that changes `ci/cef/pin.toml` or a file under
+`ci/cef/patches/` starts `cef.yml`, and so does a manual run by a
+repository admin, which takes the `force`, `only` and `resume_run_id`
+inputs. A run from any other branch is a rehearsal: it builds and
+verifies, and publishes nothing. A run does nothing when the release for
+its pin already holds the three archives, unless `force` is set.
+
+Each target is a chain of stages, one runner job each. Stage 1 syncs the
+source (automate-git, the patches, CEF's configure step and the codec
+checks), then `headers`, `build`, `distrib` and `verify` run in order.
+`build.py stage` has a budget of 300 minutes. A stage that runs out of
+time saves its build tree for the next stage, which restores it and goes
+on. A stage that finishes and verifies uploads the archive and ends the
+chain. A stage whose build fails saves its tree and fails. Up to eight
+stages are declared for each target.
+
+`verify` must pass before an archive is published. It checks the archive
+under its stock name; the stock archive's SHA-1 against the `.sha1` file
+beside it on the CDN; the copyright year in `include/cef_version.h`
+against `stock_year`; that every file under `include/`, `libcef_dll/`,
+`cmake/` and the top `CMakeLists.txt` is byte for byte the stock file;
+and that both codec decoders are compiled.
+
+Only a run of all three targets on `main` publishes. The release is
+tagged `cef-156.0.31-r1` (the CEF version, then `-r`, then the recipe),
+is created as a pre-release, never marked latest, and holds:
+
+- `cef-macos-arm64.tar.bz2`, `cef-macos-x64.tar.bz2` and
+  `cef-windows-x64.tar.bz2`, the archives under their plain names;
+- `args-macos-arm64.gn`, `args-macos-x64.gn` and `args-windows-x64.gn`,
+  each target's arguments;
+- `ffmpeg-revision-macos-arm64.txt`, `ffmpeg-revision-macos-x64.txt` and
+  `ffmpeg-revision-windows-x64.txt`;
+- `pin.toml` and `SHA256SUMS`.
+
+What the first builds measured (on 24 to 26 December 2026, from the
+`stable-channel` branch):
+
+- Stages used: four for `macos-arm64`, five for `macos-x64` and three for
+  `windows-x64`, when no stage fails.
+- Wall time, from the first stage's start to the last stage's end: about
+  17 hours for `macos-arm64`, about 22 hours for `macos-x64` and about
+  15.5 hours for `windows-x64`. The `macos-x64` figure took in a run that
+  a resume continued.
+- Runners: both macOS targets on `macos-26` (image `macos-26-arm64`,
+  version 20261215.0569.1) with Xcode 26.6; Windows on `windows-2025`
+  (image `windows-2025-vs2026`, version 20261213.340.1) with Visual
+  Studio 2026 Enterprise.
+- Archives: 135.6 MB for `macos-arm64`, 142.3 MB for `macos-x64` and
+  176.0 MB for `windows-x64`.
+
+A chain that stops, fails or is cancelled is resumed without rebuilding
+what it finished: start `cef.yml` on a branch with `resume_run_id` set to
+the failed run's id, or a list of ids separated by commas, the first
+preferred. For each target, the first stage restores the first listed
+run's finished archive or, failing that, its newest saved tree, and the
+log says which it took. The `only` input (`macos-arm64`, `macos-x64` or
+`windows-x64`) starts one target's chain alone. A single-target run
+publishes nothing.
+
+**Bumping CEF** is a numbered list:
+
+1. Bump the `cef` crate pin in the workspace `Cargo.toml` and
+   `INFO.version` (the existing convention).
+2. Set `cef_version`, `cef_commit`, `branch`, `chromium`, `stock_year` and
+   `automate_git_blob` in `ci/cef/pin.toml`, and `recipe = 1`. `cargo test
+   -p xtask` fails until the pin's version is the lock's.
+3. Push. The developer build follows at once, and `cef.yml` starts on its
+   own.
+4. When the release for the new pin holds its three archives, the next
+   stable run uses it.
+5. Re-check every `C` entry of `docs/upstream-issues.md` (the existing
+   rule).
+
+**Trying a build patch**: add the file under `ci/cef/patches/`, list it
+in `patches` in the pin, and raise `recipe`. The new CEF release is built
+beside the old one, which stays. To drop the patch, revert the pin. No
+patch is applied today, and a patch is kept only with a measurement that
+shows it helps.
 
 ### Windows prerequisites
 
@@ -1711,14 +1909,30 @@ Upstream causes and the features they block are tracked in
     not.
   - Not run on Windows. On macOS nothing here has been done with a
     real pointer or key by the project's own runs (checklist item 25).
-- **No H.264 video or AAC audio.** The CEF binaries Nautilus builds
-  against are open-source Chromium builds without the patented codecs
-  (Chrome ships them under Google's licence). Pages that serve only
-  H.264 show their player's "missing codecs" message; VP8, VP9, AV1,
-  Opus, and Vorbis play, so YouTube and most large services work. The
-  fix is a CEF built from source with `proprietary_codecs=true`, a
-  full Chromium build per platform redone on every CEF bump; not
-  planned.
+- **H.264 and AAC are in stable builds only.** Stable builds play them,
+  with ffmpeg's software decoders and the system's where Chromium uses
+  them. Developer builds are built against the stock CEF binary and do
+  not, so a page that serves only H.264 shows its "missing codecs"
+  message there. VP8, VP9, AV1, Opus and Vorbis play in both. The switch
+  to Stable is in Settings, Updates. Of what `proprietary_codecs` turned
+  on, only H.264 video and AAC audio playback were seen to work, in CI on
+  all three targets, with hardware decoding switched off. H.264 encoding
+  (OpenH264), H.264 and H.265 in WebRTC, and HEVC through the system's
+  decoders were not tried. The owner has not yet confirmed a Google Drive
+  preview of an MP4.
+- **A crash inside Chromium on a stable build is not symbolised.** The
+  custom CEF is built with `symbol_level=0`, and the stock build's
+  symbols do not match it. Nautilus's own symbol files (the dSYM and the
+  `nautilus.pdb`) ship as before.
+- **Intel Macs.** GitHub retires its Intel runners in the autumn of 2027.
+  CEF is already cross-built from the arm64 runner; the Nautilus binary
+  and its smoke test are not.
+- **Patents.** Stable builds are public releases with ffmpeg's H.264 and
+  AAC decoders, the owner's decision of 2026-12-23 with the research in
+  hand: the pools make no exception for free software, comparable
+  projects ship the same arguments, and no enforcement against a free
+  distributor was found. To be looked at again if the project gains
+  revenue, an organisation or a large audience.
 - The macOS menu bar (osmena's: Nautilus, File, Edit, View, History,
   Bookmarks, Profiles, Tab, Window) has not yet been tried on a Mac by
   hand; nor has the Profiles menu there, which since 2026-10-26 lists
@@ -1728,14 +1942,38 @@ Upstream causes and the features they block are tracked in
   acted on.
 - No history UI or sync.
 - Thorium (a Chromium fork with compiler and feature patches) publishes no
-  CEF distribution; building CEF from Thorium's tree is possible but is a
-  multi-hour Chromium build, so Nautilus tracks stock CEF for now. See
-  `docs/design-plans/2026-10-19-nautilus-chromium-browser.md`.
+  CEF distribution. Stable builds use a CEF that Nautilus builds itself
+  (`ci/cef/`, see "Building CEF"), without Thorium's compiler flags. The
+  recipe has a slot for build patches (`patches` in the pin), and none is
+  used. See `docs/design-plans/2026-10-19-nautilus-chromium-browser.md`.
 - Typing `chrome://extensions` into a `view-source:` tab did not
   navigate in a debug run. The likely cause is Chromium or CEF refusing
   a WebUI navigation out of a view-source tab, not Nautilus's hook,
   which logs every cancel and logged none. It was not tried on a normal
   tab.
+
+## Licences and notices
+
+Stable builds contain FFmpeg, built by Chromium's build with
+`ffmpeg_branding=Chrome`, under the LGPL 2.1 or later. The FFmpeg source
+is the revision that Chromium 156.0.8078.100 pins,
+`9db86ce5b5b454dfc96c435f9f0723012980c37f`; the files
+`ffmpeg-revision-macos-arm64.txt`, `ffmpeg-revision-macos-x64.txt` and
+`ffmpeg-revision-windows-x64.txt` in the `cef-156.0.31-r1` release record
+it, and all three are the same. The source is at
+`https://chromium.googlesource.com/chromium/third_party/ffmpeg`.
+
+The build arguments are the three `args-*.gn` files attached to that
+release. The recipe is `ci/cef/` in this repository. Together with the
+FFmpeg source they are what is needed to rebuild the library.
+
+CEF's `LICENSE.txt` and Chromium's credits, `CREDITS.html`, are in each
+CEF archive attached to the release, as the release notes say. The
+packaged application does not carry either file. The macOS bundle copies
+the CEF framework and the helper apps, and the Windows installer takes the
+runtime files that the `resources` globs in `crates/nautilus/Cargo.toml`
+match, which name neither file. So the notices are in the release and not
+in the package; a Todo item tracks shipping them.
 
 ## Todo
 
@@ -1754,3 +1992,15 @@ Upstream causes and the features they block are tracked in
       the keymap leaves it
 - [ ] An extension's badge, title and icon on its toolbar button
 - [ ] The extension side panel's checklist item (25) on Windows
+- [ ] Ship CEF's `LICENSE.txt` and `CREDITS.html` in the macOS bundle and
+      the Windows installer (they are in the release only)
+- [ ] Confirm a Google Drive preview of an MP4 plays on a stable build
+      (the owner's check)
+- [ ] Try H.264 encoding, H.264 and H.265 in WebRTC, and HEVC on a stable
+      build, and say which work
+- [ ] Symbols for Chromium in a stable build (`symbol_level=0` today)
+- [ ] Measure the custom CEF's speed against the stock binary
+- [ ] See the first scheduled stable run fire (it has not yet), and
+      the sixty-day switch-off
+- [ ] Decide the Intel macOS build before GitHub retires its runners
+- [ ] Add a build patch only with a measurement that shows it helps
