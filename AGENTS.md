@@ -92,8 +92,8 @@ Ninja on `PATH`:
   `RESULT FAIL (n)`.
 - `bash ci/stable-latest-test.sh` — the stable release's "latest" mark and
   the start tag of its notes, from the release tags on standard input
-  (`ci/stable-latest.sh`); no network. It prints `RESULT PASS` or
-  `RESULT FAIL (n)`.
+  (`ci/stable-latest.sh`); no network. It prints `RESULT PASS (11 rows)`
+  or `RESULT FAIL (n of 11 rows)`. CI runs it in the `gate` job.
 - The codec smoke test by hand (macOS): the bundle, with the two switches
   `disable-accelerated-video-decode` and
   `autoplay-policy=no-user-gesture-required` in `NAUTILUS_CHROMIUM_SWITCHES`,
@@ -1409,7 +1409,7 @@ scoped patch table; every command exit 0):
   `fetch-test.sh` (19 rows): `RESULT PASS` each.
 - `python3 -I ci/stable_gate.py --self-test`: `RESULT PASS`.
 
-On the tree after the "latest" decision and its trial, on the Mac (the osmena
+On the tree at `051970d` and after, on the Mac (the osmena
 worktree through the scoped patch table; no Rust code changed after
 `2d19d2a` but a comment): `bash ci/stable-latest-test.sh`, `RESULT PASS (11
 rows)`; `python3 -I ci/stable_gate.py --self-test`, `RESULT PASS`;
