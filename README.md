@@ -1470,8 +1470,8 @@ run number, and it is the only kind marked "latest". Its manifest is
 
 *Developer* is built on every green push to `main`, against the stock
 CEF binary. Its release is tagged `build-N`; once a stable release exists
-it is made as a pre-release (`ci.yml`, the `release` job; not yet seen,
-since no push has been released after `stable-137`). Its manifest is also
+it is made as a pre-release (`ci.yml`, the `release` job; first seen with
+`build-138`, which left `stable-137` marked "latest"). Its manifest is also
 written to `releases/download/channel-developer/latest.toml`:
 the permanent pre-release `channel-developer` holds that file and
 nothing else.
@@ -1509,8 +1509,10 @@ chains in the first build); the first stable run after the release holds
 its three archives, weekly or started by an admin, is built against it.
 
 A scheduled run ends early when `main` has not moved since the last stable
-release. The decision is tested by `ci/stable_gate.py --self-test`; the
-scheduled trigger itself has not yet fired.
+release. The decision is tested by `ci/stable_gate.py --self-test`; no
+scheduled run has ended early yet. The trigger first fired on 29 December
+2026, at 15:52 UTC and not 07:23: GitHub starts a scheduled run when it has
+room, which can be hours late.
 
 GitHub switches a scheduled workflow off after sixty days without
 activity in a public repository. To switch `ci.yml` back on, use the

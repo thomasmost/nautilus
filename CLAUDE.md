@@ -1494,7 +1494,11 @@ xtask 6. Not run again on that tree: clippy and the tests with
 - The owner's installed browser taking build 137, and a real Google Drive
   preview of an MP4 (asked 2026-12-27; no answer yet).
 - Windows by hand. The codec test ran on Windows in CI only.
-- The scheduled trigger: it has never fired.
+- The scheduled trigger: it first fired on 2026-12-29 (run 52557071591, at
+  15:52 UTC, eight and a half hours after 07:23). Its gate passed for
+  `1f028a5`; GitHub assigned no macOS arm64 runner to the `macos-15` check
+  job, so nothing was packaged or released. A scheduled run that reaches
+  the release has not been seen.
 - The "ends early when `main` has not moved" path: run only by
   `ci/stable_gate.py --self-test`.
 - The Release step's use of `ci/stable-latest.sh` (a rerun of an older stable
