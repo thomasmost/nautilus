@@ -597,9 +597,9 @@ Ninja on `PATH`:
   which the `cef` crate's version check reads and `export-cef-dir` needs.
   Every file under `include/`, `libcef_dll/`, `cmake/` and the top
   `CMakeLists.txt` is byte for byte the stock file, since cef-rs's bindings
-  are generated from the stock headers; the build year is `stock_year` in
-  the pin, so a build passes only in the calendar year its stock archive
-  was built in. Both codec decoders are compiled, because a build without
+  are generated from the stock headers; only the build's year is excepted,
+  where CEF's generators write it (`at_stock_year`), and read as the pin's
+  `stock_year`. Both codec decoders are compiled, because a build without
   the codec arguments and ffmpeg's ninja files looks the same from outside.
   The `headers` step checks the generated headers before the build, so a
   difference is found on the first day rather than at `verify`. A chain is
@@ -1546,11 +1546,9 @@ xtask 6. Not run again on that tree: clippy and the tests with
   design raises (`docs/design-plans/2026-12-23-stable-channel.md`). Nobody
   has looked at the first build's link line: its log shows ninja's step
   names, not the link's command line, so the LTO level was not read.
-- The build year: a custom build passes `verify` only in the calendar year
-  its stock archive was built in. From 1 January a custom build needs a CEF
-  bump first (the `cef` crate pin, `ci/cef/pin.toml` and `INFO.version`, to a
-  CEF version whose stock archive was built that year); archives already
-  published stay valid (`ci/cef/README.md`, "The build year").
+- The build year: lifted on 2027-01-02. A custom build passed `verify` only
+  in the calendar year its stock archive was built in; the year is now
+  excepted (`ci/cef/README.md`, "The build year").
 - A Windows machine without OpenGL 2.0 gets a browser that hangs at start: a
   panic in `osmena_shell::window::BrowserWindow::open`, and the process does
   not exit. This is older than this work and osmena's.

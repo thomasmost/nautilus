@@ -1535,8 +1535,8 @@ Chromium's source, in `ci/cef/`. Its one input is `ci/cef/pin.toml`:
 - `branch` and `chromium`: CEF's release branch, and the Chromium tag
   that commit builds.
 - `stock_year`: the year the stock archive of that version was built in.
-  The build's generated files carry the year, so a build made in another
-  year does not verify.
+  The build's generated files carry the year of the build; `verify` reads a
+  later year there as this one.
 - `automate_git_blob`: the git blob id of CEF's `automate-git.py`,
   checked before it runs.
 - `recipe`: raised when the arguments or the patches change while the
@@ -1567,7 +1567,8 @@ stages are declared for each target.
 under its stock name; the stock archive's SHA-1 against the `.sha1` file
 beside it on the CDN; the copyright year in `include/cef_version.h`
 against `stock_year`; that every file under `include/`, `libcef_dll/`,
-`cmake/` and the top `CMakeLists.txt` is byte for byte the stock file;
+`cmake/` and the top `CMakeLists.txt` is byte for byte the stock file, but
+for the build's year in the generated ones;
 and that both codec decoders are compiled.
 
 Only a run of all three targets on `main` publishes. The release is

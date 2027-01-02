@@ -107,13 +107,19 @@ WINDOWS_KITS = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10")
 # compile: they must be the stock distribution's, byte for byte.
 SAME_AS_STOCK = ("include/", "libcef_dll/", "cmake/", "CMakeLists.txt")
 
-# CEF writes the build's year into the first line of the files it generates
-# and into COPYRIGHT_YEAR of YEAR_FILE. Verify compares every tracked file
-# byte for byte, so a build made in a year other than the stock archive's
-# cannot pass (year_problem). The pin's stock_year names that year.
+# CEF writes the build's year into the files it generates: into the copyright
+# on the first line, which its generator has two forms of (cef_parser.py), and
+# into COPYRIGHT_YEAR of YEAR_FILE (make_version_header.py). The year says when
+# a build was made and nothing of what was built, so our file's year is read as
+# the stock archive's (at_stock_year) and everything else is compared byte for
+# byte. The pin's stock_year names the stock archive's year.
 YEAR_FILE = "include/cef_version.h"
-# sync warns when fewer days than this are left in the year (new_year_warning).
-NEW_YEAR_DAYS = 3
+YEAR_FIRST_LINE = re.compile(
+    rb"\A(// Copyright \(c\) )([0-9]{4})"
+    rb"(?= (?:Marshall A\. Greenblatt\. All rights reserved\."
+    rb"|The Chromium Embedded Framework Authors\. All rights)\r?\n)"
+)
+YEAR_DEFINE = re.compile(rb"^(#define COPYRIGHT_YEAR )([0-9]{4})(?=\r?$)", re.M)
 
 # How long ninja's group may take to stop after SIGTERM before SIGKILL.
 STOP_GRACE = 30
@@ -289,35 +295,34 @@ def header_year_problem(header, stock_year):
     return None
 
 
-def year_problem(stock_year, now_year):
-    """None when a build may run in now_year, else why not.
+def clock_problem(stock_year, now_year):
+    """None when a build may run in now_year, else why not: a clock before the stock archive's year is wrong."""
+    if now_year >= stock_year:
+        return None
+    return (
+        f"the clock says {now_year}, but this CEF's stock archive was built in {stock_year}: "
+        "set the clock, or stock_year in pin.toml (ci/cef/README.md, 'The build year')"
+    )
 
-    CEF writes the build's year into the files it generates, so a build made
-    in any year other than the stock archive's cannot match it byte for byte.
+
+def at_stock_year(path, data, stock_year, now_year):
+    """Our file as it would read had it been generated in the stock archive's year.
+
+    Only the year is changed, only where CEF's generators write it
+    (YEAR_FIRST_LINE, and YEAR_DEFINE in YEAR_FILE), and only when it is a
+    year this build can have been made in: after stock_year, up to now_year.
+    Any other year stays, and so differs from the stock file's.
     """
-    if now_year == stock_year:
-        return None
-    if now_year > stock_year:
-        when = f"it is now {now_year}"
-    else:
-        when = f"the clock says {now_year}, before that year"
-    return (
-        f"this CEF's stock archive was built in {stock_year} and {when}: CEF "
-        "writes the build's year into its generated files, so verify cannot "
-        "pass. Bump the CEF pin to a version built this year (ci/cef/README.md, "
-        "'The build year')."
-    )
 
+    def stocks(match):
+        if stock_year < int(match.group(2)) <= now_year:
+            return match.group(1) + b"%d" % stock_year
+        return match.group(0)
 
-def new_year_warning(day):
-    """A warning when fewer than NEW_YEAR_DAYS days of day's year are left, day included; else None."""
-    left = (datetime.date(day.year, 12, 31) - day).days + 1
-    if left >= NEW_YEAR_DAYS:
-        return None
-    return (
-        f"only {left} day(s) of {day.year} left: a chain still running at New Year "
-        "stops at its next step and cannot be resumed"
-    )
+    data = YEAR_FIRST_LINE.sub(stocks, data)
+    if path == YEAR_FILE:
+        data = YEAR_DEFINE.sub(stocks, data)
+    return data
 
 
 def tree_differences(ours, stock):
@@ -584,9 +589,13 @@ def run(command, cwd=None, env=None):
         raise Failed(f"{command[0]} exited with {result.returncode}")
 
 
-def refuse_other_year(pin):
-    """Raise Failed unless this run's year is the one the stock archive was built in."""
-    problem = year_problem(pin["stock_year"], datetime.datetime.now().year)
+def this_year():
+    return datetime.datetime.now().year
+
+
+def refuse_early_clock(pin):
+    """Raise Failed when the clock is before the year the stock archive was built in."""
+    problem = clock_problem(pin["stock_year"], this_year())
     if problem:
         raise Failed(problem)
 
@@ -689,10 +698,7 @@ def ensure_windows_sdk(work):
 
 
 def step_sync(pin, target, work):
-    refuse_other_year(pin)
-    warning = new_year_warning(datetime.date.today())
-    if warning:
-        log(f"WARNING {warning}")
+    refuse_early_clock(pin)
     work.mkdir(parents=True, exist_ok=True)
     if "sync" not in done_steps(work) and (work / "chromium").exists():
         # automate-git skips its gclient sync and hooks when chromium/src
@@ -812,7 +818,7 @@ def stop_tree(process, grace=STOP_GRACE):
 
 def step_build(pin, target, work, stop_at):
     """True when ninja finished; False when the time ran out first."""
-    refuse_other_year(pin)
+    refuse_early_clock(pin)
     ensure_windows_sdk(work)
     spec = TARGETS[target]
     out = src(work) / "out" / spec["out"]
@@ -842,7 +848,7 @@ def step_build(pin, target, work, stop_at):
 
 
 def step_distrib(pin, target, work):
-    refuse_other_year(pin)
+    refuse_early_clock(pin)
     spec = TARGETS[target]
     output = src(work) / "cef" / "binary_distrib"
     if output.exists():
@@ -864,15 +870,15 @@ def step_distrib(pin, target, work):
     )
 
 
-def tracked_hashes(archive):
-    """(path -> sha256 of the tracked files, member names) of a distribution archive."""
+def tracked_hashes(archive, read_as=lambda path, data: data):
+    """(path -> sha256 of the tracked files, member names) of a distribution archive, each file as read_as(path, bytes) gives it."""
     hashes, names = {}, []
     with tarfile.open(archive, "r:bz2") as tar:
         for member in tar:
             names.append(member.name)
             path = strip_top(member.name)
             if member.isfile() and tracked(path):
-                hashes[path] = hashlib.sha256(tar.extractfile(member).read()).hexdigest()
+                hashes[path] = hashlib.sha256(read_as(path, tar.extractfile(member).read())).hexdigest()
     return hashes, names
 
 
@@ -999,7 +1005,7 @@ def step_headers(pin, target, work):
     changes nothing, and on a tree synced before the generator was pinned it
     regenerates the three capi headers with the stock wrapping.
     """
-    refuse_other_year(pin)
+    refuse_early_clock(pin)
     stock = fetch_stock(stock_archive_name(pin, target), work)
     log_generator(generator_python(target))
     run(
@@ -1013,7 +1019,7 @@ def step_headers(pin, target, work):
     for path in stock_files:
         candidate = src(work) / "cef" / path
         if candidate.is_file():
-            ours[path] = candidate.read_bytes()
+            ours[path] = at_stock_year(path, candidate.read_bytes(), pin["stock_year"], this_year())
     fails, warns, counts, missing = early_check(stock_files, ours)
     for path in missing:
         log(f"skipped before the build, the tree lacks it: {path}")
@@ -1035,7 +1041,7 @@ def step_headers(pin, target, work):
 
 
 def step_verify(pin, target, work):
-    refuse_other_year(pin)
+    refuse_early_clock(pin)
     name = stock_archive_name(pin, target)
     archive = src(work) / "cef" / "binary_distrib" / name
     if not archive.is_file():
@@ -1048,7 +1054,15 @@ def step_verify(pin, target, work):
     year = header_year_problem(archive_member(stock, YEAR_FILE), pin["stock_year"])
     if year:
         problems.append(year)
-    ours, our_names = tracked_hashes(archive)
+    now_year, other_year = this_year(), []
+
+    def as_stock(path, data):
+        read = at_stock_year(path, data, pin["stock_year"], now_year)
+        if read != data:
+            other_year.append(path)
+        return read
+
+    ours, our_names = tracked_hashes(archive, as_stock)
     theirs, _ = tracked_hashes(stock)
     top = top_directory_problem(our_names, name)
     if top:
@@ -1068,11 +1082,13 @@ def step_verify(pin, target, work):
             stock_bytes = archive_members(stock, paths)
             our_bytes = archive_members(archive, paths)
             for path in paths:
-                for line in difference_report(stock_bytes[path], our_bytes[path], path):
+                for line in difference_report(stock_bytes[path], as_stock(path, our_bytes[path]), path):
                     print(line, flush=True)
         except Exception as error:
             log(f"could not show the difference: {error}")
         raise Failed(f"{len(problems)} check(s) failed; nothing is published")
+    if other_year:
+        log(f"{len(other_year)} generated files carry this build's year where the stock has {pin['stock_year']}; nothing else in them differs")
     log(f"PASS {name}: the stock name, {len(ours)} files as the stock distribution has them, both decoders compiled")
 
     publish = work / "publish"
@@ -1177,25 +1193,39 @@ def archive_of(path, members):
 
 
 def year_checks():
-    """The build year: a refusal in any other year, the warning's threshold, and the stock header's year."""
-    check("a build in the stock archive's year may run", year_problem(2026, 2026) is None, "refused")
-    later = year_problem(2026, 2027)
+    """The build year: what our files' year is read as, a clock before the stock's, and the stock header's year."""
+    check("a build in the stock archive's year may run", clock_problem(2026, 2026) is None, "refused")
+    check("a build in a later year may run", clock_problem(2026, 2027) is None, "refused")
+    earlier = clock_problem(2026, 2025)
     check(
-        "a build in a later year is refused, naming both years",
-        later is not None and "2026" in later and "2027" in later and "Bump" in later,
-        f"got {later!r}",
-    )
-    earlier = year_problem(2026, 2025)
-    check(
-        "a build in an earlier year is refused, naming both years",
+        "a clock before the stock archive's year is refused, naming both years",
         earlier is not None and "2026" in earlier and "2025" in earlier,
         f"got {earlier!r}",
     )
-    check("no warning with three days of the year left", new_year_warning(datetime.date(2026, 12, 29)) is None, "warned")
-    check("no warning in the middle of the year", new_year_warning(datetime.date(2026, 6, 1)) is None, "warned")
-    warning = new_year_warning(datetime.date(2026, 12, 30))
-    check("a warning with fewer than three days left names the year", warning is not None and "2026" in warning, f"got {warning!r}")
-    check("the last day warns too", new_year_warning(datetime.date(2026, 12, 31)) is not None, "no warning")
+
+    authors = b"// Copyright (c) %b The Chromium Embedded Framework Authors. All rights\n// reserved.\n"
+    plain = b"// Copyright %b The Chromium Embedded Framework Authors. All rights reserved.\n"
+    elsewhere = b"#include <x>\n" + GREENBLATT
+    rows = (
+        ("a generated file's year", "libcef_dll/x.cc", GREENBLATT, b"2027", True),
+        ("the other generated form's year", "include/capi/x.h", authors, b"2027", True),
+        ("a generated file's year with CRLF line ends", "libcef_dll/x.cc", GREENBLATT.replace(b"\n", b"\r\n"), b"2027", True),
+        ("a year between the stock's and now", "libcef_dll/x.cc", GREENBLATT, b"2028", True),
+        ("a year after now", "libcef_dll/x.cc", GREENBLATT, b"2029", False),
+        ("a year before the stock's", "libcef_dll/x.cc", GREENBLATT, b"2025", False),
+        ("a copyright no generator writes", "libcef_dll/x.cc", plain, b"2027", False),
+        ("a copyright below the first line", "libcef_dll/x.cc", elsewhere, b"2027", False),
+        ("a COPYRIGHT_YEAR outside the version header", "include/x.h", b"#define COPYRIGHT_YEAR %b\n", b"2027", False),
+    )
+    for name, path, text, year, same in rows:
+        got = at_stock_year(path, text % year, 2026, 2028)
+        want = text % (b"2026" if same else year)
+        check(f"{name} {'is read as the stock year' if same else 'stays as it is'}", got == want, f"got {got!r}")
+    got = at_stock_year(YEAR_FILE, header_file(b"2027"), 2026, 2027)
+    check("the version header's two years are read as the stock year", got == header_file(b"2026"), f"got {got!r}")
+    got = at_stock_year(YEAR_FILE, header_file(b"2027", b"// made in 2027"), 2026, 2027)
+    check("another 2027 in the version header stays", got == header_file(b"2026", b"// made in 2027"), f"got {got!r}")
+
     check("a stock header naming the pinned year passes", header_year_problem(header_file(b"2026"), 2026) is None, "refused")
     check(
         "a stock header with CRLF line ends passes",
@@ -1428,7 +1458,7 @@ class WentOn(Exception):
 
 
 def refusal_checks():
-    """Each step refuses a pin of another year, before it does any work.
+    """Each step refuses a clock before the pin's stock year, before it does any work.
 
     The steps are the real ones, so everything they could do work with is
     replaced for the length of the check: a step that got past the refusal
@@ -1447,7 +1477,7 @@ def refusal_checks():
         (shutil, "rmtree"),
         (shutil, "copyfile"),
     )
-    pin = dict(parse_pin(sample_pin(patches=["lto.patch"])), stock_year=1999)
+    pin = dict(parse_pin(sample_pin(patches=["lto.patch"])), stock_year=9999)
     steps = (
         ("sync", lambda work: step_sync(pin, "macos-arm64", work)),
         ("headers", lambda work: step_headers(pin, "macos-arm64", work)),
@@ -1472,8 +1502,8 @@ def refusal_checks():
             for module, attribute, original in kept:
                 setattr(module, attribute, original)
         check(
-            f"{name} refuses a pin whose stock archive is of another year, before any work",
-            said is not None and "1999" in said and "not a refusal" not in said and not work.exists(),
+            f"{name} refuses a clock before the stock archive's year, before any work",
+            said is not None and "9999" in said and "not a refusal" not in said and not work.exists(),
             f"said {said!r}, work exists {work.exists()}",
         )
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1800,14 +1830,15 @@ UNTRACKED = {
 }
 
 
-def headers_run(stock_members, tree_files, untracked, indent=2):
+def headers_run(stock_members, tree_files, untracked, indent=2, years_ago=0):
     """step_headers with the fetch and the generator replaced: (commands as (command, cwd), output, error or None, the JSON after, its text after).
 
     The stock archive is made of stock_members, the tree of tree_files (paths
     below cef/ to bytes) and cef_api_untracked.json holds untracked, written
     with indent (a text a rewrite would not give back, for the not-rewritten row).
+    The pin's stock_year is years_ago before this year.
     """
-    pin = dict(parse_pin(sample_pin()), stock_year=datetime.datetime.now().year)
+    pin = dict(parse_pin(sample_pin()), stock_year=this_year() - years_ago)
     calls = []
 
     def fake_run(command, **kwargs):
@@ -1983,6 +2014,19 @@ def header_checks():
         error is None and "skipped 1" in output and "compared 3, same 3" in output,
         f"raised {error!r}, log {output!r}",
     )
+    now, before = b"%d" % this_year(), b"%d" % (this_year() - 1)
+    for body, passes in ((b"int f();\n", True), (b"int g();\n", False)):
+        calls, output, error, after, text = headers_run(
+            stock_members(capi=GREENBLATT % before + b"int f();\n"),
+            {"include/cef_base.h": b"same", "include/capi/cef_cookie_capi.h": GREENBLATT % now + body},
+            UNTRACKED,
+            years_ago=1,
+        )
+        check(
+            f"a capi header of this year against last year's stock {'passes when only the year differs' if passes else 'fails on its other difference, which alone is shown'}",
+            (error is None) if passes else (isinstance(error, Failed) and "+intg();" in output and "+// Copyright" not in output),
+            f"raised {error!r}, log {output!r}",
+        )
     broken = {"hashes": {"999998": UNTRACKED["hashes"]["999998"]}}
     calls, output, error, after, text = headers_run(
         stock_members(), {"include/capi/cef_cookie_capi.h": b"stock capi"}, broken
@@ -2058,19 +2102,23 @@ def fetch_checks():
                 setattr(urllib.request, attribute, original)
 
 
-def verify_run(stock_files, packed_files):
+def verify_run(stock_files, packed_files, years_ago=0):
     """step_verify on a stock archive and a packed one, each given as path -> bytes below the top directory: (the Failed message or None, what it printed).
 
     The codec checks and the fetch are replaced for the length of the call.
+    The pin's stock_year is years_ago before this year.
     """
-    year = str(datetime.datetime.now().year).encode()
-    pin = dict(parse_pin(sample_pin()), stock_year=int(year))
+    pin = dict(parse_pin(sample_pin()), stock_year=this_year() - years_ago)
     saved = {name: globals()[name] for name in ("codec_checks", "fetch_stock")}
     name = stock_archive_name(pin, "macos-arm64")
     top = name.removesuffix(".tar.bz2")
     with tempfile.TemporaryDirectory() as tmp:
         folder = pathlib.Path(tmp)
         work = folder / "work"
+        args_gn = src(work) / "out" / TARGETS["macos-arm64"]["out"] / "args.gn"
+        args_gn.parent.mkdir(parents=True)
+        args_gn.write_bytes(b"")
+        (work / "ffmpeg-revision.txt").write_bytes(b"")
         stock = archive_of(folder / "stock.tar.bz2", [(f"{top}/{path}", data) for path, data in stock_files.items()])
         packed = work / "chromium" / "src" / "cef" / "binary_distrib"
         packed.mkdir(parents=True)
@@ -2102,6 +2150,22 @@ def verify_checks():
         error is not None and "nothing is published" in error
         and "FAIL differs from the stock distribution: include/cef_base.h" in text
         and "-stock line" in text and "+ours line" in text,
+        f"raised {error!r}, output {text!r}",
+    )
+    before = b"%d" % (this_year() - 1)
+    stock_then = {"include/cef_version.h": header_file(before), "libcef_dll/x.cc": GREENBLATT % before + b"int f();\n"}
+    ours_now = {"include/cef_version.h": header, "libcef_dll/x.cc": GREENBLATT % year + b"int f();\n"}
+    error, text = verify_run(stock_then, ours_now, years_ago=1)
+    check(
+        "a build of this year verifies against last year's stock, and the log counts the files of another year",
+        error is None and "2 generated files carry this build's year" in text and "PASS" in text,
+        f"raised {error!r}, output {text!r}",
+    )
+    error, text = verify_run(stock_then, dict(ours_now, **{"libcef_dll/x.cc": GREENBLATT % year + b"int g();\n"}), years_ago=1)
+    check(
+        "a build of this year with one other difference fails on it, and the year is not shown as one",
+        error is not None and "FAIL differs from the stock distribution: libcef_dll/x.cc" in text
+        and "+int g();" in text and "+// Copyright" not in text and "cef_version.h" not in text,
         f"raised {error!r}, output {text!r}",
     )
     twelve_stock = {"include/cef_version.h": header}

@@ -14,9 +14,8 @@ branch = 8078
 chromium = "156.0.8078.100"
 # The calendar year the stock archive of this CEF version was built in (its
 # include/cef_version.h's COPYRIGHT_YEAR). CEF writes the build's year into
-# the files it generates, and verify compares them byte for byte with the
-# stock archive, so a build made in any other year cannot pass. Bump it with
-# the pin.
+# the files it generates; verify reads a later year there as this one and
+# compares the rest byte for byte. Bump it with the pin.
 stock_year = 2026
 # The git blob id of tools/automate/automate-git.py at cef_commit:
 # the script is fetched from the network and run, so it is checked.

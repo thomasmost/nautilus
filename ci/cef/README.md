@@ -97,7 +97,8 @@ its plain name (`cef-<target>.tar.bz2`), the target's `args.gn`
   `COPYRIGHT_YEAR` line, and it must name the year `stock_year` in
   `pin.toml` says. Then every file under `include/`, `libcef_dll/`, `cmake/`
   and the top `CMakeLists.txt` is compared by hash with the stock archive's,
-  byte for byte. Nothing is excepted: a file that differs in one byte fails.
+  byte for byte. Only the build's year is excepted ("The build year", below):
+  a file that differs in any other byte fails.
   A failure prints the first ten differing files (a diff, or the sizes of a
   file over 256 KiB); if that cannot be printed the reason is logged, and the
   failure stands.
@@ -106,23 +107,23 @@ its plain name (`cef-<target>.tar.bz2`), the target's `args.gn`
 
 ## The build year
 
-CEF writes the year of the build into the first line of about 486 generated
-files, under `include/` and `libcef_dll/`, and into `COPYRIGHT_YEAR` in
-`include/cef_version.h`. Verify compares every file byte for byte, so a
-custom build passes only in the calendar year its stock archive was built
-in. The stock archive of CEF 156.0.31 was built in 2026; that year is
-`stock_year` in `ci/cef/pin.toml`.
+CEF writes the year of the build into the copyright on the first line of
+about 490 generated files, under `include/` and `libcef_dll/`, and into
+`COPYRIGHT_YEAR` in `include/cef_version.h`. The year says when a build was
+made, not what was built, so `headers` and `verify` read our file's year as
+the stock archive's (`at_stock_year` in `build.py`) and compare everything
+else byte for byte. Until January 2027 the year was compared too, and no
+build could pass in a later year than its stock archive's.
 
-Every step refuses to run in another year, and the message names both
-years. A chain that crosses New Year stops at its next step and cannot be
-resumed. In the last days of a year, sync prints a warning that a chain
-still running at New Year will stop.
+The exception is narrow. It covers the two forms of first line that CEF's
+generator writes (`tools/cef_parser.py`) and the one `#define` in
+`include/cef_version.h`, and only a year after `stock_year` and not after the
+clock's. Any other copyright line, a year anywhere else in a file, and any
+other year are differences. `verify` logs how many files carried another year.
 
-From 1 January a custom build needs a CEF bump first: the `cef` crate pin
-in the workspace `Cargo.toml`, `ci/cef/pin.toml` (`cef_version`,
-`cef_commit`, `chromium`, `branch`, `automate_git_blob` and `stock_year`)
-and `INFO.version` in the engine crate, to a CEF version whose stock
-archive was built that year. Archives already published stay valid.
+`stock_year` in `ci/cef/pin.toml` is the year the stock archive was built in:
+`verify` checks it against the archive's `COPYRIGHT_YEAR`. Every step refuses
+to run when the clock is before it. A chain may cross New Year.
 
 ## Building locally against a custom CEF
 
