@@ -6,12 +6,12 @@
 # the cef crate in Cargo.lock.
 
 # CEF's version, as the cef crate's build metadata has it.
-cef_version = "156.0.31"
+cef_version = "158.0.7"
 # The CEF commit of that version, in full.
-cef_commit = "e603d97dd5cb8b0e37d8f1daa2bc5c7eab1aa7a5"
+cef_commit = "89004482e7003e635a6178275ac8c294c1512103"
 # CEF's release branch, and the Chromium tag that commit builds.
-branch = 8078
-chromium = "156.0.8078.100"
+branch = 8127
+chromium = "158.0.8127.108"
 # The calendar year the stock archive of this CEF version was built in (its
 # include/cef_version.h's COPYRIGHT_YEAR). CEF writes the build's year into
 # the files it generates; verify reads a later year there as this one and
@@ -22,7 +22,7 @@ stock_year = 2026
 automate_git_blob = "9c0a6695396ae8397a17c4a406ae8f9becf1fa29"
 
 # Raised when the arguments or the patches change without the version
-# changing. Version and recipe name a CEF release: cef-156.0.31-r1.
+# changing. Version and recipe name a CEF release: cef-158.0.7-r1.
 recipe = 1
 
 # The stock distribution's arguments (an official build) plus the two

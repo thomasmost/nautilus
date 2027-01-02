@@ -2705,6 +2705,7 @@ wrap_request_handler! {
                     TerminationStatus::PROCESS_OOM => "ran out of memory",
                     TerminationStatus::LAUNCH_FAILED => "could not be started",
                     TerminationStatus::INTEGRITY_FAILURE => "failed an integrity check",
+                    TerminationStatus::EVICTED_FOR_MEMORY => "was ended to free memory",
                     _ => "stopped",
                 };
                 let detail = error_string.map(CefString::to_string).unwrap_or_default();

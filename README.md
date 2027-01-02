@@ -25,7 +25,7 @@ this repository holds only what is Chromium's.
   location and units, the Google account, and the tiles themselves,
   dragged to reorder or closed to remove. All of it is osmena's; the
   Google client id is this build's.
-- **Chromium under the hood.** Pages render through Chromium (CEF 156),
+- **Chromium under the hood.** Pages render through Chromium (CEF 158),
   with its site isolation, sandboxless for now (see Known limitations). The
   chrome is drawn with egui; menus are the system's own popup menus.
 - **Crashes stay in their tab.** Each page runs in one of Chromium's
@@ -147,7 +147,7 @@ this repository holds only what is Chromium's.
 | Layer     | Choice                                                            |
 | --------- | ----------------------------------------------------------------- |
 | Language  | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024       |
-| Engine    | Chromium 156 through CEF (the `cef` crate 156.7): the stock binary for developer builds, CEF 156.0.31 built in `ci/cef/` with H.264 and AAC for stable; confined to `crates/nautilus-engine` |
+| Engine    | Chromium 158 through CEF (the `cef` crate 158.1): the stock binary for developer builds, CEF 158.0.7 built in `ci/cef/` with H.264 and AAC for stable; confined to `crates/nautilus-engine` |
 | Shell     | [osmena](https://github.com/thomasmost/osmena): the model, the egui 0.34 chrome on winit 0.30, the settings window, pinned by git revision |
 | Chrome GL | osmena's glutin surface (Chromium paints off screen, so the chrome owns the GL context) |
 | Pages     | CEF off-screen rendering. On macOS each tab's frame is a shared texture of Chromium's GPU process, copied on the GPU into a texture of the window's own (`accel.rs`); on Windows each tab paints BGRA frames that osmena draws as a texture |
@@ -196,14 +196,14 @@ shared copy, which survives `cargo clean` and is reused by every checkout.
 To set one up once:
 
 ```sh
-cargo install export-cef-dir --version 156.7.0 --locked
+cargo install export-cef-dir --version 158.1.1 --locked
 export-cef-dir --force ~/.local/share/cef        # downloads and unpacks
 export CEF_PATH=~/.local/share/cef               # add to your shell profile
 ```
 
 To build against the CEF of the stable channel instead (H.264 and AAC,
 built from `ci/cef/`), download its archive from the release
-`cef-156.0.31-r1`, the one this tree's pin names (`python3 -I
+`cef-158.0.7-r1`, the one this tree's pin names (`python3 -I
 ci/cef/build.py tag` prints the tag), rename it to the stock name, and
 export it. Run the first command from the repository root, before
 changing directory:
@@ -211,16 +211,16 @@ changing directory:
 ```bash
 name=$(python3 -I ci/cef/build.py name --target macos-arm64)
 mkdir -p ~/.local/share/cef-custom && cd ~/.local/share/cef-custom
-gh release download cef-156.0.31-r1 --repo thomasmost/nautilus \
+gh release download cef-158.0.7-r1 --repo thomasmost/nautilus \
   --pattern cef-macos-arm64.tar.bz2 --dir download
 mv download/cef-macos-arm64.tar.bz2 "$name"
 export-cef-dir --force --archive "$name" \
-  ~/.local/share/cef-156-codecs
-export CEF_PATH=~/.local/share/cef-156-codecs
-ls "$CEF_PATH" | grep -c '^156\.'
+  ~/.local/share/cef-158-codecs
+export CEF_PATH=~/.local/share/cef-158-codecs
+ls "$CEF_PATH" | grep -c '^158\.'
 ```
 
-The last command must print 0: a directory named for a CEF 156 release
+The last command must print 0: a directory named for a CEF 158 release
 under `CEF_PATH` would make `cef-dll-sys` download the stock build. The
 rename is needed because `export-cef-dir --archive` reads the version
 from the stock file name. The other two archives are
@@ -1502,7 +1502,7 @@ has no build number and never updates itself; "Check for updates…" is
 disabled in it.
 
 A stable run that finds no CEF release for its pin fails in its gate
-job, names the release it wants (`cef-156.0.31-r1` for this tree), and
+job, names the release it wants (`cef-158.0.7-r1` for this tree), and
 never falls back to the stock CEF. After a CEF bump the developer channel
 moves at once. The CEF build takes about 22 hours (the slowest of the three
 chains in the first build); the first stable run after the release holds
@@ -1572,7 +1572,7 @@ for the build's year in the generated ones;
 and that both codec decoders are compiled.
 
 Only a run of all three targets on `main` publishes. The release is
-tagged `cef-156.0.31-r1` (the CEF version, then `-r`, then the recipe),
+tagged `cef-158.0.7-r1` (the CEF version, then `-r`, then the recipe),
 is created as a pre-release, never marked latest, and holds:
 
 - `cef-macos-arm64.tar.bz2`, `cef-macos-x64.tar.bz2` and
